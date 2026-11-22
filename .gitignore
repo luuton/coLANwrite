@@ -1,0 +1,18 @@
+node_modules/
+dist/
+build/
+*.log
+.DS_Store
+
+# 证书与私钥：绝不入库
+packages/server/certs/
+*.pem
+*.key
+*.crt
+
+# 本机演示数据
+packages/server/data/
+.docstore/
+
+# TypeScript 增量构建信息
+*.tsbuildinfo

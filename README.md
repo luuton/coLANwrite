@@ -1,0 +1,80 @@
+# coLANwrite
+
+局域网 P2P 多人在线协作文档编辑器。不依赖公网、不托管用户数据。
+
+基于 Yjs（CRDT）+ TipTap（ProseMirror），支持两种部署形态：
+
+| | 方案 A：P2P 小规模 | 方案 B：单机服务端大规模 |
+|---|---|---|
+| 传输 | WebRTC 直连（全连接网格） | WebSocket 经服务器中转（星型） |
+| 服务器 | 只做信令介绍，**可退场** | 页面 + 协同 + 信令 + API，全程在线 |
+| 实测人数 | 2–14 人 | 20–500 人 |
+| 配额业务 | 不支持 | 支持（服务端权威裁决） |
+
+完整技术设计见 [project.md](./project.md)。
+
+## 快速开始
+
+```bash
+# 1. 安装依赖（Node >= 22）
+npm install
+
+# 2. 生成证书（SAN 自动覆盖本机所有 IPv4）
+npm run cert
+
+# 3. 导入系统信任库（否则 Service Worker 无法注册）
+#    Windows：
+certutil -user -addstore Root "packages/server/certs/cert.pem"
+
+# 4. 选择一种方案启动
+npm run dev:p2p     # 方案 A：只起信令 + 静态页
+npm run dev:full    # 方案 B：单端口承载 页面 + /collab + /signaling + /api
+```
+
+启动后终端会打印所有可用地址。
+
+## 两种方案的区别
+
+**方案 A（`dev:p2p`）** 只启动信令服务。浏览器之间通过 WebRTC 直连，数据不经过服务器。
+服务器关闭后，**已建立连接继续工作**；新节点无法再加入。
+
+**方案 B（`dev:full`）** 启动完整服务，页面、协同 WebSocket、信令、房间 API 共用一个端口。
+服务器持有文档与在线状态，支持权限控制与配额裁决。
+
+## 关键约束（务必先读）
+
+1. **必须用 HTTPS。** `crypto.subtle`、Service Worker、剪贴板在普通 HTTP 局域网地址下不存在。
+2. **证书必须被系统信任。** 自签名证书未导入时，Service Worker 注册会失败。
+3. **HTTPS 页面不能连 `ws://`。** 必须用 `wss://`（仅 `ws://localhost` 例外）。
+4. **P2P 测试必须用独立浏览器进程。** 同浏览器的多个标签页会走 BroadcastChannel，绕开 WebRTC，产生"假成功"。
+5. **退场演示必须等"已同步"。** 在握手阶段关闭信令会中断同步。
+6. **服务端重启后不要依赖自动重连。** 调用 `provider.reconnect()`（销毁重建）。
+7. **Node 测试脚本要显式信任自签名证书**（`rejectUnauthorized: false`），否则 `ws` 库会连接失败。
+
+细节与实测数据见 [project.md](./project.md) 第 5 章。
+
+## 项目结构
+
+```
+packages/
+  shared/     协作抽象层（createProvider）、类型、协议工具——三人共用的契约
+  server/     TLS 单端口服务、Hocuspocus 挂载、wss 信令、房间注册表、UDP 发现
+  client/     前端（React + Vite + TipTap）
+scripts/
+  gen-cert.ts    生成 SAN 证书
+  serve-p2p.ts   方案 A 启动器
+  serve-full.ts  方案 B 启动器
+```
+
+## 开发
+
+```bash
+npm test          # 运行单元测试
+npm run typecheck # 类型检查
+```
+
+## 已知边界
+
+- 浏览器没有 UDP/mDNS API，"打开页面自动发现同网段用户"不可行；改为服务端 UDP 通告 + 扫码/房间列表。
+- 名额/唯一性等业务约束不能交给 CRDT：并发合并会静默破坏容量限制，必须由服务端裁决。
+- P2P 建连成本随人数增长；20 人时写入延迟约 885ms，此时应切到方案 B。
