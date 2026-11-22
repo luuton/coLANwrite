@@ -1,0 +1,27 @@
+{
+  "name": "colanwrite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "局域网 P2P 多人在线协作文档编辑器",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "cert": "node --experimental-strip-types scripts/gen-cert.ts",
+    "dev:p2p": "node --experimental-strip-types scripts/serve-p2p.ts",
+    "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
+    "build": "npm run build -w @colanwrite/client",
+    "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts",
+    "typecheck": "tsc -b"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "playwright-core": "1.65.1",
+    "selfsigned": "2.4.1",
+    "typescript": "^5.9.3"
+  }
+}

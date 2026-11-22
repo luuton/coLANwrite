@@ -1,0 +1,174 @@
+import { createServer, type Server as HttpsServer } from 'node:https'
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http'
+import { readFileSync, existsSync, statSync } from 'node:fs'
+import { extname, join, normalize, sep } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createCollaboration } from './collab-factory.ts'
+import { createSignalingServer, isSignalingRequest } from './signaling.ts'
+import { handleApi } from './http-api.ts'
+import { loadTls, localIPv4 } from './tls.ts'
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
+}
+
+export interface StackOptions {
+  port?: number
+  /** 静态资源目录（前端构建产物） */
+  staticDir?: string | null
+  /** 是否启用协同服务（方案 B 需要；方案 A 只需信令） */
+  collab?: boolean
+  /** 是否启用信令（P2P 需要） */
+  signaling?: boolean
+  /** 是否使用 TLS。无证书时可临时关闭用于本机调试 */
+  tls?: boolean
+}
+
+const RESERVED = ['/collab', '/signaling', '/api/']
+
+function isReserved(pathname: string): boolean {
+  return RESERVED.some((p) => pathname === p || pathname.startsWith(p))
+}
+
+/** 极简静态文件服务，带路径穿越防护与 SPA 回退 */
+function serveStatic(
+  root: string,
+  req: IncomingMessage,
+  res: ServerResponse
+): void {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  let pathname = decodeURIComponent(url.pathname)
+  if (pathname.endsWith('/')) pathname += 'index.html'
+
+  const resolved = normalize(join(root, pathname))
+  const rootWithSep = normalize(root).endsWith(sep) ? normalize(root) : normalize(root) + sep
+  if (!resolved.startsWith(rootWithSep)) {
+    res.writeHead(403).end('forbidden')
+    return
+  }
+
+  const tryFiles = [resolved, join(root, 'index.html')]
+  for (const file of tryFiles) {
+    if (existsSync(file) && statSync(file).isFile()) {
+      const body = readFileSync(file)
+      res.writeHead(200, {
+        'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+        // 带 hash 的资源可长缓存；index.html 必须不缓存，否则更新后拿到旧壳
+        'Cache-Control': file.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable',
+      })
+      res.end(body)
+      return
+    }
+  }
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('not found')
+}
+
+export async function startStack(opts: StackOptions = {}) {
+  const port = opts.port ?? 8443
+  const useTls = opts.tls ?? true
+  const wantCollab = opts.collab ?? true
+  const wantSignaling = opts.signaling ?? true
+  const staticDir = opts.staticDir === undefined ? null : opts.staticDir
+
+  const collab = wantCollab ? await createCollaboration() : null
+  const signaling = wantSignaling ? createSignalingServer() : null
+
+  const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
+    const pathname = url.pathname
+
+    if (await handleApi(req, res, pathname)) return
+
+    if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
+      await collab.requestHandler(req, res)
+      return
+    }
+
+    if (signaling && isSignalingRequest(req.url, signaling.path)) {
+      // 普通 HTTP 请求打到信令路径，给个明确回应而不是挂起
+      res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
+        .end('此路径需要 WebSocket 升级')
+      return
+    }
+
+    if (staticDir) {
+      serveStatic(staticDir, req, res)
+      return
+    }
+
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end(
+      'coLANwrite server is running.\n' +
+      '静态目录未配置，前端请单独启动或先执行构建。\n'
+    )
+  }
+
+  let server: HttpsServer | HttpServer
+  if (useTls) {
+    const { key, cert } = loadTls()
+    server = createServer({ key, cert }, requestListener)
+  } else {
+    server = createHttpServer(requestListener)
+  }
+
+  server.on('upgrade', (req, socket, head) => {
+    (socket as any).on?.('error', () => {})
+    const url = req.url ?? ''
+    try {
+      if (signaling && isSignalingRequest(url, signaling.path)) {
+        signaling.handleUpgrade(req, socket as any, head)
+        return
+      }
+      if (collab && (url.split('?')[0] === '/collab' || url.startsWith('/collab/'))) {
+        collab.handleUpgrade(req, socket as any, head)
+        return
+      }
+    } catch (e) {
+      console.error('[stack] upgrade 处理失败:', e)
+    }
+    socket.destroy()
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '0.0.0.0', () => resolve())
+  })
+
+  const scheme = useTls ? 'https' : 'http'
+  const wsScheme = useTls ? 'wss' : 'ws'
+  const urls = localIPv4().map((ip) => `${scheme}://${ip}:${port}/`)
+
+  return {
+    port,
+    server,
+    collab,
+    signaling,
+    urls,
+    wsUrls: {
+      collab: `${wsScheme}://<host>:${port}/collab`,
+      signaling: `${wsScheme}://<host>:${port}/signaling`,
+    },
+    stats() {
+      return {
+        collab: collab?.stats() ?? null,
+        signaling: signaling?.stats() ?? null,
+      }
+    },
+    async close(): Promise<void> {
+      signaling?.close()
+      await collab?.destroy()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    },
+  }
+}

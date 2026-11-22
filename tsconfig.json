@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {},
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "packages/shared/src/**/*",
+    "packages/server/src/**/*",
+    "packages/shared/test/**/*",
+    "packages/server/test/**/*",
+    "scripts/**/*"
+  ]
+}

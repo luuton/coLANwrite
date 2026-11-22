@@ -1,0 +1,113 @@
+import * as Y from 'yjs'
+import { HocuspocusProvider } from '@hocuspocus/provider'
+import type { CollabMode } from '../types.ts'
+import type { CreateProviderOptions } from '../types.ts'
+import { BaseProvider } from './base.ts'
+
+/**
+ * ws 模式适配器：经 Hocuspocus 服务器中转（星型）。
+ *
+ * 实测要点（文档 §5.3）：
+ * 服务端重启后，Hocuspocus 客户端的自动重试会卡在 close 状态，
+ * provider.connect() 也救不回来；只有 destroy() 后新建实例才能恢复。
+ * 因此 reconnect() 的实现是"销毁重建"，而不是简单地再 connect 一次。
+ */
+export class WsProvider extends BaseProvider {
+  readonly mode: CollabMode = 'ws'
+  readonly awareness: NonNullable<HocuspocusProvider['awareness']>
+
+  private provider: HocuspocusProvider
+  private readonly doc: Y.Doc
+  private readonly opts: CreateProviderOptions
+
+  constructor(doc: Y.Doc, opts: CreateProviderOptions) {
+    super()
+    if (!opts.serverUrl) {
+      throw new Error('[WsProvider] 缺少 serverUrl')
+    }
+    this.doc = doc
+    this.opts = opts
+    this.provider = this.build()
+    const aw = this.provider.awareness
+    if (!aw) {
+      // 本项目依赖 awareness 做在线列表与远程光标，缺失说明配置有误
+      throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
+    }
+    this.awareness = aw
+  }
+
+  private build(): HocuspocusProvider {
+    const url = this.opts.serverUrl!
+    const provider = new HocuspocusProvider({
+      url,
+      name: this.opts.room,
+      document: this.doc,
+      // 认证信息通过 onAuthenticate 在服务端扩展，这里留空表示匿名
+      token: '',
+      onStatus: ({ status }) => {
+        if (this.isDestroyed()) return
+        if (status === 'connected') {
+          this.setPhase('connected')
+        } else if (status === 'connecting') {
+          // 已经同步过再回到 connecting，说明是断线重连
+          this.setPhase(this.synced ? 'reconnecting' : 'connecting')
+        } else {
+          this.setPhase(this.synced ? 'reconnecting' : 'offline')
+        }
+      },
+      onSynced: () => {
+        if (this.isDestroyed()) return
+        this.setPhase('connected')
+        this.markSynced()
+      },
+      onAuthenticationFailed: () => {
+        this.setPhase('offline')
+      },
+    })
+
+    // 写入本地用户信息，供远程光标与在线列表使用
+    const aw = provider.awareness
+    if (aw) {
+      aw.setLocalStateField('user', {
+        name: this.opts.user.name,
+        color: this.opts.user.color,
+      })
+      aw.on('change', () => this.onAwarenessChanged())
+    }
+    return provider
+  }
+
+  protected selfClientId(): number {
+    return this.doc.clientID
+  }
+
+  /**
+   * 强制重建底层 provider，保留同一个 Y.Doc。
+   *
+   * 实测结论（文档 §5.3）：
+   * 浏览器环境下 wss 的自动重连通常可以自行恢复（原生 WebSocket 会重试），
+   * 但 Node 侧的 ws 库在自签名证书被拒时会出现连接永久卡死的情况，
+   * 且不同环境时序不稳定。因此这里提供一个可显式调用、行为确定的恢复路径：
+   * 销毁重建，本地 Y.Doc 内容会完整回灌服务端，不会丢失。
+   *
+   * UI 上的"手动重连"按钮、以及检测到长时间 reconnecting 时的自动兜底，
+   * 都应该调用这个方法，而不是依赖底层 provider 的隐式重试。
+   */
+  reconnect(): void {
+    if (this.isDestroyed()) return
+    try { this.provider.destroy() } catch { /* 已断开时可能抛错，忽略 */ }
+    this.synced = false
+    this.phase = 'connecting'
+    this.provider = this.build()
+    this.emitStatus()
+  }
+
+  protected doDestroy(): void {
+    try { this.provider.destroy() } catch { /* ignore */ }
+  }
+
+  /** 测试与诊断用：暴露底层实例只读引用 */
+  get raw(): HocuspocusProvider {
+    return this.provider
+  }
+}

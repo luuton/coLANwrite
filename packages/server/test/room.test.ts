@@ -1,0 +1,83 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { RoomRegistry } from '../src/room.ts'
+
+test('ensure 创建房间并可重复获取', () => {
+  const r = new RoomRegistry()
+  const a = r.ensure('ABC234', '我的房间')
+  assert.ok(a)
+  assert.equal(a.code, 'ABC234')
+  assert.equal(a.title, '我的房间')
+
+  const b = r.ensure('abc-234')   // 归一化后应命中同一个
+  assert.equal(b?.code, 'ABC234')
+})
+
+test('ensure 拒绝非法短码', () => {
+  const r = new RoomRegistry()
+  assert.equal(r.ensure('ABC23'), null)
+  assert.equal(r.ensure('ABC23O'), null)
+  assert.equal(r.ensure(''), null)
+})
+
+test('文档名与短码解耦，且带前缀避免冲突', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('XYZ789')
+  assert.ok(room)
+  assert.equal(room.name, 'room-XYZ789')
+  assert.equal(r.codeOf(room.name), 'XYZ789')
+  assert.equal(r.byRoomName(room.name)?.code, 'XYZ789')
+})
+
+test('allocate 生成未被占用的短码', () => {
+  const r = new RoomRegistry()
+  const used = new Set<string>()
+  for (let i = 0; i < 50; i++) {
+    const room = r.allocate()
+    assert.ok(room)
+    assert.equal(used.has(room.code), false, '短码不应重复')
+    used.add(room.code)
+  }
+})
+
+test('setUsers 维护在线人数与空闲时间', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('RST456')!
+  r.setUsers(room.name, 3)
+  assert.equal(r.byRoomName(room.name)?.users, 3)
+  assert.equal(r.byRoomName(room.name)?.idleSince, null)
+
+  r.setUsers(room.name, 0)
+  assert.equal(r.byRoomName(room.name)?.users, 0)
+  assert.notEqual(r.byRoomName(room.name)?.idleSince, null)
+})
+
+test('list 按更新时间倒序', () => {
+  const r = new RoomRegistry()
+  const a = r.ensure('AAA222')!
+  const b = r.ensure('BBB333')!
+  // 人为调整更新时间，验证排序
+  b.updatedAt = a.updatedAt + 1000
+  const list = r.list()
+  assert.equal(list[0]!.code, 'BBB333')
+  assert.equal(list[1]!.code, 'AAA222')
+})
+
+test('sweep 回收长时间空闲的房间', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('CCC444')!
+  r.setUsers(room.name, 0)
+  // 把空闲起点调到很久以前
+  r.byRoomName(room.name)!.idleSince = Date.now() - 31 * 60 * 1000
+  const removed = r.sweep()
+  assert.equal(removed, 1)
+  assert.equal(r.byRoomName(room.name), undefined)
+})
+
+test('sweep 不回收仍在使用的房间', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('DDD555')!
+  r.setUsers(room.name, 2)
+  assert.equal(r.sweep(), 0)
+  assert.ok(r.byRoomName(room.name))
+})
