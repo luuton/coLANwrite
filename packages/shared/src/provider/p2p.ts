@@ -55,25 +55,33 @@ export class P2pProvider extends BaseProvider {
     })
 
     /**
-     * 判断是否已完成同步。
+     * 判断数据通道是否真的通了。
      *
-     * 不能只依赖 y-webrtc 的 `synced` 事件。实测发现：
-     * 同一浏览器的多个标签页之间走 BroadcastChannel，
-     * 而 `filterBcConns: true` 会把它们排除在 webrtcConns 之外，
-     * 于是 room.synced 永远不会被置为 true —— 界面会永久停在"同步中"，
-     * 尽管内容其实已经在同步了。
+     * 关键区分（踩过的坑）：
+     *   - 「信令已连上」只代表能发现对端，不代表数据能送达
+     *   - 「awareness 里有对端」只代表收到过对方的状态广播，
+     *     跨设备 NAT 不通时同样可能出现（信令阶段就能转发 awareness）
      *
-     * 改用更贴近语义的判据：只要能看见其他协作者（awareness 里有对端），
-     * 就说明同步通道已经工作；或所有 WebRTC 对端都报告已同步。
+     * 因此真正的就绪判据只有两个，任一成立即可：
+     *   1. 至少一条 WebRTC 数据通道建成且已同步（真实 P2P）
+     *   2. 至少有一个 BroadcastChannel 对端（同浏览器多标签）
+     *
+     * 绝不能用"信令连上"冒充"已同步"——那会让用户在连不上时
+     * 看到绿色的已同步状态，误以为协作正常。
      */
     const maybeMarkSynced = (): void => {
       if (this.isDestroyed() || this.synced) return
-      const peers = readPeers(this.awareness, this.doc.clientID)
       const room = provider.room
-      const conns = room ? [...room.webrtcConns.values()] : []
-      const webrtcAllSynced = conns.length > 0 && conns.every((c: any) => c.synced === true)
+      if (!room) return
 
-      if (peers.length > 0 || webrtcAllSynced) {
+      const conns = [...room.webrtcConns.values()] as Array<{ synced?: boolean }>
+      const bcCount = room.bcConns.size
+
+      // 任一通道可用即认为同步就绪：有已同步的 webrtc 对端，或有 bc 对端
+      const webrtcReady = conns.some((c) => c.synced === true)
+      const bcReady = bcCount > 0
+
+      if (webrtcReady || bcReady) {
         this.setPhase('connected')
         this.markSynced()
       }
@@ -101,23 +109,22 @@ export class P2pProvider extends BaseProvider {
       this.emitStatus()
     })
 
+    /**
+     * 信令连接状态。
+     * 注意：信令连通 ≠ 协作就绪。这里只负责把"信令都断了"反映为离线，
+     * 以及从离线恢复时回到 connecting，真正的就绪判定交给 maybeMarkSynced。
+     */
     provider.on('status', ({ connected }) => {
       if (this.isDestroyed()) return
       if (!connected) {
         this.setPhase(this.synced ? 'reconnecting' : 'offline')
         return
       }
-      if (this.phase === 'offline' || this.phase === 'connecting') {
-        // 信令已连上但还没有对端：此时没有可同步的对象，
-        // 视为就绪，避免单人场景永久停留在"同步中"。
-        const hasPeers = readPeers(this.awareness, this.doc.clientID).length > 0
-        const webrtcCount = provider.room?.webrtcConns.size ?? 0
-        if (!hasPeers && webrtcCount === 0) {
-          this.setPhase('connected')
-          this.markSynced()
-        } else {
-          this.setPhase('connecting')
-        }
+      // 信令恢复：若此前已同步过，重回 connected；否则继续等待数据通道
+      if (this.synced) {
+        this.setPhase('connected')
+      } else if (this.phase === 'offline') {
+        this.setPhase('connecting')
       }
     })
 

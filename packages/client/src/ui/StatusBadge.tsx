@@ -38,7 +38,11 @@ export function StatusBadge({ status, mode, onReconnect }: StatusBadgeProps) {
       )}
 
       {showSyncHint && (
-        <span className="status-hint">P2P 演示请等"已同步"再关服务器</span>
+        <span className="status-hint">
+          {mode === 'p2p'
+            ? '已发现对端但数据通道未建立，若长时间如此请检查网络'
+            : 'P2P 演示请等"已同步"再关服务器'}
+        </span>
       )}
 
       {(phase === 'offline' || phase === 'reconnecting') && (

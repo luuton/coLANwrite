@@ -790,6 +790,36 @@ new WebrtcProvider(room, doc, {
 
 这样项目在网络层面对公网真正零依赖。
 
+### 5.7b WebRTC 的 mDNS 候选混淆（跨设备 P2P 的头号障碍）
+
+**实测发现**：Chrome/Edge 默认启用 mDNS 混淆，把 ICE 候选里的本地 IP 替换成随机主机名。
+
+```text
+未禁用时（默认）：
+  candidate:... 4e200883-3e83-4ab9-895a-b16aae3efe5e.local 63201 typ host
+
+禁用后：
+  candidate:... 192.168.1.104 54738 typ host
+```
+
+**为什么这个坑很隐蔽**：
+
+| 场景 | 表现 |
+| --- | --- |
+| 同机两个浏览器 | 能通（本机可解析自己的 .local 名） |
+| 同机不同网卡 | 能通（同上） |
+| 跨设备（手机 + 电脑） | **常失败**：对方设备解析不了你的 .local 名 |
+
+失效时不报错，`awareness` 仍然能通过信令传递（所以能看到对方在线），但**数据通道建不起来**，表现为"显示已同步/在线，但内容不同步"。
+
+**规避办法**：
+
+1. 电脑端用 `--disable-features=WebRtcHideLocalIpsWithMdns` 启动（项目提供 `npm run open:p2p`）
+2. 或改用服务器模式（不受影响）
+3. 手机浏览器无法加启动参数，因此只需电脑端提供真实 IP 候选
+
+**这也解释了为什么"清空 ICE 服务器"看起来能工作**：清空只消除了对公网 STUN 的依赖，与 mDNS 混淆无关，两者是叠加的两个坑。
+
 ### 5.8 WebDAV 必须开 CORS
 
 实测：无 CORS 头时浏览器 fetch 直接 Failed to fetch（预检 OPTIONS 就被拦）；配好 CORS 后 PUT 返回 201。

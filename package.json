@@ -19,7 +19,9 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/client/tsconfig.json",
     "build:client": "npm run build -w @colanwrite/client",
     "dev:client": "npm run dev -w @colanwrite/client",
-    "stop": "node --experimental-strip-types scripts/stop.ts"
+    "stop": "node --experimental-strip-types scripts/stop.ts",
+    "open:p2p": "node --experimental-strip-types scripts/open-browser.ts",
+    "open:ws": "MODE=ws node --experimental-strip-types scripts/open-browser.ts"
   },
   "devDependencies": {
     "@types/node": "^22.12.0",
