@@ -12,24 +12,19 @@ import { checkCertCoverage, localIPv4 } from '../packages/server/src/tls.ts'
 import { startDiscovery } from '../packages/server/src/discovery.ts'
 import { registry } from '../packages/server/src/room.ts'
 import { existsSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { DIST, guardOrExit } from './startup-guard.ts'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = join(HERE, '..')
 const PORT = Number(process.env['PORT'] ?? 8443)
-const DIST = join(ROOT, 'packages', 'client', 'dist')
+
+// 先做环境自检：端口占用、证书缺失、未构建，都给出可操作提示
+await guardOrExit({ port: PORT, needCert: true, needBuild: true, label: 'full' })
 
 const staticDir = existsSync(DIST) ? DIST : null
-if (!staticDir) {
-  console.warn('[full] 未找到前端构建产物，将只提供 API 与协同服务。')
-  console.warn('       先执行: npm run build')
-}
 
 const cov = checkCertCoverage()
 if (!cov.ok) {
-  console.warn('⚠️ [full] 证书 SAN 未覆盖本机地址:', cov.missing.join(', '))
-  console.warn('         证书缺失或 IP 变化时请重新执行: npm run cert')
+  console.warn('⚠️ 证书 SAN 未覆盖本机地址:', cov.missing.join(', '))
+  console.warn('   换过网络后请重新执行: npm run cert')
 }
 
 const stack = await startStack({

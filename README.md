@@ -36,6 +36,11 @@ npm run dev:full    # 方案 B：单端口承载 页面 + /collab + /signaling +
 
 启动后终端会打印所有可用地址，浏览器打开即为完整界面。
 
+```bash
+npm run stop        # 停止占用 8443 的服务（清掉残留进程）
+PORT=8444 npm run dev:full   # 换端口启动
+```
+
 前端独立开发（热更新）：
 
 ```bash
@@ -49,6 +54,32 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 
 **方案 B（`dev:full`）** 启动完整服务，页面、协同 WebSocket、信令、房间 API 共用一个端口。
 服务器持有文档与在线状态，支持权限控制与配额裁决。
+
+## 常见启动问题
+
+| 报错 | 原因 | 解决 |
+|---|---|---|
+| `EADDRINUSE: address already in use 0.0.0.0:8443` | 上一次的进程还在（终端被关掉或忘按 Ctrl+C） | `npm run stop`，或 `PORT=8444 npm run dev:full` |
+| `未找到证书。请先运行: npm run cert` | 首次使用，或换网络后 IP 变了 | `npm run cert` |
+| 打开页面显示证书警告 | 自签名证书未被系统信任 | 见下方"导入证书"；或点"高级 → 继续前往"（功能不受影响，只是地址栏显示不安全） |
+| 页面 404 或空白 | 前端未构建 | `npm run build:client` |
+
+启动脚本已内置自检：端口占用、缺证书、缺构建产物都会给出具体命令，而不是抛堆栈。
+
+### 导入证书
+
+不导入也能用（点过警告页即可），但每次重启浏览器都要重新点一次，且地址栏显示"不安全"。
+导入一次即可长期免警告：
+
+```bash
+# Windows（当前用户，无需管理员）
+certutil -user -addstore Root "packages/server/certs/cert.pem"
+
+# macOS
+sudo security add-trusted-cert -d -r trustRoot   -k /Library/Keychains/System.keychain packages/server/certs/cert.pem
+```
+
+导入后重启浏览器生效。
 
 ## 关键约束（务必先读）
 
