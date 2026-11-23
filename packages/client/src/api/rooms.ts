@@ -1,0 +1,55 @@
+import type { RoomSummary } from '@colanwrite/shared'
+
+export interface RoomDetail {
+  code: string
+  name: string
+  title: string
+  users?: number
+}
+
+async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  })
+  if (!res.ok) {
+    let detail = `${res.status}`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) detail = body.error
+    } catch { /* 响应体不是 JSON，保留状态码 */ }
+    throw new Error(detail)
+  }
+  return (await res.json()) as T
+}
+
+/** 列出活跃房间。服务端不可用时返回空数组而不是抛错，让首页仍可手动建房间。 */
+export async function listRooms(): Promise<RoomSummary[]> {
+  try {
+    const data = await getJson<{ rooms: RoomSummary[] }>('/api/rooms')
+    return data.rooms ?? []
+  } catch {
+    return []
+  }
+}
+
+export async function createRoom(title?: string): Promise<RoomDetail> {
+  return getJson<RoomDetail>('/api/rooms', {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  })
+}
+
+export async function getRoom(code: string): Promise<RoomDetail> {
+  return getJson<RoomDetail>(`/api/rooms/${encodeURIComponent(code)}`)
+}
+
+/** 探测服务端是否可用（方案 B）。方案 A 只有信令时该接口不存在。 */
+export async function checkServer(): Promise<boolean> {
+  try {
+    await getJson<{ ok: boolean }>('/api/health')
+    return true
+  } catch {
+    return false
+  }
+}

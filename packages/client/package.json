@@ -4,10 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node -e \"console.log('client build placeholder: 请接入 Vite')\""
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
     "@colanwrite/shared": "*",
-    "yjs": "13.6.33"
+    "@tiptap/core": "^3.35.0",
+    "@tiptap/extension-collaboration": "^3.35.0",
+    "@tiptap/extension-collaboration-caret": "^3.35.0",
+    "@tiptap/pm": "^3.35.0",
+    "@tiptap/react": "3.35.0",
+    "@tiptap/starter-kit": "^3.35.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "y-indexeddb": "^9.0.12",
+    "yjs": "13.6.33",
+    "@hocuspocus/provider": "4.9.0",
+    "y-webrtc": "10.3.0"
   }
 }

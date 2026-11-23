@@ -1,0 +1,39 @@
+import type { CollabMode } from '@colanwrite/shared'
+
+interface ModeSwitchProps {
+  mode: CollabMode
+  peerCount: number
+  onChange: (mode: CollabMode) => void
+}
+
+/**
+ * 协作模式切换。
+ *
+ * 切换会重建 provider（复用同一个房间名），本地内容不丢：
+ * Yjs 文档在 IndexedDB 里，重连后会自动合并（文档 §5.3 实测）。
+ */
+export function ModeSwitch({ mode, peerCount, onChange }: ModeSwitchProps) {
+  const p2pRisky = peerCount >= 13
+
+  return (
+    <div className="mode-switch" role="group" aria-label="协作模式">
+      <button
+        type="button"
+        className={mode === 'ws' ? 'mode-btn is-active' : 'mode-btn'}
+        onClick={() => onChange('ws')}
+        title="经服务器中转，适合较大规模"
+      >
+        服务器模式
+      </button>
+      <button
+        type="button"
+        className={mode === 'p2p' ? 'mode-btn is-active' : 'mode-btn'}
+        onClick={() => onChange('p2p')}
+        title="浏览器直连，服务器可退场"
+      >
+        P2P 直连
+        {p2pRisky && <span className="mode-warn" title="人数较多时延迟明显">!</span>}
+      </button>
+    </div>
+  )
+}

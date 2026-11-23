@@ -34,6 +34,7 @@ export class P2pProvider extends BaseProvider {
       throw new Error('[P2pProvider] awareness 不可用')
     }
     this.awareness = aw
+    this.attachNetworkListeners()
   }
 
   private build(): WebrtcProvider {
@@ -106,6 +107,7 @@ export class P2pProvider extends BaseProvider {
   }
 
   protected doDestroy(): void {
+    this.detachNetworkListeners()
     try { this.provider.destroy() } catch { /* ignore */ }
   }
 

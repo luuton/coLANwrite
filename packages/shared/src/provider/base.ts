@@ -85,6 +85,40 @@ export abstract class BaseProvider implements CollabProvider {
     this.emitStatus()
   }
 
+  /**
+   * 监听浏览器 online/offline 事件。
+   *
+   * 为什么需要：底层 WebSocket 的断线检测有几十秒的心跳延迟，
+   * 实测断网 12 秒内 UI 仍显示"已连接"，会让用户误以为同步正常。
+   * 浏览器的 offline 事件是即时的，用它把 phase 立刻切到断线状态。
+   */
+  protected attachNetworkListeners(): void {
+    if (typeof window === 'undefined') return
+    const onOffline = (): void => {
+      this.setPhase(this.synced ? 'reconnecting' : 'offline')
+    }
+    const onOnline = (): void => {
+      // 恢复网络后底层会自行重连，这里只是先给出即时反馈
+      if (this.phase === 'offline' || this.phase === 'reconnecting') {
+        this.setPhase('connecting')
+      }
+    }
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('online', onOnline)
+    this.networkCleanup = () => {
+      window.removeEventListener('offline', onOffline)
+      window.removeEventListener('online', onOnline)
+    }
+  }
+
+  private networkCleanup: (() => void) | null = null
+
+  /** 子类在 destroy 中调用，避免监听器泄漏 */
+  protected detachNetworkListeners(): void {
+    this.networkCleanup?.()
+    this.networkCleanup = null
+  }
+
   abstract reconnect(): void
 
   destroy(): void {

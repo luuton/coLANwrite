@@ -34,6 +34,7 @@ export class WsProvider extends BaseProvider {
       throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
     }
     this.awareness = aw
+    this.attachNetworkListeners()
   }
 
   private build(): HocuspocusProvider {
@@ -103,6 +104,7 @@ export class WsProvider extends BaseProvider {
   }
 
   protected doDestroy(): void {
+    this.detachNetworkListeners()
     try { this.provider.destroy() } catch { /* ignore */ }
   }
 

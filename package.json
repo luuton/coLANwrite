@@ -16,12 +16,18 @@
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
     "build": "npm run build -w @colanwrite/client",
     "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "build:client": "npm run build -w @colanwrite/client",
+    "dev:client": "npm run dev -w @colanwrite/client"
   },
   "devDependencies": {
-    "@types/node": "22.10.2",
+    "@types/node": "^22.12.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
     "playwright-core": "1.65.1",
     "selfsigned": "2.4.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8"
   }
 }

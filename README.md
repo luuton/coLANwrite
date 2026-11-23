@@ -26,12 +26,21 @@ npm run cert
 #    Windows：
 certutil -user -addstore Root "packages/server/certs/cert.pem"
 
-# 4. 选择一种方案启动
+# 4. 构建前端
+npm run build:client
+
+# 5. 选择一种方案启动
 npm run dev:p2p     # 方案 A：只起信令 + 静态页
 npm run dev:full    # 方案 B：单端口承载 页面 + /collab + /signaling + /api
 ```
 
-启动后终端会打印所有可用地址。
+启动后终端会打印所有可用地址，浏览器打开即为完整界面。
+
+前端独立开发（热更新）：
+
+```bash
+npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
+```
 
 ## 两种方案的区别
 
@@ -66,12 +75,27 @@ scripts/
   serve-full.ts  方案 B 启动器
 ```
 
+## 界面功能
+
+- 首页：设置显示名、输入短码加入、新建房间、查看活跃房间列表
+- 编辑器：加粗/斜体/标题/列表/引用/代码块/分隔线，协作撤销重做
+- 实时协同：远程光标带名字标签、在线人员列表
+- 状态指示：连接状态与"已同步"分离显示，断网即时变为"重连中"并给出手动重连
+- 模式切换：服务器模式 / P2P 直连，切换时本地内容不丢
+- 流量面板：单次编辑字节数与累计量，同时显示 IndexedDB 缓存状态
+
 ## 开发
 
 ```bash
-npm test          # 运行单元测试
-npm run typecheck # 类型检查
+npm test            # 单元测试（25 个）
+npm run typecheck   # 类型检查
+npm run build:client  # 构建前端到 packages/client/dist
 ```
+
+## 当前未实现
+
+- **PWA / Service Worker**：因此"断网后刷新页面仍能打开"目前不成立，需要先接入 vite-plugin-pwa
+- WebDAV 备份、版本回放、选课裁决接口（后端已预留，前端未做界面）
 
 ## 已知边界
 

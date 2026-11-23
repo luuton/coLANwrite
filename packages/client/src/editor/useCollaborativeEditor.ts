@@ -1,0 +1,77 @@
+import { useEffect, useState } from 'react'
+import * as Y from 'yjs'
+import { useEditor, type Editor } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import Collaboration from '@tiptap/extension-collaboration'
+import CollaborationCaret from '@tiptap/extension-collaboration-caret'
+import type { CollabProvider, PeerInfo } from '@colanwrite/shared'
+
+export interface UseEditorOptions {
+  doc: Y.Doc | null
+  provider: CollabProvider | null
+  user: PeerInfo
+  editable: boolean
+}
+
+/**
+ * TipTap 协作编辑器。
+ *
+ * 三处 v2 与 v3 的差异（文档 §5.9），照抄旧示例一定会踩：
+ * 1. StarterKit 必须关闭内置 undoRedo，否则与 Yjs 的撤销栈冲突
+ * 2. 远程光标的 CSS class 是 collaboration-carets__caret（v3），不是 collaboration-cursor__caret
+ * 3. 撤销/重做由 Collaboration 扩展内置的 yUndoPlugin 提供，无需额外安装
+ */
+export function useCollaborativeEditor(opts: UseEditorOptions): {
+  editor: Editor | null
+  remoteCursors: number
+} {
+  const { doc, provider, user, editable } = opts
+  const [remoteCursors, setRemoteCursors] = useState(0)
+
+  const editor = useEditor(
+    {
+      // doc/provider 就绪前不渲染内容，避免出现两个编辑器实例
+      editable,
+      extensions: doc && provider
+        ? [
+            StarterKit.configure({
+              undoRedo: false, // 交给 Yjs 管理撤销栈
+            }),
+            Collaboration.configure({ document: doc }),
+            CollaborationCaret.configure({
+              provider,
+              user: { name: user.name, color: user.color },
+            }),
+          ]
+        : [StarterKit.configure({ undoRedo: false })],
+      editorProps: {
+        attributes: {
+          class: 'colanwrite-editor',
+          spellcheck: 'false',
+        },
+      },
+    },
+    // 关键：doc/provider 变化时必须重建编辑器，否则会绑定到旧的 Y.Doc
+    [doc, provider]
+  )
+
+  useEffect(() => {
+    if (editor) editor.setEditable(editable)
+  }, [editor, editable])
+
+  // 统计远程光标数量，用于界面提示（不参与实际渲染）
+  useEffect(() => {
+    if (!provider) {
+      setRemoteCursors(0)
+      return
+    }
+    const update = (): void => {
+      setRemoteCursors(Math.max(0, provider.status.peers.length))
+    }
+    update()
+    const off = provider.on('status', update)
+    return off
+  }, [provider])
+
+  return { editor, remoteCursors }
+}
