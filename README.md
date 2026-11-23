@@ -38,6 +38,8 @@ npm run dev:full    # 方案 B：单端口承载 页面 + /collab + /signaling +
 
 ```bash
 npm run stop        # 停止占用 8443 的服务（清掉残留进程）
+PORT=8447 npm run stop        # 清指定端口
+PORT=8443,8447 npm run stop   # 一次清多个
 PORT=8444 npm run dev:full   # 换端口启动
 ```
 
@@ -63,6 +65,8 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 | `未找到证书。请先运行: npm run cert` | 首次使用，或换网络后 IP 变了 | `npm run cert` |
 | 打开页面显示证书警告 | 自签名证书未被系统信任 | 见下方"导入证书"；或点"高级 → 继续前往"（功能不受影响，只是地址栏显示不安全） |
 | 页面 404 或空白 | 前端未构建 | `npm run build:client` |
+| P2P 一直显示"同步中" | 旧版本 bug（已修复）；或对端尚未进入同一房间 | 确认双方短码一致，等待 5 秒 |
+| 方案 A 下 ws 模式显示"已离线" | 方案 A 只启动信令，没有协同服务 | 这是正确行为：方案 A 请用 P2P 模式，或改用 `npm run dev:full` |
 
 启动脚本已内置自检：端口占用、缺证书、缺构建产物都会给出具体命令，而不是抛堆栈。
 
