@@ -84,7 +84,20 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 ## 部署到公网（可选）
 
 前端可托管到 Cloudflare Pages，协同服务跑在自己的服务器上。
-完整步骤与踩坑记录见 [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md)。
+
+| 部分 | 文档 |
+| --- | --- |
+| 前端（Cloudflare Pages） | [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) |
+| 后端（云服务器） | [docs/deploy-server.md](./docs/deploy-server.md) |
+| 配置速查 | [docs/cloudflare-config.md](./docs/cloudflare-config.md) |
+
+**云服务器部署的关键一步**：公网 IP 不在网卡上，证书必须显式指定：
+
+```bash
+PUBLIC_HOST=<公网IP> npm run cert
+```
+
+部署前先评估流量成本，见 [deploy-server.md 第二节](./docs/deploy-server.md)。
 
 配置速查（命令、路径、环境变量）见 [docs/cloudflare-config.md](./docs/cloudflare-config.md)。
 
