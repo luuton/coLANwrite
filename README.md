@@ -89,6 +89,7 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 | --- | --- |
 | 前端（Cloudflare Pages） | [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) |
 | 后端（云服务器） | [docs/deploy-server.md](./docs/deploy-server.md) |
+| 反向代理与防护 | [docs/deploy-nginx.md](./docs/deploy-nginx.md) |
 | 配置速查 | [docs/cloudflare-config.md](./docs/cloudflare-config.md) |
 
 **云服务器部署的关键一步**：公网 IP 不在网卡上，证书必须显式指定：
@@ -197,6 +198,15 @@ sudo security add-trusted-cert -d -r trustRoot   -k /Library/Keychains/System.ke
 ```
 
 导入后重启浏览器生效。
+
+## 安全提示
+
+**公网部署务必做两件事**：
+
+1. **给房间设口令**——不设则任何人知道短码就能读写你的文档
+2. **前面套 Nginx 限流**——否则连接数和请求速率都没有上限
+
+详见 [docs/deploy-nginx.md](./docs/deploy-nginx.md)。
 
 ## 关键约束（务必先读）
 
