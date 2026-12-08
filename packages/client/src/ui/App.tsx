@@ -12,6 +12,7 @@ import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
+import { HistoryPanel } from './HistoryPanel.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -59,11 +60,14 @@ export function App() {
     [collab.doc, userName, userColor]
   )
 
+  // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
+  const [replaying, setReplaying] = useState(false)
+
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
     provider: collab.provider,
     user: self,
-    editable: true,
+    editable: !replaying,
   })
 
   // 把模式写进 URL，刷新后保持；便于分享链接
@@ -117,13 +121,18 @@ export function App() {
       <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} />
 
       <main className="app-main">
-        <EditorPane editor={editor} editable loading={loading} />
+        <EditorPane editor={editor} editable={!replaying} loading={loading} />
         <aside className="app-sidebar">
           <PresencePanel peers={collab.status.peers} selfName={userName} selfColor={userColor} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}
             totalUpdateBytes={collab.totalUpdateBytes}
             persistence={collab.persistence}
+          />
+          <HistoryPanel
+            history={collab.history}
+            historySize={collab.historySize}
+            onReplayModeChange={setReplaying}
           />
           <PwaPanel />
           <section className="help-panel">

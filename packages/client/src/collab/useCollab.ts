@@ -4,9 +4,11 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import {
   createProvider,
   colorFromString,
+  HistoryRecorder,
   type CollabMode,
   type CollabProvider,
   type CollabStatus,
+  type HistoryEntry,
 } from '@colanwrite/shared'
 
 export type PersistencePhase = 'idle' | 'loading' | 'ready' | 'error'
@@ -22,6 +24,12 @@ export interface CollabSession {
   /** 累计发送的 CRDT update 字节数 */
   totalUpdateBytes: number
   reconnect: () => void
+  /** 版本历史记录器；doc 未就绪时为 null */
+  history: HistoryRecorder | null
+  /** 历史条目数，用于界面响应式更新 */
+  historySize: number
+  /** 清空历史（回放前建议先清，避免把回放本身记进去） */
+  clearHistory: () => void
 }
 
 const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [] }
@@ -49,9 +57,15 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
   const [identity, setIdentity] = useState<{ doc: Y.Doc; provider: CollabProvider } | null>(null)
   const [lastUpdateBytes, setLastUpdateBytes] = useState(0)
   const [totalUpdateBytes, setTotalUpdateBytes] = useState(0)
+  const [historySize, setHistorySize] = useState(0)
 
   // 用 ref 保存实例，避免 React 严格模式下的重复创建
-  const sessionRef = useRef<{ doc: Y.Doc; provider: CollabProvider; idb: IndexeddbPersistence } | null>(null)
+  const sessionRef = useRef<{
+    doc: Y.Doc
+    provider: CollabProvider
+    idb: IndexeddbPersistence
+    history: HistoryRecorder
+  } | null>(null)
 
   useEffect(() => {
     if (!enabled || !room) {
@@ -65,6 +79,11 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     setPersistence('loading')
     setLastUpdateBytes(0)
     setTotalUpdateBytes(0)
+    setHistorySize(0)
+
+    // 版本历史：记录每一次增量，供回放使用。
+    // 上限 5000 条，超出后会把最早的合并成基线（见 shared/history.ts）
+    const history = new HistoryRecorder({ maxEntries: 5000 })
 
     // 1) 先挂本地持久化，保证离线可用
     const idb = new IndexeddbPersistence(`colanwrite-${room}`, doc)
@@ -81,7 +100,11 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
 
     // 2) 统计增量传输量，供流量面板展示
     const onUpdate = (update: Uint8Array, origin: unknown) => {
-      // 只统计本地产生的更新，远程更新不计入"我们发出去了多少"
+      // 历史记录同时收本地与远端，这样回放才反映真实协作过程
+      history.record(update, origin)
+      setHistorySize(history.size)
+
+      // 流量统计只算本地产生量
       if (origin === 'remote') return
       setLastUpdateBytes(update.length)
       setTotalUpdateBytes((n) => n + update.length)
@@ -103,7 +126,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     })
     setStatus(provider.status)
 
-    sessionRef.current = { doc, provider, idb }
+    sessionRef.current = { doc, provider, idb, history }
     setIdentity({ doc, provider })
 
     return () => {
@@ -123,6 +146,11 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     sessionRef.current?.provider.reconnect()
   }, [])
 
+  const clearHistory = useCallback(() => {
+    sessionRef.current?.history.clear()
+    setHistorySize(0)
+  }, [])
+
   return {
     doc: identity?.doc ?? null,
     provider: identity?.provider ?? null,
@@ -131,5 +159,8 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     lastUpdateBytes,
     totalUpdateBytes,
     reconnect,
+    history: sessionRef.current?.history ?? null,
+    historySize,
+    clearHistory,
   }
 }

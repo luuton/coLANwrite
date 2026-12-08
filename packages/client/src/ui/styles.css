@@ -536,3 +536,54 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .pwa-panel .btn-secondary { margin-top: 8px; }
+
+/* ========== 版本历史 ========== */
+.history-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.history-slider {
+  width: 100%;
+  margin: 4px 0 8px;
+  accent-color: var(--primary);
+}
+
+.history-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  margin-bottom: 8px;
+}
+
+.history-preview {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--text);
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0 0 8px;
+}
+
+.history-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.history-actions .btn-ghost {
+  font-size: 0.6875rem;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+}
