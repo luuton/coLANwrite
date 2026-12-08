@@ -8,7 +8,7 @@
 import { execFileSync } from 'node:child_process'
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { localIPv4, CERT_DIR } from '../packages/server/src/tls.ts'
+import { localIPv4, publicHosts, isIPv4, CERT_DIR } from '../packages/server/src/tls.ts'
 
 interface SelfSigned {
   private: string
@@ -30,7 +30,12 @@ async function generate(): Promise<SelfSigned> {
           // type 7 = IP, type 2 = DNS
           altNames: [
             { type: 2, value: 'localhost' },
+            // 网卡上的 IPv4
             ...localIPv4().map((ip) => ({ type: 7, ip })),
+            // 显式指定的公网地址：云服务器必填，否则 NAT 后的公网 IP 不在 SAN 里
+            ...publicHosts().map((h) =>
+              isIPv4(h) ? { type: 7, ip: h } : { type: 2, value: h }
+            ),
           ],
         },
       ],
@@ -43,8 +48,11 @@ async function generate(): Promise<SelfSigned> {
 }
 
 const ips = localIPv4()
-if (ips.length === 0) {
-  console.error('未检测到任何非回环 IPv4 地址，无法生成有意义的证书。')
+const hosts = publicHosts()
+
+if (ips.length === 0 && hosts.length === 0) {
+  console.error('未检测到任何可用地址。')
+  console.error('云服务器请指定公网地址：PUBLIC_HOST=47.96.238.237 npm run cert')
   process.exit(1)
 }
 
@@ -59,7 +67,12 @@ writeFileSync(certPath, pems.cert)
 console.log('\n✅ 证书已生成')
 console.log('   key :', keyPath)
 console.log('   cert:', certPath)
-console.log('   SAN 覆盖的地址:', ips.join(', '), '(以及 localhost)')
+console.log('   SAN 覆盖的地址:', [...ips, ...hosts].join(', '), '(以及 localhost)')
+if (hosts.length === 0) {
+  console.log('')
+  console.log('   提示：若部署在云服务器，公网 IP 不在网卡上，需显式指定：')
+  console.log('     PUBLIC_HOST=<公网IP或域名> npm run cert')
+}
 console.log('\n下一步：把证书导入系统信任库，否则 Service Worker 无法注册。')
 console.log('  Windows（当前用户，无需管理员）:')
 console.log(`    certutil -user -addstore Root "${certPath}"`)

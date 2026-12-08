@@ -9,6 +9,29 @@ export const CERT_DIR = join(HERE, '..', 'certs')
 const KEY_PATH = join(CERT_DIR, 'key.pem')
 const CERT_PATH = join(CERT_DIR, 'cert.pem')
 
+/**
+ * 读取显式指定的公网地址（云服务器需要）。
+ *
+ * 云主机的公网 IP 是 NAT 映射，不在任何网卡上，localIPv4() 收集不到。
+ * 若证书 SAN 里没有用户实际访问的地址，浏览器会判定证书不匹配并拒绝连接。
+ *
+ * 通过环境变量提供：
+ *   PUBLIC_HOST=47.96.238.237          （只写 IP 或域名）
+ *   PUBLIC_HOST=47.96.238.237,example.com  （多个用逗号分隔）
+ */
+export function publicHosts(): string[] {
+  const raw = process.env['PUBLIC_HOST'] ?? ''
+  return raw
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+}
+
+/** 判断字符串是否为 IPv4 字面量 */
+export function isIPv4(s: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(s)
+}
+
 /** 枚举本机所有非回环 IPv4 地址：证书 SAN 必须覆盖它们，否则浏览器拒绝 */
 export function localIPv4(): string[] {
   const out: string[] = []
