@@ -207,6 +207,9 @@ sudo security add-trusted-cert -d -r trustRoot   -k /Library/Keychains/System.ke
 
 1. **给房间设口令**——不设则任何人知道短码就能读写你的文档
 2. **前面套 Nginx 限流**——否则连接数和请求速率都没有上限
+3. **限制管理面板只允许内网访问**——`/admin` 可关闭任意房间
+
+审计结论与已知限制见 [docs/security-audit.md](./docs/security-audit.md)。
 
 详见 [docs/deploy-nginx.md](./docs/deploy-nginx.md)。
 

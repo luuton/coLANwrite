@@ -14,6 +14,7 @@ import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
+import { AdminPanel } from './AdminPanel.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -93,6 +94,15 @@ export function App() {
     setRoom(null)
     setRoomPassword(undefined)
   }, [])
+
+  // 极简路由：/admin 显示后端管理面板
+  if (location.pathname === '/admin') {
+    return (
+      <div className="app-shell">
+        <AdminPanel />
+      </div>
+    )
+  }
 
   if (!room) {
     return (

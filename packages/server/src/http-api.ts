@@ -1,7 +1,68 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registry } from './room.ts'
 import { normalizeShortCode } from '@colanwrite/shared/protocol'
-import { hashPassword, validatePassword } from '@colanwrite/shared/roomAuth'
+import { hashPassword, validatePassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
+import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
+import { verifyAdmin } from './adminAuth.ts'
+import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const DATA_DIR = join(HERE, '..', 'data')
+
+/**
+ * 统计各房间磁盘占用（字节）。
+ * 文档以 `<短码>.ydoc` 落盘（文件名经 encodeURIComponent 编码）。
+ * 返回 Map<短码, 字节数>；目录不存在时返回空 Map。
+ */
+function diskUsageByRoom(): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!existsSync(DATA_DIR)) return out
+  let files: string[]
+  try {
+    files = readdirSync(DATA_DIR)
+  } catch {
+    return out
+  }
+  for (const f of files) {
+    if (!f.endsWith('.ydoc')) continue
+    const code = decodeURIComponent(f.slice(0, -5))
+    try {
+      out.set(code, statSync(join(DATA_DIR, f)).size)
+    } catch {
+      // 文件在遍历中被删除等情况，忽略
+    }
+  }
+  return out
+}
+
+/**
+ * 删除某房间的磁盘文档。
+ *
+ * 必须在 remove() 时一并调用：否则删除只是从注册表摘掉记录，
+ * 磁盘上的 .ydoc 会永久残留——既悄悄占满磁盘，
+ * 又埋下「短码复用时恢复旧内容」的隐患。
+ *
+ * 返回是否真的删除了文件。
+ */
+function removeRoomFile(code: string): boolean {
+  const file = join(DATA_DIR, `${encodeURIComponent(code)}.ydoc`)
+  if (!existsSync(file)) return false
+  try {
+    unlinkSync(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 汇总 data 目录总占用 */
+function totalDiskUsage(): number {
+  let total = 0
+  for (const v of diskUsageByRoom().values()) total += v
+  return total
+}
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body)
@@ -40,7 +101,9 @@ export async function handleApi(
   res: ServerResponse,
   pathname: string,
   /** 查询某文档当前的实时连接数；未提供时回退到注册表缓存 */
-  countOf?: (documentName: string) => number
+  countOf?: (documentName: string) => number,
+  /** 断开某房间的全部在线连接；关闭房间时使用 */
+  disconnectRoom?: (documentName: string) => number
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/')) return false
 
@@ -81,15 +144,199 @@ export async function handleApi(
     }
 
     const hash = password ? await hashPassword(password) : null
-    const room = registry.allocate(title, hash)
+    // 归属凭证：只在创建时生成并返回一次，服务端只存摘要
+    const ownerToken = generateOwnerToken()
+    const ownerHash = await hashPassword(ownerToken, 'owner')
+
+    const room = registry.allocate(title, hash, ownerHash)
     if (!room) { json(res, 503, { error: '房间数量已达上限' }); return true }
+
     json(res, 201, {
       code: room.code,
       name: room.name,
       title: room.title,
       // 只回传「是否设了口令」，绝不回传口令或摘要
       hasPassword: room.passwordHash !== null,
+      // 仅此一次返回；客户端应存入 localStorage
+      ownerToken,
     })
+    return true
+  }
+
+  // 关闭房间：必须提供创建时拿到的 ownerToken
+  const closeMatch = /^\/api\/rooms\/([^/]+)\/close$/.exec(pathname)
+  if (closeMatch && req.method === 'POST') {
+    const code = normalizeShortCode(decodeURIComponent(closeMatch[1]!))
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+
+    const room = registry.get(code)
+    if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    if (room.closed) { json(res, 409, { error: '房间已关闭' }); return true }
+
+    // 没有归属凭证的房间不可被关闭（例如直接通过 URL 进入的房间）
+    if (room.ownerHash === null) {
+      json(res, 403, { error: '该房间没有创建者凭证，无法关闭' })
+      return true
+    }
+
+    let token = ''
+    try {
+      const raw = await readBody(req)
+      if (raw) {
+        const body = JSON.parse(raw) as { ownerToken?: unknown }
+        if (typeof body.ownerToken === 'string') token = body.ownerToken
+      }
+    } catch {
+      json(res, 400, { error: '请求格式不正确' })
+      return true
+    }
+
+    // 恒定时间比较摘要，避免时序侧信道
+    const provided = await hashPassword(token, 'owner')
+    if (!timingSafeEqual(provided, room.ownerHash)) {
+      json(res, 403, { error: '只有创建者可以关闭该房间' })
+      return true
+    }
+
+    registry.close(room.name)
+    // 仅标记不够：已连接的用户仍能继续编辑，必须主动断开
+    const kicked = disconnectRoom?.(room.name) ?? 0
+    json(res, 200, { ok: true, code: room.code, closedAt: room.closedAt, kicked })
+    return true
+  }
+
+/** 管理接口统一鉴权：失败直接 401 返回 */
+  const requireAdmin = (): boolean => {
+    if (verifyAdmin(req.headers as Record<string, string | string[] | undefined>)) return true
+    json(res, 401, { error: '需要管理令牌（Authorization: Bearer <token>）' })
+    return false
+  }
+
+  // 创建者修改房间标题：需 ownerToken
+  const titleMatch = /^\/api\/rooms\/([^/]+)\/title$/.exec(pathname)
+  if (titleMatch && req.method === 'POST') {
+    const code = normalizeShortCode(decodeURIComponent(titleMatch[1]!))
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+
+    const room = registry.get(code)
+    if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    if (room.closed) { json(res, 409, { error: '房间已关闭' }); return true }
+    if (room.ownerHash === null) {
+      json(res, 403, { error: '该房间没有创建者凭证，无法修改' })
+      return true
+    }
+
+    let token = ''
+    let title = ''
+    try {
+      const raw = await readBody(req)
+      if (raw) {
+        const body = JSON.parse(raw) as { ownerToken?: unknown; title?: unknown }
+        if (typeof body.ownerToken === 'string') token = body.ownerToken
+        if (typeof body.title === 'string') title = body.title.trim()
+      }
+    } catch {
+      json(res, 400, { error: '请求格式不正确' })
+      return true
+    }
+
+    const provided = await hashPassword(token, 'owner')
+    if (!timingSafeEqual(provided, room.ownerHash)) {
+      json(res, 403, { error: '只有创建者可以修改该房间' })
+      return true
+    }
+    if (!title) { json(res, 400, { error: '标题不能为空' }); return true }
+
+    registry.setTitle(room.name, title)
+    json(res, 200, { ok: true, code: room.code, title: registry.get(code)?.title })
+    return true
+  }
+
+  // 管理端修改任意房间标题：凭管理令牌
+  const adminTitle = /^\/api\/admin\/rooms\/([^/]+)\/title$/.exec(pathname)
+  if (adminTitle && req.method === 'POST') {
+    if (!requireAdmin()) return true
+    const code = normalizeShortCode(decodeURIComponent(adminTitle[1]!))
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+    const room = registry.get(code)
+    if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+
+    let title = ''
+    try {
+      const raw = await readBody(req)
+      if (raw) {
+        const body = JSON.parse(raw) as { title?: unknown }
+        if (typeof body.title === 'string') title = body.title.trim()
+      }
+    } catch {
+      json(res, 400, { error: '请求格式不正确' })
+      return true
+    }
+    if (!title) { json(res, 400, { error: '标题不能为空' }); return true }
+
+    registry.setTitle(room.name, title)
+    json(res, 200, { ok: true, code: room.code, title: registry.get(code)?.title })
+    return true
+  }
+
+  // 管理面板：列出全部房间（含已关闭）
+  if (pathname === '/api/admin/rooms' && req.method === 'GET') {
+    if (!requireAdmin()) return true
+    const usage = diskUsageByRoom()
+    const rooms = registry.adminList().map((r) => {
+      const live = countOf?.(r.code)
+      const withUsers = live === undefined ? r : { ...r, users: live }
+      // 磁盘占用按房间附上，便于发现异常增长的文档
+      return { ...withUsers, diskBytes: usage.get(r.code) ?? 0 }
+    })
+    const mem = process.memoryUsage()
+    const stats = {
+      total: rooms.length,
+      active: rooms.filter((r) => !r.closed).length,
+      closed: rooms.filter((r) => r.closed).length,
+      users: rooms.reduce((n, r) => n + r.users, 0),
+    }
+    // 运行时指标：判断服务健康与是否需要扩容
+    const runtime = {
+      uptimeSec: Math.floor(process.uptime()),
+      rssMB: Math.round(mem.rss / 1048576),
+      heapUsedMB: Math.round(mem.heapUsed / 1048576),
+      nodeVersion: process.version,
+      diskBytes: totalDiskUsage(),
+    }
+    json(res, 200, { rooms, stats, runtime, ts: Date.now() })
+    return true
+  }
+
+  // 管理端强制关闭任意房间（无需创建者 token，凭管理令牌）
+  const adminClose = /^\/api\/admin\/rooms\/([^/]+)\/close$/.exec(pathname)
+  if (adminClose && req.method === 'POST') {
+    if (!requireAdmin()) return true
+    const code = normalizeShortCode(decodeURIComponent(adminClose[1]!))
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+
+    const room = registry.get(code)
+    if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    if (room.closed) { json(res, 409, { error: '房间已关闭' }); return true }
+
+    registry.close(room.name)
+    const kicked = disconnectRoom?.(room.name) ?? 0
+    json(res, 200, { ok: true, code: room.code, closedAt: room.closedAt, kicked })
+    return true
+  }
+
+  // 管理端彻底删除房间（关闭后再删除，清理列表）
+  const adminRemove = /^\/api\/admin\/rooms\/([^/]+)$/.exec(pathname)
+  if (adminRemove && req.method === 'DELETE') {
+    if (!requireAdmin()) return true
+    const code = normalizeShortCode(decodeURIComponent(adminRemove[1]!))
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+    const room = registry.get(code)
+    if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    registry.remove(room.name)
+    // 同步清理磁盘文档，避免残留占用空间与短码复用时的旧内容复活
+    const fileRemoved = removeRoomFile(room.code)
+    json(res, 200, { ok: true, code, fileRemoved })
     return true
   }
 
@@ -98,8 +345,13 @@ export async function handleApi(
   if (m && req.method === 'GET') {
     const code = normalizeShortCode(decodeURIComponent(m[1]!))
     if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
-    const room = registry.ensure(code)
+    // 只查询，不创建。
+    // 之前用 ensure() 有一个真实漏洞：管理端删除的房间，任何人 GET
+    // 该短码就能重建出一个「无主房间」——没有创建者凭证（关不掉）、
+    // 也没有口令，成为无法管理的孤儿记录。
+    const room = registry.get(code)
     if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    if (room.closed) { json(res, 410, { error: '房间已关闭' }); return true }
     const live = countOf?.(room.name)
     json(res, 200, {
       code: room.code,
@@ -108,6 +360,13 @@ export async function handleApi(
       users: live ?? room.users,
       hasPassword: room.passwordHash !== null,
     })
+    return true
+  }
+
+  // 管理令牌校验（供前端登录管理面板时确认）
+  if (pathname === '/api/admin/verify' && req.method === 'GET') {
+    if (!requireAdmin()) return true
+    json(res, 200, { ok: true })
     return true
   }
 

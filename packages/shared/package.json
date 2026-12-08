@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
     "./types": "./src/types.ts",
-    "./roomAuth": "./src/roomAuth.ts"
+    "./roomAuth": "./src/roomAuth.ts",
+    "./roomOwner": "./src/roomOwner.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

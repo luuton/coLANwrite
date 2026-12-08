@@ -190,7 +190,65 @@ ws.on('error', e => console.log('WSS 失败:', e.message))
 
 ---
 
-## 六、口令与限流的分工
+## 六、保护管理面板（必须做）
+
+`/admin` 与 `/api/admin/*` 能关闭任意房间、删除记录。虽然需要管理令牌，
+但令牌保存在浏览器 localStorage，一旦被 XSS 或恶意扩展获取即可失守。
+
+**最基本的第二道防线：只允许内网或指定 IP 访问。**
+
+在 server 块内、其他 location 之前插入：
+
+```nginx
+# 管理面板：仅允许内网与指定 IP
+location ~ ^/(admin|api/admin) {
+    allow 127.0.0.1;
+    allow 192.168.0.0/16;      # 内网
+    allow 10.0.0.0/8;
+    # 若需从固定公网 IP 访问，加一行：
+    # allow 203.0.113.42;
+    deny all;
+
+    limit_req zone=cw_req burst=10 nodelay;
+    limit_req_status 429;
+
+    proxy_pass https://127.0.0.1:8843;
+    proxy_ssl_verify off;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+**注意**：如果用了 Cloudflare 橙云，`$remote_addr` 是 Cloudflare 的 IP，
+上述 allow 规则会失效。此时需要：
+
+1. 用 Cloudflare 的真实 IP 段（`set_real_ip_from` + `real_ip_header CF-Connecting-IP`）
+2. 或在 Cloudflare 上配 WAF 规则限制 `/admin` 路径
+3. 或干脆不把管理面板暴露到公网
+
+**最稳妥的做法**：管理面板只在内网访问（`allow 192.168.0.0/16; deny all;`），
+需要远程管理时走 Tailscale / SSH 隧道。
+
+### 管理令牌怎么配
+
+```bash
+# 方式一：环境变量（推荐，重启后不变）
+systemctl edit colanwrite
+# 加入：
+#   [Service]
+#   Environment=ADMIN_TOKEN=换成你自己的长随机串
+systemctl daemon-reload && systemctl restart colanwrite
+
+# 方式二：不配置，服务启动时随机生成并打印到日志
+journalctl -u colanwrite -n 30 | grep -A 3 "管理面板"
+```
+
+**令牌泄漏后**：改环境变量并重启，旧令牌立即失效。
+
+## 七、口令与限流的分工
 
 两者防的是不同威胁，都要有：
 
@@ -200,13 +258,15 @@ ws.on('error', e => console.log('WSS 失败:', e.message))
 | 限流 `limit_req` | 接口被刷、暴力猜口令 | Nginx |
 | 限连接 `limit_conn` | 连接数耗尽（DoS） | Nginx |
 | 安全组白名单 | 完全不让陌生人访问 | 云平台 |
+| 管理面板 IP 白名单 | 管理接口被越权访问 | Nginx |
+| 管理令牌 | 管理接口需要凭证 | 应用层 |
 
 **限流对暴力猜口令很重要**：房间口令没有应用层的失败计数，
 靠 Nginx 的每秒 10 次限制，6 位短码 + 口令的组合爆破成本大幅上升。
 
 ---
 
-## 七、常见问题
+## 八、常见问题
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
@@ -219,7 +279,7 @@ ws.on('error', e => console.log('WSS 失败:', e.message))
 
 ---
 
-## 八、运维
+## 九、运维
 
 ```bash
 nginx -t                              # 改配置后必查

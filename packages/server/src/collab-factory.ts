@@ -48,6 +48,8 @@ export interface CollabOptions {
   passwordOf?: (documentName: string) => string | null
   /** 房间是否已存在；用于阻止匿名创建任意房间 */
   roomExists?: (documentName: string) => boolean
+  /** 房间是否已被创建者关闭；关闭后拒绝新连接 */
+  isRoomClosed?: (documentName: string) => boolean
   /**
    * 允许连接到尚未注册的房间（默认 true）。
    * 设为 false 时，只有通过 POST /api/rooms 创建过的房间才能连入，
@@ -121,6 +123,11 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     async onAuthenticate({ documentName, token }) {
       const { password, readOnly } = parseToken(token ?? '')
 
+      // 0) 已关闭的房间拒绝任何连接
+      if (opts.isRoomClosed?.(documentName)) {
+        throw new Error('房间已关闭')
+      }
+
       // 1) 房间必须已存在（除非显式允许匿名建房）
       const allowUnknown = opts.allowUnknownRoom ?? true
       if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
@@ -161,6 +168,31 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     /** 供 API 层直接查询某文档的实时连接数 */
     connectionCount(documentName: string): number {
       return instance.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0
+    },
+
+    /**
+     * 断开某房间的全部在线连接。
+     *
+     * 用于「关闭房间」：仅标记 closed 只能拒绝新连接，
+     * 已连接的用户仍能继续编辑，与「关闭」的语义不符。
+     *
+     * 这里逐个调用 connection.close()，客户端会收到断开事件并停止同步。
+     * 返回被断开的连接数，便于调用方记录日志或返回给管理界面。
+     */
+    disconnectRoom(documentName: string): number {
+      const doc = instance.hocuspocus.documents.get(documentName)
+      if (!doc) return 0
+      const conns = doc.getConnections()
+      let closed = 0
+      for (const conn of conns) {
+        try {
+          conn.close({ code: 1000, reason: '房间已关闭' } as never)
+          closed++
+        } catch {
+          // 已断开的连接可能抛错，忽略
+        }
+      }
+      return closed
     },
     stats(): { documents: number } {
       return { documents: instance.hocuspocus.getDocumentsCount() }

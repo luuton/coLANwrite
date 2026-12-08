@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { RoomSummary } from '@colanwrite/shared'
-import { listRooms, createRoom, checkServer, getRoom } from '../api/rooms.ts'
+import { listRooms, createRoom, checkServer, getRoom, closeRoom, renameRoom } from '../api/rooms.ts'
+import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
 import { normalizeShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
@@ -22,6 +23,15 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
   const [creating, setCreating] = useState(false)
   const [password, setPassword] = useState('')
   const [roomNeedsPassword, setRoomNeedsPassword] = useState(false)
+  const [closing, setClosing] = useState<string | null>(null)
+  /** 本机创建过的房间码，用于决定是否显示关闭按钮 */
+  const [ownedCodes, setOwnedCodes] = useState<string[]>([])
+
+  const refreshOwned = useCallback(() => {
+    setOwnedCodes(loadOwnedRooms().map((r) => r.code))
+  }, [])
+
+  useEffect(() => { refreshOwned() }, [refreshOwned])
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -33,11 +43,51 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
 
   useEffect(() => { void refresh() }, [refresh])
 
+  const handleRename = useCallback(async (code: string, current: string) => {
+    const token = getOwnerToken(code)
+    if (!token) { setError('本机没有该房间的创建凭证，无法修改'); return }
+    const next = window.prompt('新的房间标题', current)
+    if (next === null) return
+    const t = next.trim()
+    if (!t) { setError('标题不能为空'); return }
+    try {
+      await renameRoom(code, t, token)
+      await refresh()
+    } catch (e) {
+      setError('修改失败：' + (e instanceof Error ? e.message : String(e)))
+    }
+  }, [refresh])
+
+
+  const handleClose = useCallback(async (code: string) => {
+    const token = getOwnerToken(code)
+    if (!token) {
+      setError('本机没有该房间的创建凭证，无法关闭')
+      return
+    }
+    if (!window.confirm(`确定关闭房间 ${code}？关闭后其他人将无法加入。`)) return
+
+    setClosing(code)
+    setError(null)
+    try {
+      await closeRoom(code, token)
+      forgetOwnedRoom(code)
+      refreshOwned()
+      await refresh()
+    } catch (e) {
+      setError(`关闭失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setClosing(null)
+    }
+  }, [refresh, refreshOwned])
+
   const handleCreate = async (): Promise<void> => {
     setCreating(true)
     setError(null)
     try {
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
+      // 记住归属凭证，之后才能关闭这个房间
+      if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
       onEnterRoom(room.code, password.trim() || undefined)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
@@ -166,7 +216,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
         ) : (
           <ul className="room-list">
             {rooms.map((r) => (
-              <li key={r.code}>
+              <li key={r.code} className="room-row">
                 <button type="button" className="room-item" onClick={() => onEnterRoom(r.code)}>
                   <span className="room-item-code">{r.code}</span>
                   <span className="room-item-title">{r.title}</span>
@@ -175,6 +225,28 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
                     {r.users} 人在线
                   </span>
                 </button>
+                {/* 只有本机创建的房间才显示关闭按钮 */}
+                {ownedCodes.includes(r.code) && (
+                  <>
+                    <button
+                      type="button"
+                      className="room-rename"
+                      title="修改标题（仅创建者可用）"
+                      onClick={() => void handleRename(r.code, r.title)}
+                    >
+                      改名
+                    </button>
+                    <button
+                      type="button"
+                      className="room-close"
+                      title="关闭房间（仅创建者可用）"
+                      disabled={closing === r.code}
+                      onClick={() => void handleClose(r.code)}
+                    >
+                      {closing === r.code ? '…' : '关闭'}
+                    </button>
+                  </>
+                )}
               </li>
             ))}
           </ul>
