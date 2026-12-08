@@ -19,22 +19,18 @@ concurrency:
 
 jobs:
   verify:
-    name: 类型检查 / 测试 / 构建
+    # 这个 name 就是分支保护里要填的检查名称，改动需同步更新 CONTRIBUTING
+    name: verify
     runs-on: ubuntu-latest
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: [22.x]
 
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 配置 Node ${{ matrix.node-version }}
+      - name: 配置 Node 22
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: '22'
           cache: npm
 
       # 用 npm ci 而非 npm install：严格按 lockfile 安装，保证可复现
@@ -67,7 +63,7 @@ jobs:
 
   # 契约文件变更检查：改动公共接口时提醒需要三线确认
   contract-check:
-    name: 公共契约变更检查
+    name: contract-check
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
 
