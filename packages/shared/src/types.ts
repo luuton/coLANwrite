@@ -25,6 +25,12 @@ export type CollabPhase =
   | 'connected'
   | 'reconnecting'
   | 'offline'
+  /**
+   * 鉴权失败：口令错误、房间已关闭、或被服务端拒绝。
+   * 与 offline 分开，因为重试没有意义——用户需要改口令或换房间，
+   * 而不是点「手动重连」。
+   */
+  | 'auth-failed'
 
 export interface CollabStatus {
   phase: CollabPhase

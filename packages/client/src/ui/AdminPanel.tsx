@@ -4,6 +4,7 @@ import {
   loadAdminToken, saveAdminToken,
   type AdminRoom, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
+import { useDialog } from './Dialog.tsx'
 
 /**
  * 后端管理面板（/admin）。
@@ -12,6 +13,7 @@ import {
  * 鉴权：管理接口需要 ADMIN_TOKEN；令牌存在 localStorage 仅为本机方便。
  */
 export function AdminPanel() {
+  const dialog = useDialog()
   const [token, setToken] = useState<string>(() => loadAdminToken())
   const [tokenInput, setTokenInput] = useState('')
   const [authed, setAuthed] = useState<boolean>(false)
@@ -77,7 +79,13 @@ export function AdminPanel() {
   }
 
   const forceClose = async (code: string): Promise<void> => {
-    if (!window.confirm('强制关闭房间 ' + code + '？所有在线用户将被断开。')) return
+    const ok = await dialog.confirm({
+      title: '强制关闭房间 ' + code + '？',
+      description: '该房间所有在线用户将被立即断开，之后无法再加入。',
+      confirmText: '强制关闭',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(code)
     try {
       await adminCloseRoom(code, token)
@@ -88,7 +96,13 @@ export function AdminPanel() {
   }
 
   const remove = async (code: string): Promise<void> => {
-    if (!window.confirm('彻底删除房间 ' + code + ' 的记录？文档数据仍保留在磁盘。')) return
+    const ok = await dialog.confirm({
+      title: '删除房间 ' + code + '？',
+      description: '将从列表移除该房间，并同时删除服务器上的文档文件，此操作不可恢复。',
+      confirmText: '删除',
+      danger: true,
+    })
+    if (!ok) return
     setBusy(code)
     try {
       await adminRemoveRoom(code, token)
@@ -112,7 +126,12 @@ export function AdminPanel() {
   }
 
   const rename = async (code: string, current: string): Promise<void> => {
-    const next = window.prompt('新的房间标题', current)
+    const next = await dialog.prompt({
+      title: '修改房间标题',
+      defaultValue: current,
+      requireNonEmpty: true,
+      maxLength: 80,
+    })
     if (next === null) return
     const t = next.trim()
     if (!t) { setError('标题不能为空'); return }

@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
+import { authThrottle } from './authThrottle.ts'
 
 /**
  * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
@@ -120,8 +121,23 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      *
      * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
      */
-    async onAuthenticate({ documentName, token }) {
+    async onAuthenticate({ documentName, token, request }) {
       const { password, readOnly } = parseToken(token ?? '')
+
+      // 客户端 IP。
+      // Hocuspocus 的 request 是 Web Fetch API 的 Request，headers 用 .get()。
+      // 优先 X-Forwarded-For（经 Nginx / Cloudflare 时由它们注入），
+      // 否则退化为 unknown——此时同房间失败共享一个计数桶，
+      // 仍比完全不限流强，但会误伤同房间的其他用户。
+      const xff = request?.headers?.get?.('x-forwarded-for') ?? ''
+      const ip = (xff.split(',')[0] ?? '').trim() || 'unknown'
+
+      // -1) 失败次数过多时直接拒绝，即使口令正确
+      const blocked = authThrottle.blockedFor(ip, documentName)
+      if (blocked > 0) {
+        const sec = Math.ceil(blocked / 1000)
+        throw new Error('尝试过于频繁，请 ' + sec + ' 秒后重试')
+      }
 
       // 0) 已关闭的房间拒绝任何连接
       if (opts.isRoomClosed?.(documentName)) {
@@ -134,12 +150,14 @@ export async function createCollaboration(opts: CollabOptions = {}) {
         throw new Error('房间不存在')
       }
 
-      // 2) 校验口令
+      // 2) 校验口令（失败计入限流）
       const stored = opts.passwordOf?.(documentName) ?? null
       const ok = await verifyRoomPassword(password, stored)
       if (!ok) {
+        authThrottle.recordFailure(ip, documentName)
         throw new Error('房间口令错误')
       }
+      authThrottle.recordSuccess(ip, documentName)
 
       // 3) 只读标记优先于旧的 isReadOnly 钩子
       if (readOnly) return { readOnly: true }

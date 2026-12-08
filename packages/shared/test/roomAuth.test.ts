@@ -9,9 +9,10 @@ import {
   MIN_PASSWORD_LENGTH,
 } from '../src/roomAuth.ts'
 
-test('validatePassword 拒绝过短口令', () => {
-  assert.ok(validatePassword('a'.repeat(MIN_PASSWORD_LENGTH - 1)))
-  assert.equal(validatePassword('a'.repeat(MIN_PASSWORD_LENGTH)), null)
+test('validatePassword 拒绝过短口令（下限 8 位）', () => {
+  assert.equal(MIN_PASSWORD_LENGTH, 8)
+  assert.ok(validatePassword('a'.repeat(7)), '7 位应被拒绝')
+  assert.equal(validatePassword('a'.repeat(8)), null, '8 位应通过')
 })
 
 test('validatePassword 拒绝超长口令', () => {

@@ -740,3 +740,90 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--text-muted);
 }
 .room-rename:hover { background: var(--bg); color: var(--text); }
+
+/* 鉴权失败：与离线区分，用醒目颜色 */
+.phase-auth-failed .status-dot { background: var(--danger); }
+.phase-auth-failed .status-text strong { color: var(--danger); }
+
+/* 名字为空时的高亮提示 */
+.name-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  background: #fef2f2;
+}
+
+/* ========== 应用内对话框 ========== */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1000;
+  animation: dialog-fade 0.12s ease-out;
+}
+
+@keyframes dialog-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dialog {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 40px rgba(15, 23, 42, 0.22);
+  padding: 20px;
+  width: min(400px, 100%);
+  animation: dialog-rise 0.14s ease-out;
+}
+
+@keyframes dialog-rise {
+  from { transform: translateY(6px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.dialog-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.dialog-desc {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin: 0 0 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.dialog-input {
+  width: 100%;
+  font-size: 0.875rem;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+.dialog-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dialog-cancel { padding: 7px 14px; }
+.dialog-confirm { padding: 7px 16px; }
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.btn-danger:hover:not(:disabled) { background: #b91c1c; }

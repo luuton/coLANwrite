@@ -63,7 +63,8 @@ export class WsProvider extends BaseProvider {
         this.markSynced()
       },
       onAuthenticationFailed: () => {
-        this.setPhase('offline')
+        // 与离线区分：重连解决不了口令错误，界面应直接提示原因
+        this.setPhase('auth-failed')
       },
     })
 

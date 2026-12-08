@@ -37,7 +37,11 @@ export function normalizeBackendOrigin(input: string, preferSecure = false): str
   // 先看是否已带协议。带协议但协议不是 http(s) 时直接拒绝，
   // 否则 "ftp://a.com" 会被当成裸主机名补成 "https://ftp://a.com"，
   // URL 解析后主机名变成 "ftp"，静默得到一个错误地址。
-  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw)
+  // 判断是否带协议。
+  // 不能只看 "xxx:" ——像 `localhost:8443` 这种「主机:端口」也会匹配，
+  // 被误判成协议后 URL 解析会把 host 解析为空。
+  // 真正的 http(s) 协议要求后面跟 //。
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(raw)
   let candidate: string
   if (hasScheme) {
     if (!/^https?:\/\//i.test(raw)) return null
@@ -55,6 +59,20 @@ export function normalizeBackendOrigin(input: string, preferSecure = false): str
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+
+  // 主机名校验。
+  // new URL() 会接受一些畸形输入（例如 'https://bad!!' 能解析成功），
+  // 若不校验就会把明显错误的地址当成合法值保存，
+  // 用户随后遇到「保存成功但连不上」，很难定位。
+  const host = url.hostname
+  if (!host) return null
+  // IPv4 字面量
+  const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+  // 主机名：标签由字母/数字/连字符组成，长度 1-63，点分隔；单标签（如 localhost）也合法
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+  const isHostname = new RegExp('^' + label + '(?:\.' + label + ')*$', 'i').test(host)
+  if (!isIPv4 && !isHostname) return null
+
   // 去掉路径、查询、hash，只保留 origin
   return url.origin
 }
