@@ -90,6 +90,7 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 | 前端（Cloudflare Pages） | [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) |
 | 后端（云服务器） | [docs/deploy-server.md](./docs/deploy-server.md) |
 | 反向代理与防护 | [docs/deploy-nginx.md](./docs/deploy-nginx.md) |
+| 部署现状与验证结果 | [docs/deploy-status.md](./docs/deploy-status.md) |
 | 配置速查 | [docs/cloudflare-config.md](./docs/cloudflare-config.md) |
 
 **云服务器部署的关键一步**：公网 IP 不在网卡上，证书必须显式指定：
