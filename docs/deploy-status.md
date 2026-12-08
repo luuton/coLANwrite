@@ -32,7 +32,8 @@
 | 房间口令 | ✅ | 空/错口令拒绝，正确放行 |
 | 限流 | ✅ | 60 请求中 25 个 429，3 秒后恢复 |
 | 前端静态站 | ✅ 已部署 | `colanwrite.luuton.cn`（Cloudflare Pages） |
-| 后端子域 | ⏳ 待放行 443 | `colanwriteapi.luuton.cn`（橙云） |
+| 后端子域 | ⚠️ 证书问题未解 | `colanwriteapi.luuton.cn` 橙云，Full(strict) 下自签证书报 525 |
+| 后端服务 | ⏸️ 已关闭 | 验证完毕，`colanwrite`/`nginx` 均已 disable |
 
 ## 三、实测验证结果
 

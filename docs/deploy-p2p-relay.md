@@ -196,7 +196,38 @@ https://colanwrite.luuton.cn/?server=colanwriteapi.luuton.cn&mode=p2p
 
 ---
 
-## 八、当前部署实例（luuton.cn）
+## 八、SSL 模式与源站证书（实测踩坑）
+
+橙云回源时 Cloudflare 必须与源站建立 TLS，**SSL 模式决定源站证书要求**：
+
+| SSL 模式 | 源站证书要求 | 自签名可用？ |
+| --- | --- | --- |
+| Flexible | 无需（明文回源） | — |
+| **Full** | 有证书，不校验 | ✅ |
+| **Full (strict)** | 必须可信（Let's Encrypt / CF Origin CA） | ❌ 报 525 |
+
+**实测现象**：源站用项目自带的 `CN=colanwrite.local` 自签证书，
+在 Full (strict) 下所有请求稳定返回 **HTTP 525（SSL Handshake Failed）**。
+
+两个解法：
+
+1. 把 SSL 模式改为 **Full**（设置简单，但 CF 到源站不验证书）
+2. 用 **Cloudflare Origin Certificate**（15 年期，专为此设计，推荐）
+
+### 一个容易被误导的验证陷阱
+
+最初测 `/api/health` 返回 200，误以为配置成功。实际是 **Cloudflare 缓存了
+那次响应**，真实回源一直失败。
+
+验证时应使用不会被缓存的路径或加随机参数：
+
+```bash
+curl -s "https://api.example.com/api/rooms?t=$(date +%s)"
+```
+
+---
+
+## 九、当前部署实例（luuton.cn）
 
 ```
 前端:  colanwrite.luuton.cn       → Cloudflare Pages（橙云）
@@ -205,3 +236,7 @@ https://colanwrite.luuton.cn/?server=colanwriteapi.luuton.cn&mode=p2p
 ```
 
 前端「服务端」填 `colanwriteapi.luuton.cn`（不带端口）。
+
+**当前状态**：后端服务已关闭（验证完毕后停用），
+`colanwrite` 与 `nginx` 均已 `disable`，443/8443 端口不再监听。
+需要时用 `systemctl enable --now colanwrite nginx` 恢复。
