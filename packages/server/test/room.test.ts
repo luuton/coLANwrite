@@ -20,11 +20,11 @@ test('ensure 拒绝非法短码', () => {
   assert.equal(r.ensure(''), null)
 })
 
-test('文档名与短码解耦，且带前缀避免冲突', () => {
+test('文档名等于短码（与前端标识统一）', () => {
   const r = new RoomRegistry()
   const room = r.ensure('XYZ789')
   assert.ok(room)
-  assert.equal(room.name, 'room-XYZ789')
+  assert.equal(room.name, 'XYZ789')
   assert.equal(r.codeOf(room.name), 'XYZ789')
   assert.equal(r.byRoomName(room.name)?.code, 'XYZ789')
 })

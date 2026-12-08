@@ -42,8 +42,10 @@ export class RoomRegistry {
 
     const record: RoomRecord = {
       code: normalized,
-      // 文档名带上前缀，避免与外部传入的任意 name 冲突
-      name: `room-${normalized}`,
+      // 文档名直接使用短码。
+      // 之前用 `room-${code}` 前缀，导致前端的房间标识与服务端注册表的键不一致，
+      // 在线人数永远对不上（实测发现）。统一成短码后两端天然一致。
+      name: normalized,
       title: title ?? `房间 ${normalized}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),

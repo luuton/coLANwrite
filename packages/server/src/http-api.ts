@@ -37,7 +37,9 @@ async function readBody(req: IncomingMessage, limit = 1 << 20): Promise<string> 
 export async function handleApi(
   req: IncomingMessage,
   res: ServerResponse,
-  pathname: string
+  pathname: string,
+  /** 查询某文档当前的实时连接数；未提供时回退到注册表缓存 */
+  countOf?: (documentName: string) => number
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/')) return false
 
@@ -48,7 +50,12 @@ export async function handleApi(
 
   // 房间列表：首页据此渲染可加入房间（文档 F5 方案 A）
   if (pathname === '/api/rooms' && req.method === 'GET') {
-    json(res, 200, { rooms: registry.list() })
+    const rooms = registry.list().map((r) => {
+      // 优先用实时连接数，避免注册表事件延迟导致的陈旧值
+      const live = countOf?.(r.code)
+      return live === undefined ? r : { ...r, users: live }
+    })
+    json(res, 200, { rooms })
     return true
   }
 
@@ -76,7 +83,13 @@ export async function handleApi(
     if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
     const room = registry.ensure(code)
     if (!room) { json(res, 404, { error: '房间不存在' }); return true }
-    json(res, 200, { code: room.code, name: room.name, title: room.title, users: room.users })
+    const live = countOf?.(room.name)
+    json(res, 200, {
+      code: room.code,
+      name: room.name,
+      title: room.title,
+      users: live ?? room.users,
+    })
     return true
   }
 

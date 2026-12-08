@@ -7,6 +7,7 @@ import { createCollaboration } from './collab-factory.ts'
 import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
 import { loadTls, localIPv4 } from './tls.ts'
+import { registry } from './room.ts'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -81,14 +82,21 @@ export async function startStack(opts: StackOptions = {}) {
   const wantSignaling = opts.signaling ?? true
   const staticDir = opts.staticDir === undefined ? null : opts.staticDir
 
-  const collab = wantCollab ? await createCollaboration() : null
+  const collab = wantCollab
+    ? await createCollaboration({
+        // 把文档连接数同步给房间注册表，使 /api/rooms 的 users 反映真实在线人数
+        onConnectionCountChange: (documentName, count) => {
+          registry.setUsers(documentName, count)
+        },
+      })
+    : null
   const signaling = wantSignaling ? createSignalingServer() : null
 
   const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
     const pathname = url.pathname
 
-    if (await handleApi(req, res, pathname)) return
+    if (await handleApi(req, res, pathname, collab?.connectionCount)) return
 
     if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
       await collab.requestHandler(req, res)

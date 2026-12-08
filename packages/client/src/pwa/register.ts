@@ -1,0 +1,90 @@
+/**
+ * Service Worker 注册。
+ *
+ * 作用：让页面壳（HTML/CSS/JS）被缓存，从而"服务器关闭后刷新页面仍能打开"。
+ * 这是项目核心叙事的一部分，但有硬前提：必须在安全上下文（HTTPS）下，
+ * 且证书被浏览器信任，否则注册会抛 SecurityError（文档 §5.1 实测）。
+ */
+import { registerSW } from 'virtual:pwa-register'
+
+export type PwaStatus = 'unsupported' | 'insecure' | 'registered' | 'failed'
+
+export interface PwaState {
+  status: PwaStatus
+  /** 是否有新版本等待激活 */
+  needRefresh: boolean
+  /** 立即应用新版本并刷新 */
+  update: () => void
+}
+
+let state: PwaState = {
+  status: 'unsupported',
+  needRefresh: false,
+  update: () => {},
+}
+
+const listeners = new Set<(s: PwaState) => void>()
+
+function emit(): void {
+  for (const fn of listeners) fn(state)
+}
+
+export function onPwaStateChange(fn: (s: PwaState) => void): () => void {
+  listeners.add(fn)
+  fn(state)
+  return () => { listeners.delete(fn) }
+}
+
+export function getPwaState(): PwaState {
+  return state
+}
+
+/** 在应用启动时调用一次 */
+export function initPwa(): void {
+  if (!window.isSecureContext) {
+    state = { ...state, status: 'insecure' }
+    emit()
+    return
+  }
+  if (!('serviceWorker' in navigator)) {
+    state = { ...state, status: 'unsupported' }
+    emit()
+    return
+  }
+
+  try {
+    const update = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        state = { ...state, needRefresh: true }
+        emit()
+      },
+      onOfflineReady() {
+        console.info('[pwa] 离线可用已就绪')
+      },
+      onRegisteredSW(_url: string, registration: ServiceWorkerRegistration | undefined) {
+        state = { ...state, status: 'registered' }
+        emit()
+        if (registration) {
+          setInterval(() => { void registration.update() }, 60 * 60 * 1000)
+        }
+      },
+      onRegisterError(err: unknown) {
+        console.warn('[pwa] 注册失败', err)
+        state = { ...state, status: 'failed' }
+        emit()
+      },
+    })
+
+    state = {
+      ...state,
+      status: 'registered',
+      update: () => { void update(true) },
+    }
+    emit()
+  } catch (e) {
+    console.warn('[pwa] 初始化异常', e)
+    state = { ...state, status: 'failed' }
+    emit()
+  }
+}

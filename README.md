@@ -155,8 +155,24 @@ npm run build:client  # 构建前端到 packages/client/dist
 
 ## 当前未实现
 
-- **PWA / Service Worker**：因此"断网后刷新页面仍能打开"目前不成立，需要先接入 vite-plugin-pwa
-- WebDAV 备份、版本回放、选课裁决接口（后端已预留，前端未做界面）
+- WebDAV 备份（F9）
+- 在线收集表（F14）、选课配额裁决（F15）
+- 版本历史回放（F10）
+- 只读观察者：服务端已具备 `isReadOnly` 钩子，前端尚无入口
+
+## 离线能力（PWA）
+
+已接入 `vite-plugin-pwa`。首次访问后页面壳被缓存，**服务器关闭后刷新页面仍能打开**，
+本地内容从 IndexedDB 恢复。
+
+前提条件（缺一不可）：
+
+1. HTTPS（`window.isSecureContext` 为真）
+2. 证书被浏览器信任（自签名证书需先导入信任库，否则 SW 注册抛 SecurityError）
+
+侧边栏「离线能力」面板会显示当前状态，不必靠猜。
+
+> 注意：API 与 WebSocket 不会被缓存，避免显示过期的房间列表；只有页面壳走缓存。
 
 ## 已知边界
 

@@ -14,6 +14,12 @@ export interface CollabOptions {
   persist?: boolean
   /** 只读房间判定：返回 true 表示该连接不允许写 */
   isReadOnly?: (documentName: string, token: string) => boolean
+  /**
+   * 房间连接数变化回调。
+   * 用于把在线人数同步给房间注册表，让 /api/rooms 返回真实的 users。
+   * 注意：documentName 是 Hocuspocus 的文档名（形如 room-ABC234）。
+   */
+  onConnectionCountChange?: (documentName: string, count: number) => void
 }
 
 /**
@@ -58,6 +64,17 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       }
     },
 
+    // 连接建立：connected 的 payload 不含 document，需要经 instance 取
+    async connected({ documentName, instance }) {
+      const doc = instance.documents.get(documentName)
+      if (doc) opts.onConnectionCountChange?.(documentName, doc.getConnectionsCount())
+    },
+
+    // 连接断开：此时该连接已从文档移除，计数是断开后的值
+    async onDisconnect({ documentName, document }) {
+      opts.onConnectionCountChange?.(documentName, document.getConnectionsCount())
+    },
+
     async onAuthenticate({ documentName, token }) {
       // 简化策略：token 形如 "ro" 表示只读观察者（文档 F12）
       // 真正的鉴权在扩展时接入，这里保证接口存在且行为可预测。
@@ -82,6 +99,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     },
     async destroy(): Promise<void> {
       await instance.destroy()
+    },
+    /** 供 API 层直接查询某文档的实时连接数 */
+    connectionCount(documentName: string): number {
+      return instance.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0
     },
     stats(): { documents: number } {
       return { documents: instance.hocuspocus.getDocumentsCount() }

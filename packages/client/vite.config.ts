@@ -1,12 +1,68 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      // 让 SW 在开发时也能启用，方便验证离线行为
+      devOptions: { enabled: false },
+      includeAssets: ['icons/icon.svg'],
+
+      manifest: {
+        name: 'coLANwrite 局域网协作文档',
+        short_name: 'coLANwrite',
+        description: '局域网内实时协作，不依赖公网，数据留在自己的设备上',
+        theme_color: '#2563eb',
+        background_color: '#f8fafc',
+        display: 'standalone',
+        start_url: '/',
+        scope: '/',
+        lang: 'zh-CN',
+        icons: [
+          {
+            src: '/icons/icon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any maskable',
+          },
+        ],
+      },
+
+      workbox: {
+        // 预缓存构建产物，使页面本身可以离线打开
+        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+
+        // 关键：离线回退。任意导航请求在离线时都返回缓存的 index.html，
+        // 这样 /?room=ABC123 这类带查询串的地址也能从壳启动。
+        navigateFallback: 'index.html',
+
+        // 绝不能缓存的路径：
+        //  - /api/*       房间与状态接口，必须实时
+        //  - /collab      协同 WebSocket 的升级请求（HTTP 探测时不该被劫持）
+        //  - /signaling   信令 WebSocket
+        navigateFallbackDenylist: [/^\/api\//, /^\/collab/, /^\/signaling/],
+
+        // 这些请求一律不经过 SW 缓存逻辑
+        runtimeCaching: [
+          {
+            // 文档数据不走 HTTP（走 WebSocket），这里只兜住可能的 HTTP 探测
+            urlPattern: /\/api\/.*/i,
+            handler: 'NetworkOnly',
+          },
+        ],
+
+        cleanupOutdatedCaches: true,
+        sourcemap: true,
+      },
+    }),
+  ],
+
   server: {
     host: '0.0.0.0',
     port: 5173,
-    // 开发时前端独立跑，接口转发到本机服务端
     proxy: {
       '/api': {
         target: 'https://127.0.0.1:8443',
@@ -15,6 +71,7 @@ export default defineConfig({
       },
     },
   },
+
   build: {
     outDir: 'dist',
     sourcemap: true,

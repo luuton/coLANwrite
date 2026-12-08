@@ -10,6 +10,7 @@ import { PresencePanel } from './PresencePanel.tsx'
 import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
+import { PwaPanel } from './PwaPanel.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -113,6 +114,7 @@ export function App() {
             totalUpdateBytes={collab.totalUpdateBytes}
             persistence={collab.persistence}
           />
+          <PwaPanel />
           <section className="help-panel">
             <header className="panel-header"><h2>提示</h2></header>
             <ul>

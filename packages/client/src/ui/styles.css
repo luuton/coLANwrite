@@ -525,3 +525,14 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .room-item-users { font-size: 0.75rem; color: var(--text-faint); white-space: nowrap; }
 
 .name-input-lg { width: 100%; font-size: 0.875rem; padding: 8px 12px; }
+
+/* ========== PWA 状态 ========== */
+.pwa-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.pwa-panel .btn-secondary { margin-top: 8px; }
