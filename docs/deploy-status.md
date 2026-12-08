@@ -31,7 +31,8 @@
 | 安全组 8443 | ✅ | 已放行 |
 | 房间口令 | ✅ | 空/错口令拒绝，正确放行 |
 | 限流 | ✅ | 60 请求中 25 个 429，3 秒后恢复 |
-| **前端静态站** | ⏳ **待部署** | 见 [deploy-cloudflare.md](./deploy-cloudflare.md) |
+| 前端静态站 | ✅ 已部署 | `colanwrite.luuton.cn`（Cloudflare Pages） |
+| 后端子域 | ⏳ 待放行 443 | `colanwriteapi.luuton.cn`（橙云） |
 
 ## 三、实测验证结果
 

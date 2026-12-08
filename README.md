@@ -89,6 +89,7 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 | --- | --- |
 | 前端（Cloudflare Pages） | [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) |
 | 后端（云服务器） | [docs/deploy-server.md](./docs/deploy-server.md) |
+| **纯 P2P 信令后端（橙云）** | [docs/deploy-p2p-relay.md](./docs/deploy-p2p-relay.md) |
 | 反向代理与防护 | [docs/deploy-nginx.md](./docs/deploy-nginx.md) |
 | 部署现状与验证结果 | [docs/deploy-status.md](./docs/deploy-status.md) |
 | 配置速查 | [docs/cloudflare-config.md](./docs/cloudflare-config.md) |
