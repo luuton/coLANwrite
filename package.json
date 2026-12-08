@@ -33,5 +33,11 @@
     "typescript": "^5.9.3",
     "vite": "^8.3.8",
     "vite-plugin-pwa": "^2.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  },
+  "overrides": {
+    "ws": "$ws"
   }
 }

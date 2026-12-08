@@ -7,7 +7,7 @@
   "dependencies": {
     "@colanwrite/shared": "*",
     "@hocuspocus/server": "4.9.0",
-    "ws": "8.18.0",
+    "ws": "8.23.1",
     "yjs": "13.6.33"
   },
   "devDependencies": {

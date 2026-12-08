@@ -166,7 +166,53 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 
 ---
 
-## 6. 合并窗口流程
+## 6. CI 自动检查
+
+仓库已配置 GitHub Actions（[.github/workflows/ci.yml](./.github/workflows/ci.yml)）。
+**每次 push 与 PR 都会自动执行**：
+
+| 检查 | 命令 | 失败即阻断 |
+| --- | --- | --- |
+| 类型检查 | `npm run typecheck` | ✅ |
+| 单元测试 | `npm test` | ✅ |
+| 前端构建 | `npm run build:client` | ✅ |
+| 构建产物完整性 | 检查 `index.html` 与 `sw.js` | ✅ |
+| 依赖安全（高危） | `npm audit --audit-level=high` | ✅ |
+| 公共契约变更提醒 | 检查四个契约文件 | ⚠️ 仅警告 |
+
+触发分支：push 到 `master`、`dev`、`feat/**`；PR 目标为 `master` 或 `dev`。
+
+### 为什么这条最重要
+
+没有 CI 时，"独立分支 + 本地合并"依赖人的自觉。
+有了 CI，**每个分支推送时就自动验证**，`dev` 上不会积累坏代码，
+本地合并的风险因此大幅降低。
+
+### 契约变更提醒
+
+改动以下文件时，CI 会在 PR 上打出警告：
+
+- `packages/shared/src/types.ts`
+- `packages/shared/src/createProvider.ts`
+- `packages/server/src/http-api.ts`
+- `packages/client/src/collab/useCollab.ts`
+
+**只警告不阻断**——契约变更是正常工作，需要的是提醒而非拦截。
+但要按第 4 节的流程记录并通知其他线。
+
+### 本地复现 CI
+
+提交前自己跑一遍，避免推上去才发现：
+
+```bash
+npm ci                       # 或 npm install
+npm run typecheck
+npm test
+npm run build:client
+npm audit --audit-level=high
+```
+
+## 7. 合并窗口流程
 
 每周一次（建议周五），三条线各自合并到 `dev`：
 
@@ -201,7 +247,7 @@ git push origin master --tags
 
 ---
 
-## 7. 进度同步机制
+## 8. 进度同步机制
 
 每份 `docs/plan/stream-*.md` 底部有**进度日志**，采用追加式记录：
 
@@ -230,7 +276,7 @@ git push origin master --tags
 
 ---
 
-## 8. 交付前检查清单
+## 9. 交付前检查清单
 
 合并到稳定分支之前逐项确认：
 
@@ -246,7 +292,7 @@ git push origin master --tags
 
 ---
 
-## 9. 常见问题
+## 10. 常见问题
 
 **Q：我可以同时改两条线吗？**
 可以，但请开两个分支，不要在一个分支里混改——合并时会很难拆。
