@@ -587,3 +587,14 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   padding: 3px 8px;
   border: 1px solid var(--border);
 }
+
+/* ========== 服务端地址 ========== */
+.backend-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.backend-input { width: 100%; margin-bottom: 8px; }

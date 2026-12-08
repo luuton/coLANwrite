@@ -13,6 +13,7 @@ import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
+import { BackendPanel } from './BackendPanel.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -124,6 +125,7 @@ export function App() {
         <EditorPane editor={editor} editable={!replaying} loading={loading} />
         <aside className="app-sidebar">
           <PresencePanel peers={collab.status.peers} selfName={userName} selfColor={userColor} />
+          <BackendPanel backend={collab.backend} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}
             totalUpdateBytes={collab.totalUpdateBytes}

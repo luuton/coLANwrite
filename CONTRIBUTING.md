@@ -112,6 +112,7 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 | --- | --- | --- |
 | `packages/shared/src/types.ts` | `CollabProvider`、`CollabStatus` | 全部 |
 | `packages/shared/src/createProvider.ts` | 工厂签名 | C（界面） |
+| `packages/shared/src/backend.ts` | 后端地址解析 | B（CORS）、C（界面） |
 | `packages/server/src/http-api.ts` | REST 接口形状 | C（前端调用） |
 | `packages/client/src/collab/useCollab.ts` | 会话对象字段 | C（界面读取） |
 
@@ -203,6 +204,7 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 
 - `packages/shared/src/types.ts`
 - `packages/shared/src/createProvider.ts`
+- `packages/shared/src/backend.ts`
 - `packages/server/src/http-api.ts`
 - `packages/client/src/collab/useCollab.ts`
 

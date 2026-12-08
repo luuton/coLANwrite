@@ -74,7 +74,22 @@ interface RoomSummary {
 - [x] `stop` 脚本（支持多端口）
 - [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
 
-## 4. 待办
+## 4. 跨源部署支持（B 线相关）
+
+前端可托管在静态站（Cloudflare Pages 等），协同服务在另一台机器上。
+这要求服务端满足：
+
+| 需求 | 现状 |
+| --- | --- |
+| API 允许跨源 | ✅ `Access-Control-Allow-Origin: *` 已配置 |
+| WebSocket 允许跨源 | ✅ WSS 不受 CORS 限制 |
+| 证书受浏览器信任 | ⚠️ 自签名仍需手动信任一次 |
+
+**注意**：`Access-Control-Allow-Origin: *` 只适合无凭据的公开接口。
+以后接入鉴权（F12 只读观察者）时，必须改为按 Origin 白名单返回，
+否则带凭据的跨源请求会被浏览器拒绝。
+
+## 5. 待办
 
 - [ ] **UDP 通告的客户端接收**：服务端在广播，但没有任何接收实现，
       目前等于白做。需要提供 `lan-scan` 工具或前端接入方式
@@ -85,7 +100,7 @@ interface RoomSummary {
 
 ---
 
-## 5. 关键约束（踩过的坑）
+## 6. 关键约束（踩过的坑）
 
 | 约束 | 说明 |
 | --- | --- |
@@ -114,7 +129,7 @@ const Y = require('yjs')
 
 ---
 
-## 6. 验证方法
+## 7. 验证方法
 
 ```bash
 npm run typecheck
@@ -133,7 +148,7 @@ curl -sk https://127.0.0.1:8443/api/rooms
 
 ---
 
-## 7. 进度日志
+## 8. 进度日志
 
 > 追加记录，不要删除历史。
 
@@ -142,3 +157,5 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - `2026-11 · 统一 CJS 加载，消除 Yjs 双实例警告` · bugfix
 - `2026-11 · 新增启动自检、stop 脚本、Windows 一键启停` · tooling
 - `2026-11 · 连接即自动注册房间，直接通过 URL 进入的房间也会出现在列表` · bugfix
+- `2026-11 · [配合契约变更] 确认跨源部署下 CORS 已满足；
+  记录"鉴权接入时需改为 Origin 白名单"的待办` · docs

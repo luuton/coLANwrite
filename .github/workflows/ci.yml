@@ -88,6 +88,7 @@ jobs:
           for f in \
             packages/shared/src/types.ts \
             packages/shared/src/createProvider.ts \
+            packages/shared/src/backend.ts \
             packages/server/src/http-api.ts \
             packages/client/src/collab/useCollab.ts
           do

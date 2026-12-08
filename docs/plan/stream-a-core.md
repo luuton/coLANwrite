@@ -73,6 +73,7 @@ export function createProvider(
 - [x] 断网即时反馈（监听 `online`/`offline` 事件）
 - [x] 单人 / 多标签 / 跨浏览器三种场景的状态判定
 - [x] **版本历史回放**：`HistoryRecorder` + 时间轴面板，回放时自动切只读
+- [x] **后端地址解析**（`shared/backend.ts`）：支持静态站与后端分离部署
 
 ## 4. 待办
 
@@ -131,3 +132,6 @@ npm run build:client
 - `2026-11 · 修复同标签/单人永久"同步中"；后又修正为不误报` · bugfix
 - `2026-11 · URL 中的短码增加合法性校验，非法短码回退到首页` · bugfix
 - `2026-11 · 完成版本历史回放：HistoryRecorder + 时间轴，回放只读且不污染文档` · feature
+- `2026-11 · [契约变更] 新增 shared/backend.ts：后端地址解析（?server= > 本地存储 > 同源），
+  useCollab 暴露 backend 字段；API 客户端改用解析后的 origin。
+  影响 C 线：界面可用 `collab.backend` 展示当前地址。` · feature

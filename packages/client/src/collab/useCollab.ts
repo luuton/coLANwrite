@@ -5,6 +5,8 @@ import {
   createProvider,
   colorFromString,
   HistoryRecorder,
+  resolveBackend,
+  type ResolvedBackend,
   type CollabMode,
   type CollabProvider,
   type CollabStatus,
@@ -30,6 +32,8 @@ export interface CollabSession {
   historySize: number
   /** 清空历史（回放前建议先清，避免把回放本身记进去） */
   clearHistory: () => void
+  /** 当前解析出的后端地址；null 表示地址非法 */
+  backend: ResolvedBackend | null
 }
 
 const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [] }
@@ -58,6 +62,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
   const [lastUpdateBytes, setLastUpdateBytes] = useState(0)
   const [totalUpdateBytes, setTotalUpdateBytes] = useState(0)
   const [historySize, setHistorySize] = useState(0)
+  const [backend, setBackend] = useState<ResolvedBackend | null>(null)
 
   // 用 ref 保存实例，避免 React 严格模式下的重复创建
   const sessionRef = useRef<{
@@ -112,12 +117,23 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     doc.on('update', onUpdate)
 
     // 3) 再连 provider
+    // 后端地址可能不是当前页面所在主机：前端可托管在静态站（如 Cloudflare），
+    // 而协同服务跑在局域网机器或云服务器上。解析顺序见 shared/backend.ts。
+    const resolved = resolveBackend()
+    if (!disposed) setBackend(resolved)
+
+    if (!resolved) {
+      // 地址非法（例如参数里传了乱七八糟的值），不要静默连到一个错误地址
+      setPersistence('error')
+      return
+    }
+
     const color = colorFromString(userName || '匿名')
     const provider = createProvider(mode, doc, {
       room,
       user: { name: userName || '匿名', color },
-      serverUrl: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/collab`,
-      signalingUrl: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/signaling`,
+      serverUrl: `${resolved.wsOrigin}/collab`,
+      signalingUrl: `${resolved.wsOrigin}/signaling`,
       password,
     })
 
@@ -162,5 +178,6 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     history: sessionRef.current?.history ?? null,
     historySize,
     clearHistory,
+    backend,
   }
 }
