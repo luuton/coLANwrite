@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    # 稳定分支、集成分支、三条并行工作分支都要检查
+    branches:
+      - master
+      - dev
+      - stream-a
+      - stream-b
+      - stream-c
+  pull_request:
+    branches: [master, dev]
+
+# 同一分支连续推送时，取消上一次未完成的运行，节省额度
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    # 这个 name 就是分支保护里要填的检查名称，改动需同步更新 CONTRIBUTING
+    name: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # 用 npm ci 而非 npm install：严格按 lockfile 安装，保证可复现
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 单元测试
+        run: npm test
+
+      - name: 构建前端
+        run: npm run build:client
+
+      # 依赖安全审计：仅在有高危时失败，中低危只提示
+      - name: 安全审计（高危阻断）
+        run: |
+          npm audit --audit-level=high || {
+            echo "::error::存在高危依赖漏洞，请升级后重试"
+            exit 1
+          }
+
+      # 构建产物是演示的前提，确认关键文件确实生成
+      - name: 校验构建产物
+        run: |
+          test -f packages/client/dist/index.html || { echo "缺少 index.html"; exit 1; }
+          test -f packages/client/dist/sw.js || { echo "缺少 Service Worker"; exit 1; }
+          echo "构建产物完整"
+
+  # 契约文件变更检查：改动公共接口时提醒需要三线确认
+  contract-check:
+    name: contract-check
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 检查契约文件是否被修改
+        run: |
+          BASE="origin/${{ github.base_ref }}"
+          FILES=$(git diff --name-only "$BASE"...HEAD || true)
+          echo "变更的文件："
+          echo "$FILES"
+
+          CONTRACT=""
+          for f in \
+            packages/shared/src/types.ts \
+            packages/shared/src/createProvider.ts \
+            packages/shared/src/backend.ts \
+            packages/server/src/http-api.ts \
+            packages/client/src/collab/useCollab.ts
+          do
+            if echo "$FILES" | grep -qx "$f"; then
+              CONTRACT="$CONTRACT\n  - $f"
+            fi
+          done
+
+          if [ -n "$CONTRACT" ]; then
+            echo ""
+            echo "::warning::本次改动涉及公共契约文件，需要三线共同确认："
+            echo -e "$CONTRACT"
+            echo ""
+            echo "按 CONTRIBUTING.md 第 4 节执行："
+            echo "  1. 在三份 docs/plan/*.md 的进度日志各记一条"
+            echo "  2. 提交信息标注 [契约变更]"
+            # 只警告不阻断：契约变更是正常工作，需要的是提醒而非拦截
+          else
+            echo "未涉及公共契约文件"
+          fi

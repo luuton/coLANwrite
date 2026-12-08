@@ -60,6 +60,42 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 **方案 B（`dev:full`）** 启动完整服务，页面、协同 WebSocket、信令、房间 API 共用一个端口。
 服务器持有文档与在线状态，支持权限控制与配额裁决。
 
+## 部署形态
+
+同一份静态产物支持三种部署，靠后端地址解析切换（`?server=` 参数或界面设置）：
+
+| 形态 | 页面位置 | 服务端位置 | 命令 |
+| --- | --- | --- | --- |
+| 同源（默认） | 服务端自己 | 同一台机器 | `npm run dev:full` 后访问 `https://<IP>:8443/` |
+| 静态站 + 本地服务 | Cloudflare Pages 等 | 局域网某台机器 | 页面地址加 `?server=192.168.1.104:8443` |
+| 静态站 + 云服务端 | Cloudflare Pages 等 | 公网服务器 | 页面地址加 `?server=你的域名` |
+
+**为什么需要这个**：前端托管在 Cloudflare 时，`location.host` 指向 Cloudflare，
+直接推导 WebSocket 地址会连错机器。
+
+**两条实测出来的硬约束**：
+
+1. **HTTPS 页面只能连 HTTPS 后端**。浏览器禁止 HTTPS 页面发起 `ws://` 连接，
+   填 http 地址会被静默拦截。
+2. **本地自签名证书仍需用户手动信任一次**，静态站的真证书只管页面本身。
+
+界面上「服务端」面板可查看当前地址与来源，也可直接修改并保存。
+
+## 部署到公网（可选）
+
+前端可托管到 Cloudflare Pages，协同服务跑在自己的服务器上。
+完整步骤与踩坑记录见 [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md)。
+
+配置速查（命令、路径、环境变量）见 [docs/cloudflare-config.md](./docs/cloudflare-config.md)。
+
+关键构建参数（Cloudflare 里填）：
+
+| 字段 | 值 |
+| --- | --- |
+| Build command | `npm run build:client` |
+| Output directory | `packages/client/dist` |
+| Root directory | **留空**（必须是仓库根，否则找不到 workspace 依赖） |
+
 ## 一键启停（Windows）
 
 双击即可，无需记命令：

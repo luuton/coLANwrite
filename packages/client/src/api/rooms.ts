@@ -1,4 +1,14 @@
-import type { RoomSummary } from '@colanwrite/shared'
+import { resolveBackend, type RoomSummary } from '@colanwrite/shared'
+
+/**
+ * API 基地址。
+ * 前端可能托管在静态站，API 在另一台机器上，所以不能写死相对路径。
+ * 与 WebSocket 使用同一套后端解析逻辑，避免两处地址不一致。
+ */
+function apiBase(): string {
+  const b = resolveBackend()
+  return b ? b.origin : ''
+}
 
 export interface RoomDetail {
   code: string
@@ -7,8 +17,8 @@ export interface RoomDetail {
   users?: number
 }
 
-async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${apiBase()}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })

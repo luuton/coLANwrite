@@ -3,6 +3,8 @@ import type { RoomSummary } from '@colanwrite/shared'
 import { listRooms, createRoom, checkServer, getRoom } from '../api/rooms.ts'
 import { normalizeShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
+import { BackendPanel } from './BackendPanel.tsx'
+import { resolveBackend } from '@colanwrite/shared'
 
 interface LobbyProps {
   userName: string
@@ -82,6 +84,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
         />
         <p className="lobby-hint">会显示在你的光标上，随时可改。</p>
       </section>
+
+      <BackendPanel backend={resolveBackend()} />
 
       <section className="lobby-card">
         <h2>加入房间</h2>

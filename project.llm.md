@@ -49,6 +49,22 @@ Yjs 打印 "Yjs was already imported" 警告，且持久化与同步可能出现
 同理，服务端**不要**从 `@colanwrite/shared` 主入口导入；
 只导入轻量入口 `@colanwrite/shared/protocol`（不含 Yjs 依赖）。
 
+### 2.2b 不要把后端地址写死成 `location.host`
+
+```ts
+// 错误：静态站部署时会连到 Cloudflare 而不是真正的服务端
+serverUrl: `wss://${location.host}/collab`
+
+// 正确：走统一的解析函数
+const resolved = resolveBackend()   // ?server= > 本地存储 > 同源
+serverUrl: `${resolved.wsOrigin}/collab`
+```
+
+后端地址解析在 `packages/shared/src/backend.ts`，API 客户端与 WebSocket 共用它，
+保证两处指向同一台机器。
+
+**HTTPS 页面不能连 http 后端**（混合内容拦截），解析函数会自动跳过并回退。
+
 ### 2.3 前端只在 `useCollab` 里创建 Y.Doc
 
 `Y.Doc` 是唯一真相源，必须跨渲染复用。
@@ -140,7 +156,9 @@ Windows 用户可直接双击 `start.cmd` / `stop.cmd` / `rebuild.cmd`。
 | **断网检测有数十秒延迟** | 已接入浏览器 `online`/`offline` 事件，2 秒内反映 |
 | **CRDT 不能保证配额约束** | 并发选课会超额。名额类业务必须服务端裁决 |
 | **API 不能被 Service Worker 缓存** | 已加入 denylist，否则显示过期房间列表 |
-| **单字增量约 20 字节** | 6238 字文档实测，流量面板展示此数据 |
+| **单字增量约 20 字节** | 6238 字文档实测；含帧头约 30-40 字节 |
+| **HTTPS 页面不能连 ws:// 或 http 后端** | 混合内容拦截，且不报明确错误 |
+| **跨源 WSS 可用** | 实测 HTTPS 静态站可直连另一主机的 wss |
 
 ---
 
