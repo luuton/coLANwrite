@@ -2,7 +2,7 @@
 
 > **主责**：TLS 单端口复用、Hocuspocus 挂载、自建信令、房间 API、局域网通告
 > **主目录**：`packages/server/`、`scripts/`
-> **分支**：`feat/stream-b`
+> **分支**：`stream-b`
 
 ---
 

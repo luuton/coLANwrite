@@ -2,7 +2,7 @@
 
 > **主责**：界面、PWA、WebDAV 存储、收集表、选课配额裁决（前端部分）
 > **主目录**：`packages/client/src/{ui,storage,pwa,api}`、`packages/client/public`
-> **分支**：`feat/stream-c`
+> **分支**：`stream-c`
 
 ---
 

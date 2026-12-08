@@ -31,9 +31,9 @@ npm run typecheck && npm test
 ```
 master    ← 稳定分支，只接受来自 dev 的合并（仓库当前默认分支）
  └─ dev   ← 集成分支，每周合并窗口
-     ├─ feat/stream-a   协同核心与编辑器
-     ├─ feat/stream-b   传输与服务端
-     └─ feat/stream-c   产品与业务
+     ├─ stream-a   协同核心与编辑器
+     ├─ stream-b   传输与服务端
+     └─ stream-c   产品与业务
 ```
 
 **分支命名说明**：仓库当前稳定分支是 `master`（GitHub 默认）。
@@ -56,7 +56,7 @@ git remote set-head origin -a
 | --- | --- | --- |
 | 稳定分支 | 无人直推 | 只通过 PR 从 `dev` 合并，且测试全绿 |
 | `dev` | 三线共用 | 每周合并窗口统一合入，冲突在此解决 |
-| `feat/stream-*` | 各线自己 | 只改本线目录，随时提交 |
+| `stream-*` | 各线自己 | 只改本线目录，随时提交 |
 
 ### 提交信息格式
 
@@ -86,9 +86,9 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 
 | 线 | 职责 | 主目录 | 分支 |
 | --- | --- | --- | --- |
-| **A** | CRDT 抽象层、编辑器、光标、离线持久化 | `packages/shared/src/{provider,awareness}`<br>`packages/client/src/{editor,collab}` | `feat/stream-a` |
-| **B** | TLS 单端口、Hocuspocus、信令、房间 API | `packages/server/*`<br>`scripts/*` | `feat/stream-b` |
-| **C** | 界面、PWA、WebDAV、收集表、选课 | `packages/client/src/{ui,storage,pwa,api}` | `feat/stream-c` |
+| **A** | CRDT 抽象层、编辑器、光标、离线持久化 | `packages/shared/src/{provider,awareness}`<br>`packages/client/src/{editor,collab}` | `stream-a` |
+| **B** | TLS 单端口、Hocuspocus、信令、房间 API | `packages/server/*`<br>`scripts/*` | `stream-b` |
+| **C** | 界面、PWA、WebDAV、收集表、选课 | `packages/client/src/{ui,storage,pwa,api}` | `stream-c` |
 
 ### 铁律：只改自己目录
 
@@ -180,7 +180,16 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 | 依赖安全（高危） | `npm audit --audit-level=high` | ✅ |
 | 公共契约变更提醒 | 检查四个契约文件 | ⚠️ 仅警告 |
 
-触发分支：push 到 `master`、`dev`、`feat/**`；PR 目标为 `master` 或 `dev`。
+触发分支：push 到 `master`、`dev`、`stream-a/b/c`；PR 目标为 `master` 或 `dev`。
+
+### CI 文件需要同步到各分支吗
+
+**不需要。** CI 是仓库级配置，GitHub 只读触发分支上的那份 workflow 文件。
+只要 `dev` 上有这份配置、且 `stream-*` 是从 `dev` 分出来的，三个分支推送时就会自动触发。
+
+但有一个坑需要知道：**触发条件必须匹配实际分支名**。
+本项目的触发列表显式列出了 `stream-a/b/c`，新增分支时要记得加进去，
+否则新分支推送不会跑 CI，等于没有保护。
 
 ### 为什么这条最重要
 
@@ -222,7 +231,7 @@ git checkout dev
 git pull origin dev
 
 # 2. 合入本线
-git merge feat/stream-a
+git merge stream-a
 #    解决冲突（冲突通常出现在公共契约文件）
 
 # 3. 全量验证

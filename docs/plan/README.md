@@ -45,7 +45,7 @@
 > 完整的协作规范（分支模型、合并窗口、提交格式、AI 提示词模板）
 > 见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。以下只列与本目录直接相关的部分。
 
-1. **每线一个分支**：`feat/stream-a`、`feat/stream-b`、`feat/stream-c`
+1. **每线一个分支**：`stream-a`、`stream-b`、`stream-c`
 2. **每线只改自己目录下的文件**；需要改公共契约时，先在三份文档各记一条
 3. **提交前必须**：`npm run typecheck && npm test` 全绿
 4. **每周合并窗口**：三条线各自合并到 `dev`，冲突在合并窗口统一解决

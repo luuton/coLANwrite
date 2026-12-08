@@ -2,7 +2,7 @@
 
 > **主责**：CRDT 抽象层、TipTap 绑定、光标、离线持久化、重连策略
 > **主目录**：`packages/shared/`、`packages/client/src/{editor,collab}`
-> **分支**：`feat/stream-a`
+> **分支**：`stream-a`
 
 ---
 

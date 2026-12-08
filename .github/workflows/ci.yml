@@ -2,7 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [master, dev, 'feat/**']
+    # 稳定分支、集成分支、三条并行工作分支都要检查
+    branches:
+      - master
+      - dev
+      - stream-a
+      - stream-b
+      - stream-c
   pull_request:
     branches: [master, dev]
 
