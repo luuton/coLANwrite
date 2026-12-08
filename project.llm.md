@@ -200,3 +200,5 @@ npm run build:client
 
 **改 `packages/shared/` 前必须先看这三份文档的「接口约定」一节**，
 那是并行工作的公共契约。接口变更需要同步更新三份文档的进度日志。
+
+完整的协作规范（分支、合并窗口、提交格式）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。

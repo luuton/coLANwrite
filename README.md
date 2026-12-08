@@ -13,6 +13,9 @@
 
 完整技术设计见 [project.md](./project.md)。
 
+**协作开发请看 [CONTRIBUTING.md](./CONTRIBUTING.md)**（分支模型、三线分工、合并流程）。
+**AI 助手请先读 [project.llm.md](./project.llm.md)**（动手前必读的硬约束）。
+
 ## 快速开始
 
 ```bash
@@ -82,13 +85,15 @@ scripts\init-remote.cmd https://github.com/USER/REPO.git
 
 ## 并行开发
 
-项目切成三条可并行的工作流，各自的计划与进度见 [docs/plan/](./docs/plan/)。
+项目切成三条可并行的工作流：
 
-- A · 协同核心与编辑器
-- B · 传输与服务端
-- C · 产品与业务
+| 线 | 职责 | 计划文档 |
+| --- | --- | --- |
+| A | 协同核心与编辑器 | [stream-a-core.md](./docs/plan/stream-a-core.md) |
+| B | 传输与服务端 | [stream-b-transport.md](./docs/plan/stream-b-transport.md) |
+| C | 产品与业务 | [stream-c-product.md](./docs/plan/stream-c-product.md) |
 
-**AI 助手请先读 [project.llm.md](./project.llm.md)**，那里有动手前必须遵守的硬约束。
+分支模型、合并流程、进度同步机制见 **[CONTRIBUTING.md](./CONTRIBUTING.md)**。
 
 ## 常见启动问题
 

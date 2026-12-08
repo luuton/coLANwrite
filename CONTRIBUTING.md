@@ -1,0 +1,264 @@
+# 协作指南
+
+> 本文档定义本项目的协作方式。**人类开发者与 AI 助手都适用**。
+> 开始写代码前，请先读完第 1 节与第 5 节。
+
+---
+
+## 1. 一分钟上手
+
+```bash
+git clone https://github.com/luuton/coLANwrite.git
+cd coLANwrite
+npm install
+npm run cert            # 生成 TLS 证书（每台机器都要做一次）
+npm run build:client
+npm run dev:full        # 打开终端打印的 https://<你的IP>:8443/
+```
+
+Windows 用户可直接双击 `start.cmd`。
+
+**改完代码后必须通过**：
+
+```bash
+npm run typecheck && npm test
+```
+
+---
+
+## 2. 分支模型
+
+```
+master    ← 稳定分支，只接受来自 dev 的合并（仓库当前默认分支）
+ └─ dev   ← 集成分支，每周合并窗口
+     ├─ feat/stream-a   协同核心与编辑器
+     ├─ feat/stream-b   传输与服务端
+     └─ feat/stream-c   产品与业务
+```
+
+**分支命名说明**：仓库当前稳定分支是 `master`（GitHub 默认）。
+如果你希望改用 `main`，请由仓库管理员在 GitHub 设置里改名，
+然后全队执行一次：
+
+```bash
+git branch -m master main
+git fetch origin
+git branch -u origin/main main
+git remote set-head origin -a
+```
+
+**改名前请先通知全队**，否则其他人推送会失败。
+文档中其余部分统一写作「稳定分支」，不绑定具体名称。
+
+### 分支规则
+
+| 分支 | 谁能推 | 规则 |
+| --- | --- | --- |
+| 稳定分支 | 无人直推 | 只通过 PR 从 `dev` 合并，且测试全绿 |
+| `dev` | 三线共用 | 每周合并窗口统一合入，冲突在此解决 |
+| `feat/stream-*` | 各线自己 | 只改本线目录，随时提交 |
+
+### 提交信息格式
+
+```
+<type>: <简短说明>
+
+<可选：为什么这么改，尤其是踩过的坑>
+```
+
+`type` 取值：`feat` / `fix` / `docs` / `refactor` / `test` / `chore`
+
+示例：
+
+```
+fix(p2p): 跨设备无法同步，以及状态误报
+
+WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不了。
+新增 open:p2p 脚本以正确参数启动浏览器。
+```
+
+---
+
+## 3. 三条并行线怎么分工
+
+项目拆成三条线，目的是**多人或多 Agent 同时工作而不互相阻塞**。
+每线的完整计划见 [docs/plan/](./docs/plan/)。
+
+| 线 | 职责 | 主目录 | 分支 |
+| --- | --- | --- | --- |
+| **A** | CRDT 抽象层、编辑器、光标、离线持久化 | `packages/shared/src/{provider,awareness}`<br>`packages/client/src/{editor,collab}` | `feat/stream-a` |
+| **B** | TLS 单端口、Hocuspocus、信令、房间 API | `packages/server/*`<br>`scripts/*` | `feat/stream-b` |
+| **C** | 界面、PWA、WebDAV、收集表、选课 | `packages/client/src/{ui,storage,pwa,api}` | `feat/stream-c` |
+
+### 铁律：只改自己目录
+
+| 你要改的东西 | 归谁 | 怎么做 |
+| --- | --- | --- |
+| `packages/shared/src/types.ts` | **A 负责，但属公共契约** | 在 [docs/plan/](./docs/plan/) 三份文档各记一条，通知另两线 |
+| `packages/server/src/http-api.ts` | B（接口形状属契约） | 改接口要同步告诉 C |
+| `packages/client/src/ui/*` | C | A/B 不要动 |
+| `packages/client/src/editor/*` | A | C 不要动 |
+
+**判断依据**：如果你要改的文件不在自己目录下，先在本线文档的进度日志里写一行，
+说明「我需要 X 线的 Y 文件做 Z 改动」，然后在合并窗口处理。
+
+---
+
+## 4. 公共契约（改动需三线确认）
+
+以下文件是并行工作的公共接口，任何改动都会波及其他线：
+
+| 文件 | 内容 | 消费方 |
+| --- | --- | --- |
+| `packages/shared/src/types.ts` | `CollabProvider`、`CollabStatus` | 全部 |
+| `packages/shared/src/createProvider.ts` | 工厂签名 | C（界面） |
+| `packages/server/src/http-api.ts` | REST 接口形状 | C（前端调用） |
+| `packages/client/src/collab/useCollab.ts` | 会话对象字段 | C（界面读取） |
+
+### 改契约的正确流程
+
+```
+1. 在自己的分支改代码
+2. 在三份 docs/plan/*.md 的进度日志各记一条
+3. 提交时在 message 里标注 [契约变更]
+4. 合并窗口由三人共同 review
+```
+
+---
+
+## 5. AI 助手协作规范
+
+如果你是用 AI 助手开发，**先让它读 [project.llm.md](./project.llm.md)**。
+那份文档包含五条动手前必读的硬约束，违反任何一条都会引入难查的 bug：
+
+1. 不能绕过 `createProvider(mode)`
+2. 服务端必须用 CJS 加载 Hocuspocus 与 Yjs
+3. `Y.Doc` 只在一处创建
+4. 顺序：IndexedDB → provider → 编辑器
+5. TipTap v3 的三处破坏性差异
+
+### 给 AI 的提示词模板
+
+```
+你在 coLANwrite 项目工作。请先读：
+1. project.llm.md          — 硬约束与目录职责
+2. docs/plan/README.md     — 三线划分
+3. docs/plan/stream-X.md   — 你所在的线（X = a/b/c）
+
+本次任务：<具体任务>
+
+约束：
+- 只修改 docs/plan/stream-X.md 里划定的目录
+- 改完必须跑 npm run typecheck && npm test
+- 如涉及公共契约，先在进度日志记一条，并在提交信息标注 [契约变更]
+- 不要凭直觉推翻 project.llm.md 第 5 节「已实测确认的行为」
+```
+
+### AI 常见误区（请在提示词里明确禁止）
+
+| 误区 | 正确做法 |
+| --- | --- |
+| 在组件里 `new Y.Doc()` | 只在 `useCollab` 创建一次 |
+| 直接 `new HocuspocusProvider()` | 用 `createProvider(mode, ...)` |
+| 服务端 `import { Server } from '@hocuspocus/server'` | 用 CJS `require` |
+| 用 `textContent` 断言编辑器内容 | 先剔除 widget 元素 |
+| 看到「自动重连」就依赖它 | 用 `provider.reconnect()` |
+
+---
+
+## 6. 合并窗口流程
+
+每周一次（建议周五），三条线各自合并到 `dev`：
+
+```bash
+# 1. 先同步 dev
+git checkout dev
+git pull origin dev
+
+# 2. 合入本线
+git merge feat/stream-a
+#    解决冲突（冲突通常出现在公共契约文件）
+
+# 3. 全量验证
+npm run typecheck && npm test
+npm run build:client
+
+# 4. 推送
+git push origin dev
+```
+
+**冲突处理原则**：公共契约文件的冲突，由**改动方**负责解释并给出合并方案，
+不要「两边都保留」——接口必须只有一个版本。
+
+### 从 dev 到稳定分支
+
+```bash
+git checkout master        # 若已改名为 main，则用 main
+git merge dev
+git tag v0.2.0
+git push origin master --tags
+```
+
+---
+
+## 7. 进度同步机制
+
+每份 `docs/plan/stream-*.md` 底部有**进度日志**，采用追加式记录：
+
+```markdown
+## 7. 进度日志
+
+- `2026-11-25 · 完成版本回放的时间轴 UI` · @alice
+- `2026-11-26 · 修复回放时日志未清空的问题` · @alice
+```
+
+### 规则
+
+1. **追加，不删除历史**——日志是协作的时间线
+2. 每条包含：日期 · 做了什么 · 谁做的
+3. 涉及契约变更时，写明影响了哪条线
+
+### 每周同步会（30 分钟）
+
+按这三份文档过一遍即可，不需要额外准备：
+
+| 环节 | 时长 | 内容 |
+| --- | --- | --- |
+| 上周交付 | 10 min | 各线念进度日志 |
+| 本周计划 | 10 min | 更新「待办」勾选 |
+| 卡点 | 10 min | 现场指定支援人 |
+
+---
+
+## 8. 交付前检查清单
+
+合并到稳定分支之前逐项确认：
+
+- [ ] `npm run typecheck` 无错误
+- [ ] `npm test` 全绿
+- [ ] `npm run build:client` 成功
+- [ ] 两个**独立浏览器进程**协作同步正常
+- [ ] 在线人数在 `/api/rooms` 中正确
+- [ ] P2P：等待"已同步"后关闭服务器，仍能继续编辑
+- [ ] 断网 2 秒内状态变为"重连中"
+- [ ] 刷新页面后内容从 IndexedDB 恢复
+- [ ] 三份 `docs/plan/*.md` 的进度日志已更新
+
+---
+
+## 9. 常见问题
+
+**Q：我可以同时改两条线吗？**
+可以，但请开两个分支，不要在一个分支里混改——合并时会很难拆。
+
+**Q：公共契约必须改，怎么办？**
+先在进度日志记录需求，然后提交时标 `[契约变更]`，下次合并窗口三人一起过。
+急的话可以直接在群里说，不要闷头改。
+
+**Q：AI 生成了一大段代码，我不确定对不对？**
+先看它有没有违反 [project.llm.md](./project.llm.md) 第 5 节的实测结论，
+然后跑 `npm test`，最后按第 8 节清单人工验证。
+
+**Q：为什么不能直接改稳定分支？**
+因为三条线并行时，任何一次直推都可能覆盖别人的工作。
+PR 是唯一的 review 点。
