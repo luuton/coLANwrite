@@ -30,10 +30,10 @@ npm run typecheck && npm test
 
 ```
 master    ← 稳定分支，只接受来自 dev 的合并（仓库当前默认分支）
- └─ dev   ← 集成分支，每周合并窗口
-     ├─ stream-a   协同核心与编辑器
-     ├─ stream-b   传输与服务端
-     └─ stream-c   产品与业务
+ └─ dev   ← 日常开发主线，三人直接提交
+     ├─ stream-a   长期隔离用（大改时才需要）
+     ├─ stream-b
+     └─ stream-c
 ```
 
 **分支命名说明**：仓库当前稳定分支是 `master`（GitHub 默认）。
@@ -55,8 +55,71 @@ git remote set-head origin -a
 | 分支 | 谁能推 | 规则 |
 | --- | --- | --- |
 | 稳定分支 | 无人直推 | 只通过 PR 从 `dev` 合并，且测试全绿 |
-| `dev` | 三线共用 | 每周合并窗口统一合入，冲突在此解决 |
-| `stream-*` | 各线自己 | 只改本线目录，随时提交 |
+| `dev` | 三人直推 | **日常开发就在这里**，提交前先 pull |
+| `stream-*` | 各线自己 | 仅用于跨多天的大改或契约重构 |
+
+### 日常开发流程（默认工作方式）
+
+三人**不同时提交**的前提下，直接推 `dev` 是最省事的方式。
+标准循环四步：
+
+```bash
+git pull --rebase origin dev      # 1. 开工前同步
+# ...写代码...
+npm run typecheck && npm test     # 2. 本地验证（约 5 秒）
+git add -A && git commit -m "..."  # 3. 提交
+git push origin dev               # 4. 推送
+```
+
+**第 2 步不能省。** `dev` 没有 PR 保护，CI 是 push 之后才跑——
+谁推了坏代码，`dev` 立刻变坏，其他人一 pull 就中招。
+CI 只能告诉你「坏了」，挡不住它进仓库，所以本地验证是唯一的闸门。
+
+### 推送被拒绝怎么办
+
+正常现象，说明有人在你之前推了。用 rebase 而不是默认 merge：
+
+```bash
+git push origin dev
+# ! [rejected] dev -> dev (fetch first)
+
+git pull --rebase origin dev    # 把你的提交叠到最新代码之上
+git push origin dev
+```
+
+**为什么用 `--rebase`**：它保持历史为一条直线，
+不会产生一堆「Merge branch 'dev' of ...」的噪音提交。
+
+解决冲突后继续：
+
+```bash
+# 手动编辑冲突文件
+git add <冲突文件>
+git rebase --continue
+```
+
+### 为什么三人并行很少冲突
+
+三条线的工作目录是分开的，git 会自动合并：
+
+| 线 | 改的目录 |
+| --- | --- |
+| A | `shared/src/{provider,awareness}`、`client/src/{editor,collab}` |
+| B | `server/*`、`scripts/*` |
+| C | `client/src/{ui,storage,pwa,api}` |
+
+**只有改同一行才会冲突。** 唯一需要事前协调的是公共契约（见第 4 节）。
+
+### 什么时候才需要开 stream 分支
+
+日常小改动直接推 `dev`。只有这两种情况值得开分支：
+
+| 场景 | 原因 |
+| --- | --- |
+| 改动跨越多天、中途不可用 | 避免半成品污染 `dev`，让别人的 pull 拿到跑不起来的代码 |
+| 要重构公共契约 | 需要别人 review 后再合入 |
+
+分支用完即合并回 `dev` 并删除，不要长期挂着。
 
 ### 提交信息格式
 
@@ -112,6 +175,7 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 | --- | --- | --- |
 | `packages/shared/src/types.ts` | `CollabProvider`、`CollabStatus` | 全部 |
 | `packages/shared/src/createProvider.ts` | 工厂签名 | C（界面） |
+| `packages/shared/src/backend.ts` | 后端地址解析 | B（CORS）、C（界面） |
 | `packages/server/src/http-api.ts` | REST 接口形状 | C（前端调用） |
 | `packages/client/src/collab/useCollab.ts` | 会话对象字段 | C（界面读取） |
 
@@ -203,6 +267,7 @@ WebRTC 默认把本地 IP 换成 .local 主机名，跨设备时对方解析不�
 
 - `packages/shared/src/types.ts`
 - `packages/shared/src/createProvider.ts`
+- `packages/shared/src/backend.ts`
 - `packages/server/src/http-api.ts`
 - `packages/client/src/collab/useCollab.ts`
 
@@ -223,12 +288,13 @@ npm audit --audit-level=high
 
 ## 7. 合并窗口流程
 
-每周一次（建议周五），三条线各自合并到 `dev`：
+**日常开发不需要这个环节**——直接在 `dev` 上提交即可（见第 2 节）。
+以下流程只在**用了 stream 分支**（跨多天的大改）时才需要：
 
 ```bash
 # 1. 先同步 dev
 git checkout dev
-git pull origin dev
+git pull --rebase origin dev
 
 # 2. 合入本线
 git merge stream-a
@@ -238,9 +304,14 @@ git merge stream-a
 npm run typecheck && npm test
 npm run build:client
 
-# 4. 推送
+# 4. 推送并删除已合并的分支
 git push origin dev
+git branch -d stream-a
+git push origin --delete stream-a
 ```
+
+**用完即删**：stream 分支的价值在于隔离未完成的工作，
+合入后继续挂着只会让人困惑「这条分支是不是还在开发」。
 
 **冲突处理原则**：公共契约文件的冲突，由**改动方**负责解释并给出合并方案，
 不要「两边都保留」——接口必须只有一个版本。
