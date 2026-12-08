@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registry } from './room.ts'
 import { normalizeShortCode } from '@colanwrite/shared/protocol'
+import { hashPassword, validatePassword } from '@colanwrite/shared/roomAuth'
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body)
@@ -62,17 +63,33 @@ export async function handleApi(
   // 创建房间
   if (pathname === '/api/rooms' && req.method === 'POST') {
     let title: string | undefined
+    let password: string | undefined
     try {
       const raw = await readBody(req)
       if (raw) {
-        const body = JSON.parse(raw) as { title?: unknown }
+        const body = JSON.parse(raw) as { title?: unknown; password?: unknown }
         if (typeof body.title === 'string') title = body.title.slice(0, 80)
+        if (typeof body.password === 'string' && body.password.length > 0) {
+          const err = validatePassword(body.password)
+          if (err) { json(res, 400, { error: err }); return true }
+          password = body.password
+        }
       }
-    } catch { /* 忽略非法 body，按默认标题创建 */ }
+    } catch {
+      json(res, 400, { error: '请求格式不正确' })
+      return true
+    }
 
-    const room = registry.allocate(title)
+    const hash = password ? await hashPassword(password) : null
+    const room = registry.allocate(title, hash)
     if (!room) { json(res, 503, { error: '房间数量已达上限' }); return true }
-    json(res, 201, { code: room.code, name: room.name, title: room.title })
+    json(res, 201, {
+      code: room.code,
+      name: room.name,
+      title: room.title,
+      // 只回传「是否设了口令」，绝不回传口令或摘要
+      hasPassword: room.passwordHash !== null,
+    })
     return true
   }
 
@@ -89,6 +106,7 @@ export async function handleApi(
       name: room.name,
       title: room.title,
       users: live ?? room.users,
+      hasPassword: room.passwordHash !== null,
     })
     return true
   }

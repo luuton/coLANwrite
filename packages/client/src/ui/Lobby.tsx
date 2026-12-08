@@ -9,7 +9,7 @@ import { resolveBackend } from '@colanwrite/shared'
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string) => void
+  onEnterRoom: (code: string, password?: string) => void
 }
 
 /** 首页：选择或创建房间。对应文档 §5.4 的方案 A（房间列表 + 手动短码）。 */
@@ -20,6 +20,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [password, setPassword] = useState('')
+  const [roomNeedsPassword, setRoomNeedsPassword] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -35,8 +37,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
     setCreating(true)
     setError(null)
     try {
-      const room = await createRoom(`${userName} 的房间`)
-      onEnterRoom(room.code)
+      const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
+      onEnterRoom(room.code, password.trim() || undefined)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -54,13 +56,20 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
     // 服务端可用时先确认房间存在，避免进入一个永远空白的房间
     if (serverOk) {
       try {
-        await getRoom(normalized)
+        const detail = await getRoom(normalized)
+        // 房间需要口令但没填
+        if (detail.hasPassword && !password.trim()) {
+          setRoomNeedsPassword(true)
+          setError('该房间需要口令，请输入后重试')
+          return
+        }
       } catch {
         setError('该房间不存在，请确认短码或让创建者先打开')
         return
       }
     }
-    onEnterRoom(normalized)
+    setRoomNeedsPassword(false)
+    onEnterRoom(normalized, password.trim() || undefined)
   }
 
   return (
@@ -103,7 +112,20 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
             加入
           </button>
         </div>
+        <input
+          className="room-input password-input"
+          type="password"
+          value={password}
+          onChange={(e) => { setPassword(e.target.value); setError(null) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') void handleJoin() }}
+          placeholder={roomNeedsPassword ? '此房间需要口令' : '房间口令（可留空）'}
+          aria-label="房间口令"
+          autoComplete="off"
+        />
         {error && <p className="field-error" role="alert">{error}</p>}
+        {roomNeedsPassword && (
+          <p className="lobby-hint">房间设了口令，请输入后点「加入」。</p>
+        )}
 
         <div className="lobby-divider"><span>或</span></div>
 
@@ -115,6 +137,9 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
         >
           {creating ? '正在创建…' : '新建房间'}
         </button>
+        <p className="lobby-hint">
+          上方口令框同时用于加入与新建：留空则创建公开房间。
+        </p>
         {serverOk === false && (
           <p className="lobby-hint">
             未连接到协同服务。方案 A（P2P）下请直接输入短码加入，
@@ -145,7 +170,10 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
                 <button type="button" className="room-item" onClick={() => onEnterRoom(r.code)}>
                   <span className="room-item-code">{r.code}</span>
                   <span className="room-item-title">{r.title}</span>
-                  <span className="room-item-users">{r.users} 人在线</span>
+                  <span className="room-item-users">
+                    {r.hasPassword && <span title="需要口令">🔒 </span>}
+                    {r.users} 人在线
+                  </span>
                 </button>
               </li>
             ))}

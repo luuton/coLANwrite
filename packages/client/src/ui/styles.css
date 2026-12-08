@@ -598,3 +598,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .backend-input { width: 100%; margin-bottom: 8px; }
+
+/* ========== 房间口令 ========== */
+.password-input {
+  width: 100%;
+  margin-top: 8px;
+  font-family: var(--font);
+}

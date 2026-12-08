@@ -91,6 +91,12 @@ export async function startStack(opts: StackOptions = {}) {
           if (count > 0) registry.ensure(documentName)
           registry.setUsers(documentName, count)
         },
+        // 房间口令校验：从注册表读摘要，由 collab 层比对
+        passwordOf: (documentName) => registry.passwordOf(documentName),
+        roomExists: (documentName) => registry.has(documentName),
+        // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
+        // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
+        allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
       })
     : null
   const signaling = wantSignaling ? createSignalingServer() : null

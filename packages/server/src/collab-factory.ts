@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
 
 /**
  * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
@@ -40,6 +41,19 @@ export interface CollabOptions {
    * 注意：documentName 是 Hocuspocus 的文档名（形如 room-ABC234）。
    */
   onConnectionCountChange?: (documentName: string, count: number) => void
+  /**
+   * 查询房间的口令摘要。返回 null 表示公开房间。
+   * 房间不存在时也应返回 null 并由 allowUnknownRoom 决定是否放行。
+   */
+  passwordOf?: (documentName: string) => string | null
+  /** 房间是否已存在；用于阻止匿名创建任意房间 */
+  roomExists?: (documentName: string) => boolean
+  /**
+   * 允许连接到尚未注册的房间（默认 true）。
+   * 设为 false 时，只有通过 POST /api/rooms 创建过的房间才能连入，
+   * 可防止攻击者用随机短码堆积空文档。
+   */
+  allowUnknownRoom?: boolean
 }
 
 /**
@@ -95,9 +109,33 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       opts.onConnectionCountChange?.(documentName, document.getConnectionsCount())
     },
 
+    /**
+     * 房间鉴权。
+     *
+     * token 格式（见 shared/roomAuth.ts）：
+     *   "口令"      普通参与者
+     *   "ro:口令"   只读观察者
+     *
+     * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
+     */
     async onAuthenticate({ documentName, token }) {
-      // 简化策略：token 形如 "ro" 表示只读观察者（文档 F12）
-      // 真正的鉴权在扩展时接入，这里保证接口存在且行为可预测。
+      const { password, readOnly } = parseToken(token ?? '')
+
+      // 1) 房间必须已存在（除非显式允许匿名建房）
+      const allowUnknown = opts.allowUnknownRoom ?? true
+      if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
+        throw new Error('房间不存在')
+      }
+
+      // 2) 校验口令
+      const stored = opts.passwordOf?.(documentName) ?? null
+      const ok = await verifyRoomPassword(password, stored)
+      if (!ok) {
+        throw new Error('房间口令错误')
+      }
+
+      // 3) 只读标记优先于旧的 isReadOnly 钩子
+      if (readOnly) return { readOnly: true }
       if (opts.isReadOnly?.(documentName, token)) {
         return { readOnly: true }
       }

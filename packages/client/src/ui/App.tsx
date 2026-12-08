@@ -47,12 +47,15 @@ function readInitialRoom(): string | null {
 export function App() {
   const { name: userName, color: userColor, setName } = useUserName()
   const [room, setRoom] = useState<string | null>(readInitialRoom)
+  // 房间口令只存在内存里，不写 localStorage——避免明文落盘
+  const [roomPassword, setRoomPassword] = useState<string | undefined>(undefined)
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
 
   const collab = useCollab({
     mode,
     room: room ?? '',
     userName,
+    password: roomPassword,
     enabled: room !== null,
   })
 
@@ -81,12 +84,14 @@ export function App() {
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
   }, [room, mode])
 
-  const enterRoom = useCallback((code: string) => {
+  const enterRoom = useCallback((code: string, password?: string) => {
     setRoom(code)
+    setRoomPassword(password)
   }, [])
 
   const leaveRoom = useCallback(() => {
     setRoom(null)
+    setRoomPassword(undefined)
   }, [])
 
   if (!room) {

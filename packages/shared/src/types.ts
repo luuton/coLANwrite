@@ -68,6 +68,10 @@ export interface CreateProviderOptions {
   serverUrl?: string
   /** p2p 模式的信令地址，如 wss://192.168.1.10:8443/signaling */
   signalingUrl?: string
-  /** p2p 房间口令，需 HTTPS。留空则不加密 */
+  /**
+   * 房间口令。
+   * - ws 模式：作为 token 发给服务端校验，公开房间留空
+   * - p2p 模式：用作端到端加密密钥，需 HTTPS
+   */
   password?: string
 }

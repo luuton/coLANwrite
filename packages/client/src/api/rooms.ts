@@ -15,6 +15,8 @@ export interface RoomDetail {
   name: string
   title: string
   users?: number
+  /** 是否需要口令才能进入 */
+  hasPassword?: boolean
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -43,10 +45,10 @@ export async function listRooms(): Promise<RoomSummary[]> {
   }
 }
 
-export async function createRoom(title?: string): Promise<RoomDetail> {
+export async function createRoom(title?: string, password?: string): Promise<RoomDetail> {
   return getJson<RoomDetail>('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, password: password || undefined }),
   })
 }
 

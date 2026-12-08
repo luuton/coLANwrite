@@ -43,8 +43,9 @@ export class WsProvider extends BaseProvider {
       url,
       name: this.opts.room,
       document: this.doc,
-      // 认证信息通过 onAuthenticate 在服务端扩展，这里留空表示匿名
-      token: '',
+      // 房间口令通过 token 传给服务端，格式见 shared/roomAuth.ts：
+      //   "口令" 或 "ro:口令"（只读）。公开房间传空串。
+      token: this.opts.password ?? '',
       onStatus: ({ status }) => {
         if (this.isDestroyed()) return
         if (status === 'connected') {

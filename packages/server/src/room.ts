@@ -11,6 +11,11 @@ export interface RoomRecord {
   /** 最后一个连接断开的时间，用于回收 */
   idleSince: number | null
   users: number
+  /**
+   * 房间口令的摘要（hex）。null 表示公开房间。
+   * 只存摘要不存明文，见 shared/roomAuth.ts 的说明。
+   */
+  passwordHash: string | null
 }
 
 /** 房间超过该时长无人，可被回收 */
@@ -26,7 +31,7 @@ export class RoomRegistry {
   private byName = new Map<string, RoomRecord>()
 
   /** 取或创建房间；短码就是对外标识 */
-  ensure(code: string, title?: string): RoomRecord | null {
+  ensure(code: string, title?: string, passwordHash: string | null = null): RoomRecord | null {
     const normalized = normalizeShortCode(code) ?? (isValidShortCode(code) ? code.toUpperCase() : null)
     if (!normalized) return null
 
@@ -34,6 +39,7 @@ export class RoomRegistry {
     if (existing) {
       if (title !== undefined) existing.title = title
       existing.updatedAt = Date.now()
+      // 已有房间不因后续访问而改变口令：只有创建时能设定
       return existing
     }
 
@@ -51,6 +57,8 @@ export class RoomRegistry {
       updatedAt: Date.now(),
       idleSince: null,
       users: 0,
+      // 使用传入的摘要，而不是写死 null——否则创建时的口令会被丢弃
+      passwordHash,
     }
     this.byCode.set(normalized, record)
     this.byName.set(record.name, record)
@@ -58,12 +66,31 @@ export class RoomRegistry {
   }
 
   /** 生成一个未被占用的短码 */
-  allocate(title?: string): RoomRecord | null {
+  allocate(title?: string, passwordHash: string | null = null): RoomRecord | null {
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = randomShortCode()
-      if (!this.byCode.has(code)) return this.ensure(code, title)
+      if (!this.byCode.has(code)) return this.ensure(code, title, passwordHash)
     }
     return null
+  }
+
+  /** 设置房间口令摘要（创建后可改） */
+  setPassword(name: string, hash: string | null): boolean {
+    const r = this.byName.get(name)
+    if (!r) return false
+    r.passwordHash = hash
+    r.updatedAt = Date.now()
+    return true
+  }
+
+  /** 取房间口令摘要；房间不存在或公开时返回 null */
+  passwordOf(name: string): string | null {
+    return this.byName.get(name)?.passwordHash ?? null
+  }
+
+  /** 房间是否存在 */
+  has(name: string): boolean {
+    return this.byName.has(name)
   }
 
   byRoomName(name: string): RoomRecord | undefined {
@@ -90,6 +117,7 @@ export class RoomRegistry {
         title: r.title,
         users: r.users,
         updatedAt: r.updatedAt,
+        hasPassword: r.passwordHash !== null,
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
