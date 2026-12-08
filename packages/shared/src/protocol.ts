@@ -29,12 +29,14 @@ export function normalizeShortCode(code: string): string | null {
   return isValidShortCode(upper) ? upper : null
 }
 
-/** 服务端房间 API 的返回结构 */
+/** 服务端房间 API 的返回结构。注意：绝不包含口令或摘要 */
 export interface RoomSummary {
   code: string
   title: string
   users: number
   updatedAt: number
+  /** 是否设置了口令；客户端据此显示锁图标并提示输入 */
+  hasPassword: boolean
 }
 
 /** 证明请求唯一性的随机串，用于选课等操作的幂等去重 */

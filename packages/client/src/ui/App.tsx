@@ -14,6 +14,7 @@ import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
+import { AdminPanel } from './AdminPanel.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -45,20 +46,26 @@ function readInitialRoom(): string | null {
 }
 
 export function App() {
-  const { name: userName, color: userColor, setName } = useUserName()
+  // name 是输入框原值（可为空），displayName 是实际用于协作的名字
+  const { name: userName, displayName: effectiveName, color: userColor, setName } = useUserName()
+  // 已经在房间里时不能强制踢出（会丢失编辑状态），只做视觉提示
+  const nameEmpty = userName.trim().length === 0
   const [room, setRoom] = useState<string | null>(readInitialRoom)
+  // 房间口令只存在内存里，不写 localStorage——避免明文落盘
+  const [roomPassword, setRoomPassword] = useState<string | undefined>(undefined)
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
 
   const collab = useCollab({
     mode,
     room: room ?? '',
-    userName,
+    userName: effectiveName,
+    password: roomPassword,
     enabled: room !== null,
   })
 
   const self = useMemo(
-    () => ({ clientId: collab.doc?.clientID ?? 0, name: userName, color: userColor }),
-    [collab.doc, userName, userColor]
+    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor }),
+    [collab.doc, effectiveName, userColor]
   )
 
   // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
@@ -81,13 +88,24 @@ export function App() {
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
   }, [room, mode])
 
-  const enterRoom = useCallback((code: string) => {
+  const enterRoom = useCallback((code: string, password?: string) => {
     setRoom(code)
+    setRoomPassword(password)
   }, [])
 
   const leaveRoom = useCallback(() => {
     setRoom(null)
+    setRoomPassword(undefined)
   }, [])
+
+  // 极简路由：/admin 显示后端管理面板
+  if (location.pathname === '/admin') {
+    return (
+      <div className="app-shell">
+        <AdminPanel />
+      </div>
+    )
+  }
 
   if (!room) {
     return (
@@ -114,17 +132,18 @@ export function App() {
             value={userName}
             onChange={(e) => setName(e.target.value)}
             aria-label="我的显示名"
-            title="你的显示名，会出现在其他人的光标上"
+            aria-invalid={nameEmpty ? 'true' : 'false'}
+            title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
           />
         </div>
       </header>
 
-      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} />
+      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom} />
 
       <main className="app-main">
         <EditorPane editor={editor} editable={!replaying} loading={loading} />
         <aside className="app-sidebar">
-          <PresencePanel peers={collab.status.peers} selfName={userName} selfColor={userColor} />
+          <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} />
           <BackendPanel backend={collab.backend} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}

@@ -15,6 +15,10 @@ export interface RoomDetail {
   name: string
   title: string
   users?: number
+  /** 是否需要口令才能进入 */
+  hasPassword?: boolean
+  /** 仅创建时返回一次，客户端应存入 localStorage */
+  ownerToken?: string
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -43,10 +47,10 @@ export async function listRooms(): Promise<RoomSummary[]> {
   }
 }
 
-export async function createRoom(title?: string): Promise<RoomDetail> {
+export async function createRoom(title?: string, password?: string): Promise<RoomDetail> {
   return getJson<RoomDetail>('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ title }),
+    body: JSON.stringify({ title, password: password || undefined }),
   })
 }
 
@@ -62,4 +66,119 @@ export async function checkServer(): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+/** 关闭自己创建的房间。token 来自创建时的响应。 */
+export async function closeRoom(code: string, ownerToken: string): Promise<void> {
+  await getJson<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(code)}/close`, {
+    method: 'POST',
+    body: JSON.stringify({ ownerToken }),
+  })
+}
+
+export interface AdminRoom {
+  code: string
+  title: string
+  users: number
+  updatedAt: number
+  hasPassword: boolean
+  closed: boolean
+  createdAt: number
+  closedAt: number | null
+  hasOwner: boolean
+  /** 该房间文档在服务器上的字节数 */
+  diskBytes: number
+}
+
+export interface AdminStats {
+  total: number
+  active: number
+  closed: number
+  users: number
+}
+
+export interface AdminRuntime {
+  uptimeSec: number
+  rssMB: number
+  heapUsedMB: number
+  nodeVersion: string
+  /** data 目录总占用字节数 */
+  diskBytes: number
+}
+
+export interface AdminData {
+  rooms: AdminRoom[]
+  stats: AdminStats
+  runtime: AdminRuntime
+}
+
+const ADMIN_TOKEN_KEY = 'colanwrite:adminToken'
+
+function adminHeaders(token: string): Record<string, string> {
+  return { Authorization: `Bearer ${token}` }
+}
+
+/** 校验管理令牌是否有效 */
+export async function verifyAdminToken(token: string): Promise<boolean> {
+  try {
+    await getJson<{ ok: boolean }>('/api/admin/verify', { headers: adminHeaders(token) })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 后端管理面板数据。需要管理令牌 */
+export async function adminRooms(token: string): Promise<AdminData> {
+  return getJson<AdminData>('/api/admin/rooms', { headers: adminHeaders(token) })
+}
+
+/** 管理端强制关闭任意房间 */
+export async function adminCloseRoom(code: string, token: string): Promise<void> {
+  await getJson<{ ok: boolean }>(`/api/admin/rooms/${encodeURIComponent(code)}/close`, {
+    method: 'POST',
+    headers: adminHeaders(token),
+  })
+}
+
+/** 管理端删除房间记录 */
+export async function adminRemoveRoom(code: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}/api/admin/rooms/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+    headers: adminHeaders(token),
+  })
+  if (!res.ok) {
+    let detail = `${res.status}`
+    try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
+    throw new Error(detail)
+  }
+}
+
+/** 管理令牌本地读写：仅方便本机使用，不写入任何服务端 */
+export function loadAdminToken(): string {
+  try { return localStorage.getItem(ADMIN_TOKEN_KEY) ?? '' } catch { return '' }
+}
+
+export function saveAdminToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(ADMIN_TOKEN_KEY, token)
+    else localStorage.removeItem(ADMIN_TOKEN_KEY)
+  } catch { /* 隐私模式忽略 */ }
+}
+
+/** 创建者修改房间标题 */
+export async function renameRoom(code: string, title: string, ownerToken: string): Promise<void> {
+  await getJson<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(code)}/title`, {
+    method: 'POST',
+    body: JSON.stringify({ title, ownerToken }),
+  })
+}
+
+/** 管理端修改任意房间标题 */
+export async function adminRenameRoom(code: string, title: string, token: string): Promise<void> {
+  await getJson<{ ok: boolean }>(`/api/admin/rooms/${encodeURIComponent(code)}/title`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ title }),
+  })
 }

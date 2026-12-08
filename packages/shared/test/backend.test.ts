@@ -132,3 +132,27 @@ test('rememberBackend 与 resolveBackend 配合形成持久化闭环', () => {
 test('forgetBackend 在无 localStorage 环境下不抛错', () => {
   assert.doesNotThrow(() => forgetBackend())
 })
+
+test('拒绝畸形主机名（new URL 会放过）', () => {
+  // 回归：曾接受 'bad!!' 并返回 https://bad!!，
+  // 用户看到「保存成功」但连不上，很难定位
+  assert.equal(normalizeBackendOrigin('bad!!', true), null)
+  assert.equal(normalizeBackendOrigin('不是地址!!', true), null)
+  assert.equal(normalizeBackendOrigin('-bad.com', true), null)
+  assert.equal(normalizeBackendOrigin('a..b', true), null)
+})
+
+test('host:port 不被误判为协议', () => {
+  // 回归：'localhost:8443' 曾因匹配 xxx: 被当成协议，
+  // URL 解析后 host 为空而被拒绝
+  assert.equal(normalizeBackendOrigin('localhost:8443', true), 'https://localhost:8443')
+  assert.equal(normalizeBackendOrigin('localhost', true), 'https://localhost')
+  // 真正的协议仍应被识别并拒绝非 http(s)
+  assert.equal(normalizeBackendOrigin('ftp://a.com', true), null)
+  assert.equal(normalizeBackendOrigin('mailto:x@y.z', true), null)
+})
+
+test('单标签主机名合法', () => {
+  assert.equal(normalizeBackendOrigin('myhost', true), 'https://myhost')
+  assert.notEqual(normalizeBackendOrigin('a.b', true), null)
+})

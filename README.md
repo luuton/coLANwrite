@@ -84,7 +84,23 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 ## 部署到公网（可选）
 
 前端可托管到 Cloudflare Pages，协同服务跑在自己的服务器上。
-完整步骤与踩坑记录见 [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md)。
+
+| 部分 | 文档 |
+| --- | --- |
+| 前端（Cloudflare Pages） | [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md) |
+| 后端（云服务器） | [docs/deploy-server.md](./docs/deploy-server.md) |
+| **纯 P2P 信令后端（橙云）** | [docs/deploy-p2p-relay.md](./docs/deploy-p2p-relay.md) |
+| 反向代理与防护 | [docs/deploy-nginx.md](./docs/deploy-nginx.md) |
+| 部署现状与验证结果 | [docs/deploy-status.md](./docs/deploy-status.md) |
+| 配置速查 | [docs/cloudflare-config.md](./docs/cloudflare-config.md) |
+
+**云服务器部署的关键一步**：公网 IP 不在网卡上，证书必须显式指定：
+
+```bash
+PUBLIC_HOST=<公网IP> npm run cert
+```
+
+部署前先评估流量成本，见 [deploy-server.md 第二节](./docs/deploy-server.md)。
 
 配置速查（命令、路径、环境变量）见 [docs/cloudflare-config.md](./docs/cloudflare-config.md)。
 
@@ -184,6 +200,18 @@ sudo security add-trusted-cert -d -r trustRoot   -k /Library/Keychains/System.ke
 ```
 
 导入后重启浏览器生效。
+
+## 安全提示
+
+**公网部署务必做两件事**：
+
+1. **给房间设口令**——不设则任何人知道短码就能读写你的文档
+2. **前面套 Nginx 限流**——否则连接数和请求速率都没有上限
+3. **限制管理面板只允许内网访问**——`/admin` 可关闭任意房间
+
+审计结论与已知限制见 [docs/security-audit.md](./docs/security-audit.md)。
+
+详见 [docs/deploy-nginx.md](./docs/deploy-nginx.md)。
 
 ## 关键约束（务必先读）
 

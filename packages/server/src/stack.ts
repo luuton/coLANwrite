@@ -8,6 +8,7 @@ import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
 import { loadTls, localIPv4 } from './tls.ts'
 import { registry } from './room.ts'
+import { printAdminTokenOnce } from './adminAuth.ts'
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -91,6 +92,14 @@ export async function startStack(opts: StackOptions = {}) {
           if (count > 0) registry.ensure(documentName)
           registry.setUsers(documentName, count)
         },
+        // 房间口令校验：从注册表读摘要，由 collab 层比对
+        passwordOf: (documentName) => registry.passwordOf(documentName),
+        roomExists: (documentName) => registry.has(documentName),
+        // 已关闭的房间不再接受新连接
+        isRoomClosed: (documentName) => registry.isClosed(documentName),
+        // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
+        // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
+        allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
       })
     : null
   const signaling = wantSignaling ? createSignalingServer() : null
@@ -99,7 +108,7 @@ export async function startStack(opts: StackOptions = {}) {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
     const pathname = url.pathname
 
-    if (await handleApi(req, res, pathname, collab?.connectionCount)) return
+    if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
 
     if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
       await collab.requestHandler(req, res)
@@ -155,6 +164,9 @@ export async function startStack(opts: StackOptions = {}) {
     server.once('error', reject)
     server.listen(port, '0.0.0.0', () => resolve())
   })
+
+  // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
+  if (wantCollab) printAdminTokenOnce()
 
   const scheme = useTls ? 'https' : 'http'
   const wsScheme = useTls ? 'wss' : 'ws'

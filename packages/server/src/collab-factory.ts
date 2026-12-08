@@ -1,4 +1,6 @@
 import { createRequire } from 'node:module'
+import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
+import { authThrottle } from './authThrottle.ts'
 
 /**
  * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
@@ -40,6 +42,21 @@ export interface CollabOptions {
    * 注意：documentName 是 Hocuspocus 的文档名（形如 room-ABC234）。
    */
   onConnectionCountChange?: (documentName: string, count: number) => void
+  /**
+   * 查询房间的口令摘要。返回 null 表示公开房间。
+   * 房间不存在时也应返回 null 并由 allowUnknownRoom 决定是否放行。
+   */
+  passwordOf?: (documentName: string) => string | null
+  /** 房间是否已存在；用于阻止匿名创建任意房间 */
+  roomExists?: (documentName: string) => boolean
+  /** 房间是否已被创建者关闭；关闭后拒绝新连接 */
+  isRoomClosed?: (documentName: string) => boolean
+  /**
+   * 允许连接到尚未注册的房间（默认 true）。
+   * 设为 false 时，只有通过 POST /api/rooms 创建过的房间才能连入，
+   * 可防止攻击者用随机短码堆积空文档。
+   */
+  allowUnknownRoom?: boolean
 }
 
 /**
@@ -95,9 +112,55 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       opts.onConnectionCountChange?.(documentName, document.getConnectionsCount())
     },
 
-    async onAuthenticate({ documentName, token }) {
-      // 简化策略：token 形如 "ro" 表示只读观察者（文档 F12）
-      // 真正的鉴权在扩展时接入，这里保证接口存在且行为可预测。
+    /**
+     * 房间鉴权。
+     *
+     * token 格式（见 shared/roomAuth.ts）：
+     *   "口令"      普通参与者
+     *   "ro:口令"   只读观察者
+     *
+     * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
+     */
+    async onAuthenticate({ documentName, token, request }) {
+      const { password, readOnly } = parseToken(token ?? '')
+
+      // 客户端 IP。
+      // Hocuspocus 的 request 是 Web Fetch API 的 Request，headers 用 .get()。
+      // 优先 X-Forwarded-For（经 Nginx / Cloudflare 时由它们注入），
+      // 否则退化为 unknown——此时同房间失败共享一个计数桶，
+      // 仍比完全不限流强，但会误伤同房间的其他用户。
+      const xff = request?.headers?.get?.('x-forwarded-for') ?? ''
+      const ip = (xff.split(',')[0] ?? '').trim() || 'unknown'
+
+      // -1) 失败次数过多时直接拒绝，即使口令正确
+      const blocked = authThrottle.blockedFor(ip, documentName)
+      if (blocked > 0) {
+        const sec = Math.ceil(blocked / 1000)
+        throw new Error('尝试过于频繁，请 ' + sec + ' 秒后重试')
+      }
+
+      // 0) 已关闭的房间拒绝任何连接
+      if (opts.isRoomClosed?.(documentName)) {
+        throw new Error('房间已关闭')
+      }
+
+      // 1) 房间必须已存在（除非显式允许匿名建房）
+      const allowUnknown = opts.allowUnknownRoom ?? true
+      if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
+        throw new Error('房间不存在')
+      }
+
+      // 2) 校验口令（失败计入限流）
+      const stored = opts.passwordOf?.(documentName) ?? null
+      const ok = await verifyRoomPassword(password, stored)
+      if (!ok) {
+        authThrottle.recordFailure(ip, documentName)
+        throw new Error('房间口令错误')
+      }
+      authThrottle.recordSuccess(ip, documentName)
+
+      // 3) 只读标记优先于旧的 isReadOnly 钩子
+      if (readOnly) return { readOnly: true }
       if (opts.isReadOnly?.(documentName, token)) {
         return { readOnly: true }
       }
@@ -123,6 +186,31 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     /** 供 API 层直接查询某文档的实时连接数 */
     connectionCount(documentName: string): number {
       return instance.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0
+    },
+
+    /**
+     * 断开某房间的全部在线连接。
+     *
+     * 用于「关闭房间」：仅标记 closed 只能拒绝新连接，
+     * 已连接的用户仍能继续编辑，与「关闭」的语义不符。
+     *
+     * 这里逐个调用 connection.close()，客户端会收到断开事件并停止同步。
+     * 返回被断开的连接数，便于调用方记录日志或返回给管理界面。
+     */
+    disconnectRoom(documentName: string): number {
+      const doc = instance.hocuspocus.documents.get(documentName)
+      if (!doc) return 0
+      const conns = doc.getConnections()
+      let closed = 0
+      for (const conn of conns) {
+        try {
+          conn.close({ code: 1000, reason: '房间已关闭' } as never)
+          closed++
+        } catch {
+          // 已断开的连接可能抛错，忽略
+        }
+      }
+      return closed
     },
     stats(): { documents: number } {
       return { documents: instance.hocuspocus.getDocumentsCount() }

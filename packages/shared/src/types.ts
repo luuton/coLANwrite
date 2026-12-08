@@ -25,6 +25,12 @@ export type CollabPhase =
   | 'connected'
   | 'reconnecting'
   | 'offline'
+  /**
+   * 鉴权失败：口令错误、房间已关闭、或被服务端拒绝。
+   * 与 offline 分开，因为重试没有意义——用户需要改口令或换房间，
+   * 而不是点「手动重连」。
+   */
+  | 'auth-failed'
 
 export interface CollabStatus {
   phase: CollabPhase
@@ -68,6 +74,10 @@ export interface CreateProviderOptions {
   serverUrl?: string
   /** p2p 模式的信令地址，如 wss://192.168.1.10:8443/signaling */
   signalingUrl?: string
-  /** p2p 房间口令，需 HTTPS。留空则不加密 */
+  /**
+   * 房间口令。
+   * - ws 模式：作为 token 发给服务端校验，公开房间留空
+   * - p2p 模式：用作端到端加密密钥，需 HTTPS
+   */
   password?: string
 }

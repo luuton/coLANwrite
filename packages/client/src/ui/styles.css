@@ -598,3 +598,232 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .backend-input { width: 100%; margin-bottom: 8px; }
+
+/* ========== 房间口令 ========== */
+.password-input {
+  width: 100%;
+  margin-top: 8px;
+  font-family: var(--font);
+}
+
+/* ========== 房间列表：关闭按钮 ========== */
+.room-row { display: flex; align-items: stretch; gap: 6px; }
+.room-row .room-item { flex: 1; min-width: 0; }
+
+.room-close {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--danger);
+  transition: background 0.15s, border-color 0.15s;
+}
+.room-close:hover:not(:disabled) { background: #fef2f2; border-color: var(--danger); }
+
+/* ========== 后端管理面板 ========== */
+.admin-panel { padding: 24px 0; display: flex; flex-direction: column; gap: 16px; }
+
+.admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.admin-header h1 { font-size: 1.25rem; margin: 0; color: var(--text); }
+.admin-actions { display: flex; align-items: center; gap: 12px; }
+.admin-auto { font-size: 0.8125rem; color: var(--text-muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
+
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.admin-stats > div {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.admin-stats dt { font-size: 0.75rem; color: var(--text-faint); }
+.admin-stats dd {
+  font-family: var(--font-mono);
+  font-size: 1.375rem;
+  font-weight: 600;
+  margin: 4px 0 0;
+}
+.admin-stats dd.is-ok { color: var(--success); }
+.admin-stats dd.is-muted { color: var(--text-faint); }
+
+.admin-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+}
+
+.admin-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.admin-table th {
+  text-align: left;
+  padding: 10px 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.admin-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.admin-table tbody tr:last-child td { border-bottom: none; }
+.admin-table tbody tr:hover { background: var(--bg); }
+.admin-table tr.is-closed td { color: var(--text-faint); }
+.admin-table .mono { font-family: var(--font-mono); }
+.admin-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.admin-empty { text-align: center; color: var(--text-faint); padding: 24px; }
+
+.chip {
+  display: inline-block;
+  font-size: 0.6875rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+.chip-active { background: #dcfce7; color: #15803d; }
+.chip-closed { background: #f1f5f9; color: var(--text-faint); }
+
+.admin-note { font-size: 0.75rem; color: var(--text-faint); margin: 0; }
+
+/* ========== 管理面板操作列 ========== */
+.admin-ops { display: flex; gap: 4px; }
+.admin-op {
+  font-size: 0.6875rem;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+.admin-op:hover:not(:disabled) { background: var(--bg); }
+.admin-op-danger { color: var(--danger); }
+.admin-op-danger:hover:not(:disabled) { background: #fef2f2; border-color: var(--danger); }
+
+/* 管理面板：可点击的标题 */
+.admin-title-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.admin-title-btn:hover:not(:disabled) { color: var(--primary); text-decoration: underline; }
+.admin-title-btn:disabled { cursor: default; color: var(--text-faint); }
+
+.room-rename {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.room-rename:hover { background: var(--bg); color: var(--text); }
+
+/* 鉴权失败：与离线区分，用醒目颜色 */
+.phase-auth-failed .status-dot { background: var(--danger); }
+.phase-auth-failed .status-text strong { color: var(--danger); }
+
+/* 名字为空时的高亮提示 */
+.name-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  background: #fef2f2;
+}
+
+/* ========== 应用内对话框 ========== */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1000;
+  animation: dialog-fade 0.12s ease-out;
+}
+
+@keyframes dialog-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.dialog {
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 40px rgba(15, 23, 42, 0.22);
+  padding: 20px;
+  width: min(400px, 100%);
+  animation: dialog-rise 0.14s ease-out;
+}
+
+@keyframes dialog-rise {
+  from { transform: translateY(6px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.dialog-title {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.dialog-desc {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin: 0 0 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.dialog-input {
+  width: 100%;
+  font-size: 0.875rem;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+.dialog-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dialog-cancel { padding: 7px 14px; }
+.dialog-confirm { padding: 7px 16px; }
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+.btn-danger:hover:not(:disabled) { background: #b91c1c; }
