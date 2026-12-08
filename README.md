@@ -86,6 +86,8 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 前端可托管到 Cloudflare Pages，协同服务跑在自己的服务器上。
 完整步骤与踩坑记录见 [docs/deploy-cloudflare.md](./docs/deploy-cloudflare.md)。
 
+配置速查（命令、路径、环境变量）见 [docs/cloudflare-config.md](./docs/cloudflare-config.md)。
+
 关键构建参数（Cloudflare 里填）：
 
 | 字段 | 值 |

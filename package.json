@@ -14,14 +14,15 @@
     "cert": "node --experimental-strip-types scripts/gen-cert.ts",
     "dev:p2p": "node --experimental-strip-types scripts/serve-p2p.ts",
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
-    "build": "npm run build -w @colanwrite/client",
+    "build": "npm run build:client",
     "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/client/tsconfig.json",
     "build:client": "npm run build -w @colanwrite/client",
     "dev:client": "npm run dev -w @colanwrite/client",
     "stop": "node --experimental-strip-types scripts/stop.ts",
     "open:p2p": "node --experimental-strip-types scripts/open-browser.ts",
-    "open:ws": "MODE=ws node --experimental-strip-types scripts/open-browser.ts"
+    "open:ws": "MODE=ws node --experimental-strip-types scripts/open-browser.ts",
+    "preview:client": "npm run preview -w @colanwrite/client"
   },
   "devDependencies": {
     "@types/node": "^22.12.0",
