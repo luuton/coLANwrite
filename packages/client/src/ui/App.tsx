@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode } from '@colanwrite/shared'
+import { isValidShortCode } from '@colanwrite/shared'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
@@ -28,7 +29,17 @@ function readInitialMode(): CollabMode {
 function readInitialRoom(): string | null {
   const fromUrl = new URLSearchParams(location.search).get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
-  return fromUrl ?? fromPath ?? null
+  const raw = (fromUrl ?? fromPath ?? '').toUpperCase()
+  if (!raw) return null
+
+  // URL 里的短码必须先校验：非法短码（含 0/1/O/I/L）会让服务端无法注册房间，
+  // 表现为「能进入但房间不出现在列表、人数也不更新」。
+  // 这里直接拒绝，让用户回到首页重新输入，而不是进入一个半残状态。
+  if (!isValidShortCode(raw)) {
+    console.warn('[room] URL 中的短码不合法，已忽略:', raw)
+    return null
+  }
+  return raw
 }
 
 export function App() {

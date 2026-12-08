@@ -1,5 +1,5 @@
-import { randomShortCode, isValidShortCode, normalizeShortCode } from '@colanwrite/shared'
-import type { RoomSummary } from '@colanwrite/shared'
+import { randomShortCode, isValidShortCode, normalizeShortCode } from '@colanwrite/shared/protocol'
+import type { RoomSummary } from '@colanwrite/shared/protocol'
 
 export interface RoomRecord {
   code: string

@@ -1,0 +1,144 @@
+# 工作流 B · 传输与服务端
+
+> **主责**：TLS 单端口复用、Hocuspocus 挂载、自建信令、房间 API、局域网通告
+> **主目录**：`packages/server/`、`scripts/`
+> **分支**：`feat/stream-b`
+
+---
+
+## 1. 职责边界
+
+### 属于本线
+
+- `packages/server/src/stack.ts` — 单端口服务，承载页面/collab/signaling/api
+- `packages/server/src/collab-factory.ts` — Hocuspocus 挂载、持久化、连接数
+- `packages/server/src/signaling.ts` — 自建 wss 信令
+- `packages/server/src/room.ts` — 短码与房间注册表
+- `packages/server/src/http-api.ts` — REST 接口
+- `packages/server/src/discovery.ts` — UDP 局域网通告
+- `packages/server/src/tls.ts` — 证书
+- `scripts/*` — 启动器与工具
+
+### 不属于本线
+
+- `packages/shared/src/provider/*` — 归 A
+- `packages/client/*` — 归 C
+- 但 `http-api.ts` 的接口形状属于**公共契约**，改动需通知 C
+
+---
+
+## 2. 接口约定（公共契约）
+
+### REST 接口
+
+| 方法 | 路径 | 返回 |
+| --- | --- | --- |
+| GET | `/api/health` | `{ ok: true, ts }` |
+| GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
+| POST | `/api/rooms` | `{ code, name, title }`（201） |
+| GET | `/api/rooms/:code` | `{ code, name, title, users }` |
+
+```ts
+interface RoomSummary {
+  code: string       // 6 位短码，即文档名
+  title: string
+  users: number      // 实时在线人数
+  updatedAt: number
+}
+```
+
+### WebSocket 路径
+
+| 路径 | 用途 |
+| --- | --- |
+| `/collab` | Hocuspocus 协同通道 |
+| `/signaling` | y-webrtc 信令（`subscribe`/`unsubscribe`/`publish`/`ping`） |
+
+### 命名规则（三线共用）
+
+**文档名 = 短码**。曾用 `room-${code}` 前缀，
+导致注册表键与前端标识不一致、在线人数永远为 0，已统一。
+
+---
+
+## 3. 已完成
+
+- [x] 单端口 TLS 复用（页面 + `/collab` + `/signaling` + `/api`）
+- [x] Hocuspocus 挂载（转发 `request` 与 `upgrade`）
+- [x] **自建 wss 信令**（官方 `bin/server.js` 写死 http，无 TLS）
+- [x] 服务端文档持久化（`onStoreDocument` / `onLoadDocument` 落盘）
+- [x] 房间注册表与短码分配（防碰撞、空闲回收）
+- [x] 实时在线人数（`connected` / `onDisconnect` 钩子上报连接数）
+- [x] 证书生成（SAN 自动覆盖本机全部 IPv4）与覆盖自检
+- [x] 启动自检（端口占用 / 缺证书 / 缺构建，给可操作提示）
+- [x] `stop` 脚本（支持多端口）
+- [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
+
+## 4. 待办
+
+- [ ] **UDP 通告的客户端接收**：服务端在广播，但没有任何接收实现，
+      目前等于白做。需要提供 `lan-scan` 工具或前端接入方式
+- [ ] **权限体系**：`isReadOnly` 钩子已存在，但 token 解析逻辑是占位
+- [ ] **多实例部署**：当前房间注册表是内存态，多进程需换 Redis
+- [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
+- [ ] 优雅退出（确保 `onStoreDocument` 全部落盘）
+
+---
+
+## 5. 关键约束（踩过的坑）
+
+| 约束 | 说明 |
+| --- | --- |
+| **必须用 CJS 加载 Hocuspocus 与 Yjs** | 见下方详述 |
+| **HTTPS 页面不能连 `ws://`** | 必须 `wss://`（`ws://localhost` 例外） |
+| **证书需被系统信任** | 否则 Service Worker 注册失败 |
+| **端口占用要主动清理** | 已内置自检，但仍需 `npm run stop` |
+| **API 绝不进 Service Worker 缓存** | 已在 `vite.config.ts` 的 denylist 中 |
+
+### 为什么必须用 CJS
+
+```ts
+// collab-factory.ts 中的正确写法
+const require = createRequire(import.meta.url)
+const { Server } = require('@hocuspocus/server')
+const Y = require('yjs')
+```
+
+`@hocuspocus/server` 同时提供 CJS 与 ESM 入口。混用会加载两份 Yjs，
+产生两个不同的 `Y.Doc` 类，导致 `instanceof` 失效与隐蔽异常。
+实测表现为启动时打印 `Yjs was already imported` 警告。
+
+同理，服务端不要从 `@colanwrite/shared` 主入口导入
+（会连带加载浏览器端的 provider 代码与 ESM Yjs），
+只导入 `@colanwrite/shared/protocol`。
+
+---
+
+## 6. 验证方法
+
+```bash
+npm run typecheck
+npm test
+npm run stop && npm run dev:full
+```
+
+启动后应**没有** Yjs 重复导入警告。然后：
+
+```bash
+curl -sk https://127.0.0.1:8443/api/health
+curl -sk https://127.0.0.1:8443/api/rooms
+```
+
+在线人数验证：三个浏览器进入同一房间，`users` 应为 3；关闭其一应降为 2。
+
+---
+
+## 7. 进度日志
+
+> 追加记录，不要删除历史。
+
+- `2026-11 · 单端口复用、Hocuspocus、自建信令、房间 API 完成` · 初始实现
+- `2026-11 · 修复在线人数永远为 0：接入连接数钩子，统一文档名为短码` · bugfix
+- `2026-11 · 统一 CJS 加载，消除 Yjs 双实例警告` · bugfix
+- `2026-11 · 新增启动自检、stop 脚本、Windows 一键启停` · tooling
+- `2026-11 · 连接即自动注册房间，直接通过 URL 进入的房间也会出现在列表` · bugfix

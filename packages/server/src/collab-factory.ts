@@ -1,5 +1,25 @@
-import { Server } from '@hocuspocus/server'
-import * as Y from 'yjs'
+import { createRequire } from 'node:module'
+
+/**
+ * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
+ *
+ * 背景（实测）：
+ * @hocuspocus/server 的 package.json 同时提供 CJS 与 ESM 入口。
+ * 若这里用 `import * as Y from 'yjs'`（走 ESM 的 yjs.mjs），
+ * 而 Hocuspocus 内部走 CJS 的 yjs.cjs，Node 会加载两份 Yjs，
+ * 导致 Y.Doc 是两个不同的类：
+ *   - instanceof 判断失效
+ *   - Yjs 本身会打印 "Yjs was already imported" 警告
+ *   - CRDT 类型检查可能出现难以排查的异常
+ *
+ * 因此服务端统一走 CJS 入口，与 Hocuspocus 保持同一实例。
+ * 客户端（浏览器）不受影响，仍走 ESM 打包。
+ */
+const require = createRequire(import.meta.url)
+// 统一走 CJS：Hocuspocus 与 Yjs 必须来自同一模块系统，
+// 否则会出现两个 Y.Doc 类（见下方注释）
+const { Server } = require('@hocuspocus/server') as typeof import('@hocuspocus/server')
+const Y = require('yjs') as typeof import('yjs')
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

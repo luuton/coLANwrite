@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registry } from './room.ts'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode } from '@colanwrite/shared/protocol'
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body)

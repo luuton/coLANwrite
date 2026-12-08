@@ -57,6 +57,39 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 **方案 B（`dev:full`）** 启动完整服务，页面、协同 WebSocket、信令、房间 API 共用一个端口。
 服务器持有文档与在线状态，支持权限控制与配额裁决。
 
+## 一键启停（Windows）
+
+双击即可，无需记命令：
+
+| 脚本 | 作用 |
+| --- | --- |
+| `start.cmd` | 自动检查依赖/证书/构建，然后启动完整服务 |
+| `start.cmd p2p` | 以方案 A（P2P，仅信令）启动 |
+| `stop.cmd` | 停止服务并清理端口 |
+| `rebuild.cmd` | 重新构建前端（改过代码后用） |
+
+## 连接远程仓库
+
+本地仓库已初始化并提交。要推到 GitHub / Gitee：
+
+```bash
+# 先在托管平台创建一个空仓库，然后：
+scripts\init-remote.cmd https://github.com/USER/REPO.git
+
+# Linux / macOS
+./scripts/init-remote.sh git@github.com:USER/REPO.git
+```
+
+## 并行开发
+
+项目切成三条可并行的工作流，各自的计划与进度见 [docs/plan/](./docs/plan/)。
+
+- A · 协同核心与编辑器
+- B · 传输与服务端
+- C · 产品与业务
+
+**AI 助手请先读 [project.llm.md](./project.llm.md)**，那里有动手前必须遵守的硬约束。
+
 ## 常见启动问题
 
 | 报错 | 原因 | 解决 |

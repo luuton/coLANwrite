@@ -1,0 +1,132 @@
+# 工作流 A · 协同核心与编辑器
+
+> **主责**：CRDT 抽象层、TipTap 绑定、光标、离线持久化、重连策略
+> **主目录**：`packages/shared/`、`packages/client/src/{editor,collab}`
+> **分支**：`feat/stream-a`
+
+---
+
+## 1. 职责边界
+
+### 属于本线
+
+- `packages/shared/src/types.ts` — 契约定义（改动需三线确认）
+- `packages/shared/src/createProvider.ts` — 工厂
+- `packages/shared/src/provider/*` — ws / p2p 两个适配器及共用基类
+- `packages/shared/src/awareness.ts` — 在线用户与颜色
+- `packages/client/src/collab/useCollab.ts` — 会话生命周期
+- `packages/client/src/editor/*` — TipTap 配置与工具栏
+
+### 不属于本线（不要动）
+
+- `packages/server/*` — 归 B
+- `packages/client/src/ui/*` — 归 C
+- `packages/client/src/pwa/*`、`src/storage/*` — 归 C
+
+---
+
+## 2. 接口约定（公共契约）
+
+本线负责维护，但改动需三线确认：
+
+```ts
+export type CollabMode = 'ws' | 'p2p'
+
+export type CollabPhase = 'connecting' | 'connected' | 'reconnecting' | 'offline'
+
+export interface CollabStatus {
+  phase: CollabPhase
+  synced: boolean        // 数据是否完成首次同步
+  peers: PeerInfo[]      // 不含自己
+}
+
+export interface CollabProvider {
+  readonly mode: CollabMode
+  readonly awareness: Awareness
+  readonly status: CollabStatus
+  on(event: 'status', cb: (s: CollabStatus) => void): Unsubscribe
+  on(event: 'synced', cb: () => void): Unsubscribe
+  reconnect(): void      // 销毁重建，保留同一个 Y.Doc
+  destroy(): void
+}
+
+export function createProvider(
+  mode: CollabMode,
+  doc: Y.Doc,
+  opts: CreateProviderOptions
+): CollabProvider
+```
+
+**C 线的界面只依赖这个接口**，不直接接触底层 provider。
+
+---
+
+## 3. 已完成
+
+- [x] `CollabProvider` 接口与共用状态机（`base.ts`）
+- [x] ws 适配器：状态归一化、`reconnect()` 销毁重建
+- [x] p2p 适配器：清空 ICE 服务器、同步判定修正
+- [x] 在线用户读取与颜色派生（`awareness.ts`）
+- [x] `useCollab` 会话生命周期（IndexedDB → provider → 编辑器顺序）
+- [x] TipTap 协作编辑器与工具栏（含撤销重做）
+- [x] 远程光标（v3 的 `collaboration-carets__caret`）
+- [x] 断网即时反馈（监听 `online`/`offline` 事件）
+- [x] 单人 / 多标签 / 跨浏览器三种场景的状态判定
+
+## 4. 待办
+
+- [ ] **版本历史回放**：记录 `doc.on('update')` 日志，支持时间轴回放
+- [ ] **只读模式前端入口**：服务端已有 `isReadOnly` 钩子，需在 `useCollab` 暴露
+- [ ] 抽象层支持 `password`（P2P 房间口令），需 C 线提供设置界面
+- [ ] 大文档性能：超 3000 行时的虚拟化与分片策略
+
+---
+
+## 5. 关键约束（踩过的坑）
+
+| 约束 | 说明 |
+| --- | --- |
+| **Y.Doc 只在一处创建** | `useCollab` 内，不要随渲染重建 |
+| **顺序**：IndexedDB → provider → 编辑器 | 否则离线时首屏空白 |
+| **StarterKit 必须 `undoRedo: false`** | 否则与 Yjs 撤销栈冲突 |
+| **光标 class 是 `collaboration-carets__caret`** | v2 的 `-cursor-` 在 v3 无效 |
+| **同步判定不能只看信令** | 信令通 ≠ 数据通道通，见下 |
+
+### 同步判定的正确写法
+
+```ts
+// 只认这两种：已同步的 webrtc 对端，或 bc 对端
+const webrtcReady = [...room.webrtcConns.values()].some(c => c.synced)
+const bcReady = room.bcConns.size > 0
+if (webrtcReady || bcReady) markSynced()
+```
+
+**不要**用"信令已连"或"awareness 有对端"冒充已同步——
+跨设备 NAT 不通时 awareness 仍能经信令传递，会误报成功。
+
+---
+
+## 6. 验证方法
+
+```bash
+npm run typecheck
+npm test                      # shared 下的 5 个测试文件
+npm run build:client
+```
+
+人工验证（必须用两个**独立浏览器进程**）：
+
+1. 双向同步与远程光标
+2. 断网 2 秒内状态变"重连中"
+3. 恢复网络后自动合并
+4. P2P 模式下单人不应显示"已同步"
+
+---
+
+## 7. 进度日志
+
+> 追加记录，不要删除历史。格式：`日期 · 内容 · 作者`
+
+- `2026-11 · 抽象层与双适配器完成，三场景状态判定修正` · 初始实现
+- `2026-11 · 修复同标签/单人永久"同步中"；后又修正为不误报` · bugfix
+- `2026-11 · URL 中的短码增加合法性校验，非法短码回退到首页` · bugfix

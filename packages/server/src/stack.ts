@@ -86,6 +86,9 @@ export async function startStack(opts: StackOptions = {}) {
     ? await createCollaboration({
         // 把文档连接数同步给房间注册表，使 /api/rooms 的 users 反映真实在线人数
         onConnectionCountChange: (documentName, count) => {
+          // 有人连接即视为房间存在：这样通过 URL 直接进入的房间
+          // 也能出现在 /api/rooms 列表中，而不是只有 POST 创建才可见。
+          if (count > 0) registry.ensure(documentName)
           registry.setUsers(documentName, count)
         },
       })

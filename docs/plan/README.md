@@ -1,0 +1,59 @@
+# 并行工作流总览
+
+项目拆成三条可并行推进的线，各自有独立的计划文档与进度日志。
+目的是：多个 Agent / 多个开发者可以同时工作而不互相阻塞。
+
+## 三条线
+
+| 线 | 职责 | 主目录 | 文档 |
+| --- | --- | --- | --- |
+| **A · 协同核心** | CRDT 抽象层、编辑器、光标、离线持久化 | `packages/shared/src/{provider,awareness}` `packages/client/src/{editor,collab}` | [stream-a-core.md](./stream-a-core.md) |
+| **B · 传输与服务端** | TLS 单端口、Hocuspocus、信令、房间 API、发现 | `packages/server/*` `scripts/*` | [stream-b-transport.md](./stream-b-transport.md) |
+| **C · 产品与业务** | 界面、PWA、WebDAV、收集表、选课裁决 | `packages/client/src/{ui,storage,pwa}` | [stream-c-product.md](./stream-c-product.md) |
+
+## 依赖关系
+
+```
+        A 协同核心
+        ↑         ↑
+        │         │
+    B 传输层   C 产品层
+        ↑         ↑
+        └────┬────┘
+        公共契约 shared
+```
+
+- **`packages/shared/src/types.ts` 是公共契约**，三条线都依赖它。
+  修改前必须在三份文档里同步进度，否则会互相踩。
+- B 和 C 之间没有直接依赖，可以完全并行。
+- A 依赖 B 提供的服务端地址格式（`wss://host:port/collab`），
+  C 依赖 A 的 `CollabProvider` 接口。
+
+## 接口冻结区
+
+以下文件属于**契约**，改动需要三线共同确认：
+
+| 文件 | 内容 |
+| --- | --- |
+| `packages/shared/src/types.ts` | `CollabProvider`、`CollabStatus`、`CollabMode` |
+| `packages/shared/src/createProvider.ts` | 工厂函数签名 |
+| `packages/server/src/http-api.ts` | REST 接口形状 |
+| `packages/client/src/collab/useCollab.ts` | 前端会话对象的字段 |
+
+## 工作流约定
+
+1. **每线一个分支**：`feat/stream-a`、`feat/stream-b`、`feat/stream-c`
+2. **每线只改自己目录下的文件**；需要改公共契约时，先在三份文档各记一条
+3. **提交前必须**：`npm run typecheck && npm test` 全绿
+4. **每周合并窗口**：三条线各自合并到 `dev`，冲突在合并窗口统一解决
+5. **进度日志**：每份文档底部有「进度日志」，追加记录，不要删历史
+
+## 当前整体状态
+
+| 线 | 已完成 | 进行中 | 未开始 |
+| --- | --- | --- | --- |
+| A | 抽象层、双适配器、编辑器、光标、离线持久化、重连 | — | 版本回放、只读入口 |
+| B | 单端口 TLS、Hocuspocus、自建信令、房间 API、UDP 通告、持久化 | — | UDP 客户端接收、权限体系 |
+| C | 界面全套、PWA、流量面板、状态面板 | — | WebDAV、收集表、选课裁决 |
+
+> 最后更新：见各文档底部的进度日志。

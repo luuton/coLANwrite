@@ -1,0 +1,153 @@
+# 工作流 C · 产品与业务形态
+
+> **主责**：界面、PWA、WebDAV 存储、收集表、选课配额裁决（前端部分）
+> **主目录**：`packages/client/src/{ui,storage,pwa,api}`、`packages/client/public`
+> **分支**：`feat/stream-c`
+
+---
+
+## 1. 职责边界
+
+### 属于本线
+
+- `packages/client/src/ui/*` — 全部界面组件
+- `packages/client/src/pwa/*` — Service Worker 注册与状态
+- `packages/client/src/storage/*` — WebDAV 客户端（待建）
+- `packages/client/src/api/*` — 调用 B 线提供的 REST 接口
+- `packages/client/public/*` — 图标、诊断页
+- `packages/client/vite.config.ts` — 构建与 PWA 配置
+
+### 不属于本线
+
+- `packages/shared/*` — 归 A（界面只消费 `CollabProvider` 接口）
+- `packages/server/*` — 归 B
+- `packages/client/src/{editor,collab}/*` — 归 A
+
+**本线的核心纪律**：界面只通过 `CollabProvider` 接口与 `@colanwrite/shared`
+的纯函数工作，**不直接 import** `@hocuspocus/provider` 或 `y-webrtc`。
+
+---
+
+## 2. 接口约定（本线消费的契约）
+
+### 从 A 线消费
+
+```ts
+// 只依赖这些
+provider.status        // { phase, synced, peers }
+provider.awareness     // y-protocols/awareness
+provider.on('status', cb)
+provider.on('synced', cb)
+provider.reconnect()
+provider.destroy()
+```
+
+### 向 B 线消费
+
+```ts
+listRooms()            // GET  /api/rooms
+createRoom(title)      // POST /api/rooms
+getRoom(code)          // GET  /api/rooms/:code
+checkServer()          // GET  /api/health
+```
+
+见 `packages/client/src/api/rooms.ts`。
+
+---
+
+## 3. 已完成
+
+- [x] 首页（显示名设置、短码加入、新建房间、活跃房间列表）
+- [x] 编辑器界面与工具栏
+- [x] 在线用户面板、远程光标样式
+- [x] 状态指示（连接状态与"已同步"分离显示）
+- [x] 模式切换（服务器 / P2P）
+- [x] 流量面板（单次 / 累计字节，附口径说明）
+- [x] **PWA**（页面壳缓存、离线刷新可用、API 不缓存）
+- [x] PWA 状态面板（显示是否真的可离线，不静默失败）
+- [x] 连接诊断页 `/diag.html`（手机可用，显示候选地址与信令连通性）
+- [x] 响应式布局（窄屏侧栏横排）
+
+## 4. 待办（按建议顺序）
+
+### 4.1 WebDAV 云备份（F9）
+
+- 设置页收集：地址、用户名、密码、目标路径
+- **凭据只存 `localStorage`，绝不发往服务端**
+- 备份：`fetch(PUT)` + `Y.encodeStateAsUpdate(doc)`
+- 恢复：`GET` 回字节后 `Y.applyUpdate`（合并语义，非覆盖）
+- **必须处理 CORS 失败**：浏览器无法区分"网络不通"与"被拦"，需在提示里说明
+
+### 4.2 在线收集表（F14）
+
+- 数据结构：`Y.Array('rows')`，每行 `Y.Map`
+- 单元格编辑实测 43 字节，新增一行 108 字节
+- 超过 3000 行改分片（见 project.md §4.5.6）
+- UI 需虚拟列表，只渲染可视区
+
+### 4.3 选课配额（F15，前端部分）
+
+**关键：名额不能交给 CRDT**。必须由 B 线提供串行裁决接口，
+本线只做乐观展示与回滚。
+
+- 提交 `POST /api/enroll`，收到 `ok:true` 才写入协同文档
+- 失败时撤销本地乐观展示
+- 用 nonce 保证幂等
+
+### 4.4 其他
+
+- [ ] 只读观察者界面入口（依赖 A 线暴露）
+- [ ] 版本回放时间轴（依赖 A 线的日志）
+- [ ] 移动端细节优化（软键盘、安全区）
+
+---
+
+## 5. 关键约束（踩过的坑）
+
+| 约束 | 说明 |
+| --- | --- |
+| **PWA 必须有 HTTPS + 可信证书** | 否则 SW 注册抛 SecurityError |
+| **API 绝不进 SW 缓存** | 已加 denylist，改动缓存配置时不要删 |
+| **不要用 `textContent` 读编辑器内容** | 远程光标是 ProseMirror widget，其标签文字会被算进去，导致断言误判 |
+| **颜色必须是 `#RRGGBB` 六位** | TipTap v3 会校验，否则光标渲染为透明 |
+| **WASD 跨设备需处理 mDNS** | 见 `npm run open:p2p` |
+
+### 读取编辑器正文的正确方式
+
+```ts
+const clone = root.cloneNode(true)
+clone.querySelectorAll('[class*=collaboration], .ProseMirror-widget, .ProseMirror-separator')
+  .forEach(el => el.remove())
+return clone.textContent
+```
+
+---
+
+## 6. 验证方法
+
+```bash
+npm run typecheck
+npm run build:client
+```
+
+PWA 验证（唯一有意义的方式）：
+
+1. 打开页面，等待 SW 就绪（侧栏显示"页面已缓存"）
+2. 写点内容
+3. 关闭服务器
+4. **刷新页面** —— 应仍能打开并显示内容
+5. 同时确认 `/api/rooms` 离线时请求失败（未被误缓存）
+
+界面验证：用两个**独立浏览器进程**，不要用同一浏览器的两个标签
+（后者走 BroadcastChannel，会掩盖真实问题）。
+
+---
+
+## 7. 进度日志
+
+> 追加记录，不要删除历史。
+
+- `2026-11 · 首页、编辑器、各面板、模式切换完成` · 初始实现
+- `2026-11 · 修复首页无法设置显示名` · bugfix
+- `2026-11 · 接入 PWA，离线刷新验证通过；新增 PWA 状态面板与诊断页` · feature
+- `2026-11 · 首页房间列表显示真实在线人数` · bugfix
