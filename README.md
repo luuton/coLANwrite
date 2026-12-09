@@ -67,7 +67,7 @@ npm run dev:client  # Vite 开发服务器，/api 自动代理到本机 8443
 | 形态 | 页面位置 | 服务端位置 | 命令 |
 | --- | --- | --- | --- |
 | 同源（默认） | 服务端自己 | 同一台机器 | `npm run dev:full` 后访问 `https://<IP>:8443/` |
-| 静态站 + 本地服务 | Cloudflare Pages 等 | 局域网某台机器 | 页面地址加 `?server=192.168.1.104:8443` |
+| 静态站 + 本地服务 | Cloudflare Pages 等 | 局域网某台机器 | 页面地址加 `?server=<局域网IP>:8443` |
 | 静态站 + 云服务端 | Cloudflare Pages 等 | 公网服务器 | 页面地址加 `?server=你的域名` |
 
 **为什么需要这个**：前端托管在 Cloudflare 时，`location.host` 指向 Cloudflare，
@@ -146,6 +146,8 @@ scripts\init-remote.cmd https://github.com/USER/REPO.git
 | C | 产品与业务 | [stream-c-product.md](./docs/plan/stream-c-product.md) |
 
 分支模型、合并流程、进度同步机制见 **[CONTRIBUTING.md](./CONTRIBUTING.md)**。
+未来功能候选（编辑器扩展、文档能力、协作专有功能）见
+**[docs/plan/editor-features.md](./docs/plan/editor-features.md)**。
 
 ## 常见启动问题
 

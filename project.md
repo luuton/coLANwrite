@@ -808,7 +808,7 @@ const altNames = [
 ]
 ```
 
-实测自动生成了 26.206.10.160 / 169.254.83.107 / 192.168.1.104 三个 SAN，覆盖热点/有线/虚拟网卡。
+实测自动生成了 <局域网IP> / <局域网IP> / <局域网IP> 三个 SAN，覆盖热点/有线/虚拟网卡。
 
 ### 5.7 P2P 默认会访问公网 STUN（与"不依赖公网"冲突）
 
@@ -834,7 +834,7 @@ new WebrtcProvider(room, doc, {
   candidate:... 4e200883-3e83-4ab9-895a-b16aae3efe5e.local 63201 typ host
 
 禁用后：
-  candidate:... 192.168.1.104 54738 typ host
+  candidate:... <局域网IP> 54738 typ host
 ```
 
 **为什么这个坑很隐蔽**：
@@ -1270,7 +1270,7 @@ connecting --synced--> online --断网--> reconnecting --恢复--> online
 - OS：Windows 11
 - Node：22.19.0
 - 浏览器：Microsoft Edge（Chromium），Playwright 驱动
-- 网络：单机多网卡，含 26.206.10.160 / 192.168.1.104 / 169.254.83.107
+- 网络：单机多网卡，含 <局域网IP> / <局域网IP> / <局域网IP>
 
 ### 13.2 命令备忘
 
