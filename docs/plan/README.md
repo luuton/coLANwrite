@@ -11,6 +11,14 @@
 | **B · 传输与服务端** | TLS 单端口、Hocuspocus、信令、房间 API、发现 | `packages/server/*` `scripts/*` | [stream-b-transport.md](./stream-b-transport.md) |
 | **C · 产品与业务** | 界面、PWA、WebDAV、收集表、选课裁决 | `packages/client/src/{ui,storage,pwa}` | [stream-c-product.md](./stream-c-product.md) |
 
+## 候选功能池
+
+已识别但未排期的功能汇总在 **[editor-features.md](./editor-features.md)**：
+编辑器扩展、文档级功能、协作专有功能、结构性变化，均标注了优先级、
+成本、归属线与陷阱。
+
+排期时从那里挑，勾选后把进度写回对应 stream 文档。
+
 ## 依赖关系
 
 ```

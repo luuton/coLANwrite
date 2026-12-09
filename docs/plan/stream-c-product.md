@@ -96,7 +96,13 @@ checkServer()          // GET  /api/health
 - 失败时撤销本地乐观展示
 - 用 nonce 保证幂等
 
-### 4.4 其他
+### 4.4 文档级功能（候选，见 editor-features.md）
+
+大纲导航、查找替换、导出 Markdown/HTML/PDF、斜杠命令、文档模板、
+图片 URL 支持。完整清单、成本与陷阱见
+[editor-features.md](./editor-features.md)。
+
+### 4.5 其他
 
 - [ ] 只读观察者界面入口（依赖 A 线暴露）
 - [ ] 版本回放时间轴（依赖 A 线的日志）
