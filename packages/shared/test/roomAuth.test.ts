@@ -73,6 +73,15 @@ test('parseToken 不会把含冒号的普通口令误判为只读', () => {
   assert.deepEqual(parseToken('ab:cd'), { password: 'ab:cd', readOnly: false })
 })
 
+test('口令中的保留前缀不会改变编辑者或观察者身份', () => {
+  for (const password of ['ro:secret123', 'rw:secret123', 'rw:ro:secret123', 'ro:rw:secret123']) {
+    for (const readOnly of [false, true]) {
+      assert.deepEqual(parseToken(buildToken(password, readOnly)), { password, readOnly })
+    }
+  }
+  assert.deepEqual(parseToken('rw:legacy'), { password: 'rw:legacy', readOnly: false })
+})
+
 test('buildToken 与 parseToken 往返', () => {
   assert.deepEqual(parseToken(buildToken('secret123', true)), { password: 'secret123', readOnly: true })
   assert.deepEqual(parseToken(buildToken('secret123', false)), { password: 'secret123', readOnly: false })

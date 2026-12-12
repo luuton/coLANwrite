@@ -81,9 +81,10 @@ export async function verifyRoomPassword(
 /**
  * 从 Hocuspocus 的 token 里解析出访问口令。
  *
- * token 支持两种形式：
+ * token 支持以下形式：
  *   "明文口令"                         —— 普通用户
  *   "ro:明文口令"                      —— 只读观察者（复用 F12 的约定）
+ *   "rw:ro:..." 或 "rw:rw:..."         —— 编辑者口令本身以保留前缀开头
  *
  * 之所以用冒号前缀而不是 JSON，是因为前端只需要拼一个字符串，
  * 出错时也更容易人工排查。
@@ -98,11 +99,15 @@ export function parseToken(token: string): ParsedToken {
   if (t.startsWith('ro:')) {
     return { password: t.slice(3), readOnly: true }
   }
+  if (t.startsWith('rw:ro:') || t.startsWith('rw:rw:')) {
+    return { password: t.slice(3), readOnly: false }
+  }
   return { password: t, readOnly: false }
 }
 
 /** 组装普通或只读 token，供 provider 与界面复用 */
 export function buildToken(password: string | undefined, readOnly = false): string {
   const p = password ?? ''
-  return readOnly ? `ro:${p}` : p
+  if (readOnly) return `ro:${p}`
+  return p.startsWith('ro:') || p.startsWith('rw:') ? `rw:${p}` : p
 }

@@ -1,0 +1,116 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { renderSVG } from 'uqr'
+import type { CollabMode } from '@colanwrite/shared'
+import { invitationUrl, isShareableAddress, needsLanAddress } from './invitation.ts'
+
+interface InvitationProps {
+  room: string
+  mode: CollabMode
+  requiresPassword: boolean
+  readOnly: boolean
+  backend: string
+  onClose: () => void
+}
+
+export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly, onClose }: InvitationProps) {
+  const localPage = needsLanAddress(location.origin)
+  const needAddress = localPage || needsLanAddress(backend)
+  const [addresses, setAddresses] = useState<string[]>([])
+  const [missing, setMissing] = useState<string[]>([])
+  const [address, setAddress] = useState('')
+  const [loading, setLoading] = useState(localPage)
+  const [feedback, setFeedback] = useState('')
+  const [observeOnly, setObserveOnly] = useState(readOnly)
+  const link = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!localPage) return
+    let disposed = false
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2500)
+    fetch('/api/lan-addresses', { signal: controller.signal, cache: 'no-store' })
+      .then(async res => {
+        if (!res.ok) return
+        const data = await res.json() as { addresses: string[]; missing?: string[] }
+        if (disposed) return
+        const ips = data.addresses.filter(isShareableAddress)
+        setMissing(data.missing ?? [])
+        setAddresses(ips)
+        setAddress(ips[0] ?? '')
+      })
+      .catch(() => { /* 旧服务端或离线时由用户手填 */ })
+      .finally(() => { clearTimeout(timer); if (!disposed) setLoading(false) })
+    return () => { disposed = true; controller.abort(); clearTimeout(timer) }
+  }, [localPage])
+
+  const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly)
+  const image = useMemo(() => url && 'data:image/svg+xml;charset=utf-8,' +
+    encodeURIComponent(renderSVG(url, { border: 4, ecc: 'M' })), [url])
+
+  const copyLink = async (): Promise<void> => {
+    if (!url) return
+    try {
+      await navigator.clipboard.writeText(url)
+      setFeedback('邀请链接已复制')
+    } catch {
+      link.current?.select()
+      setFeedback('请手动复制选中的链接')
+    }
+  }
+
+  return (
+    <div className="room-invite">
+      <div className="invite-summary">
+        <code className="room-code">{room}</code>
+        <span>{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</span>
+        {readOnly && <span className="readonly-chip">观察者</span>}
+      </div>
+      {loading && <p className="dialog-desc">正在读取本机局域网地址…</p>}
+      {image && <img className="invite-qr" src={image} alt="加入房间二维码" />}
+      {needAddress && !loading && (
+        <label className="invite-host">
+          局域网地址
+          {addresses.length > 0 ? (
+            <select className="dialog-input" value={address}
+              onChange={e => { setAddress(e.target.value); setFeedback('') }}>
+              {addresses.map(ip => <option key={ip}>{ip}</option>)}
+            </select>
+          ) : (
+            <input className="dialog-input" placeholder="填写服务终端显示的 IPv4 地址"
+              value={address} onChange={e => { setAddress(e.target.value); setFeedback('') }} />
+          )}
+        </label>
+      )}
+      {url ? (
+        <>
+          {!readOnly && (
+            <label className="observe-toggle">
+              <input type="checkbox" checked={observeOnly} onChange={e => {
+                setObserveOnly(e.target.checked)
+                setFeedback('')
+              }} />
+              <span>邀请对方以观察者身份加入</span>
+            </label>
+          )}
+          {observeOnly && <p className="dialog-desc">链接默认以只读模式打开。对方仍可用短码自行选择身份。</p>}
+          {missing.includes(address) && (
+            <p className="field-error" role="alert">本机证书未覆盖此地址。请换用同网段的有效地址，或更新开发证书后再扫码。</p>
+          )}
+          <p className="dialog-desc">
+            {needAddress ? '选择与对方同一网络的地址，再扫码加入。' : '扫码或打开链接加入。'}
+            若房间设有口令，请单独告知对方。
+          </p>
+          <input ref={link} className="dialog-input" aria-label="邀请链接" value={url} readOnly
+            onFocus={e => e.target.select()} />
+        </>
+      ) : !loading && <p className="dialog-desc">请填写可访问的局域网地址，也可在同一服务的大厅输入上方短码。</p>}
+      <div className="dialog-actions">
+        <span role="status">{feedback}</span>
+        <button type="button" className="btn-ghost" onClick={onClose}>关闭</button>
+        <button type="button" className="btn-primary" onClick={() => void copyLink()} disabled={!url}>
+          复制链接
+        </button>
+      </div>
+    </div>
+  )
+}

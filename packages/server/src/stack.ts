@@ -1,5 +1,6 @@
 import { createServer, type Server as HttpsServer } from 'node:https'
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http'
+import type { Socket } from 'node:net'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { extname, join, normalize, sep } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -8,6 +9,7 @@ import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
 import { loadTls, localIPv4 } from './tls.ts'
 import { registry } from './room.ts'
+import { RoomPersistenceError } from './room-store.ts'
 import { printAdminTokenOnce } from './adminAuth.ts'
 
 const MIME: Record<string, string> = {
@@ -38,6 +40,7 @@ export interface StackOptions {
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
+const SHUTDOWN_GRACE_MS = 1_000
 
 function isReserved(pathname: string): boolean {
   return RESERVED.some((p) => pathname === p || pathname.startsWith(p))
@@ -87,16 +90,19 @@ export async function startStack(opts: StackOptions = {}) {
     ? await createCollaboration({
         // 把文档连接数同步给房间注册表，使 /api/rooms 的 users 反映真实在线人数
         onConnectionCountChange: (documentName, count) => {
-          // 有人连接即视为房间存在：这样通过 URL 直接进入的房间
-          // 也能出现在 /api/rooms 列表中，而不是只有 POST 创建才可见。
-          if (count > 0) registry.ensure(documentName)
+          if (count > 0 && !registry.has(documentName)) {
+            try { registry.ensure(documentName) } catch (error) {
+              if (!(error instanceof RoomPersistenceError)) throw error
+              console.error('[stack] 无法保存匿名房间', error)
+            }
+          }
           registry.setUsers(documentName, count)
         },
         // 房间口令校验：从注册表读摘要，由 collab 层比对
         passwordOf: (documentName) => registry.passwordOf(documentName),
         roomExists: (documentName) => registry.has(documentName),
-        // 已关闭的房间不再接受新连接
-        isRoomClosed: (documentName) => registry.isClosed(documentName),
+        // 旧文档缺少原来的鉴权记录，显式开启匿名建房也不能将它当作全新房间。
+        isRoomClosed: (documentName) => registry.isClosed(documentName) || registry.hasOrphanedDocument(documentName),
         // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
         // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
         allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
@@ -142,7 +148,19 @@ export async function startStack(opts: StackOptions = {}) {
     server = createHttpServer(requestListener)
   }
 
+  // 浏览器可能只完成 TLS 握手，始终不发 HTTP 请求。跟踪底层连接才能同时
+  // 覆盖这些预连接、未完成的握手和已升级的 WebSocket。
+  const sockets = new Set<Socket>()
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+
   server.on('upgrade', (req, socket, head) => {
+    if (!server.listening) {
+      socket.destroy()
+      return
+    }
     (socket as any).on?.('error', () => {})
     const url = req.url ?? ''
     try {
@@ -172,6 +190,24 @@ export async function startStack(opts: StackOptions = {}) {
   const wsScheme = useTls ? 'wss' : 'ws'
   const urls = localIPv4().map((ip) => `${scheme}://${ip}:${port}/`)
 
+  let closing: Promise<void> | undefined
+  const shutdown = async (): Promise<void> => {
+    // 先停止监听，避免浏览器在关闭期间重连。超时只回收传输连接，
+    // 不给文档落盘设超时，必须等 Hocuspocus 清空待写入队列。
+    const stopped = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        for (const socket of sockets) socket.destroy()
+      }, SHUTDOWN_GRACE_MS)
+      timer.unref()
+      server.close(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+    })
+    signaling?.close()
+    await Promise.all([stopped, collab?.destroy()])
+  }
+
   return {
     port,
     server,
@@ -188,10 +224,9 @@ export async function startStack(opts: StackOptions = {}) {
         signaling: signaling?.stats() ?? null,
       }
     },
-    async close(): Promise<void> {
-      signaling?.close()
-      await collab?.destroy()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+    close(): Promise<void> {
+      closing ??= shutdown()
+      return closing
     },
   }
 }

@@ -39,9 +39,20 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
     }
   }
 
-  wss.on('connection', (raw) => {
+  wss.on('connection', (raw, req) => {
     const conn = raw as Subscribable
     conn._topics = new Set()
+    // y-webrtc 先订阅再发 announce，口令加密期间两端可能恰好互发 offer。
+    // 仅对显式选择此模式的客户端，等它发出首条消息才让它接收广播。
+    // 先发者收到后发者的 announce，只有它发起协商，无需解读加密内容。
+    const announceFirst = new URLSearchParams(req.url?.split('?')[1]).get('announceFirst') === '1'
+    const pending = new Set<string>()
+    const subscribe = (topic: string) => {
+      let subs = topics.get(topic)
+      if (!subs) { subs = new Set(); topics.set(topic, subs) }
+      subs.add(conn)
+      conn._topics!.add(topic)
+    }
     conn._alive = true
     conn.on('pong', () => { conn._alive = true })
 
@@ -56,10 +67,8 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
           if (!Array.isArray(list)) return
           for (const topic of list) {
             if (typeof topic !== 'string') continue
-            let subs = topics.get(topic)
-            if (!subs) { subs = new Set(); topics.set(topic, subs) }
-            subs.add(conn)
-            conn._topics!.add(topic)
+            if (announceFirst && !conn._topics!.has(topic)) pending.add(topic)
+            else subscribe(topic)
           }
           break
         }
@@ -68,6 +77,7 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
           if (!Array.isArray(list)) return
           for (const topic of list) {
             if (typeof topic !== 'string') continue
+            pending.delete(topic)
             topics.get(topic)?.delete(conn)
             conn._topics!.delete(topic)
             if (topics.get(topic)?.size === 0) topics.delete(topic)
@@ -76,6 +86,7 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
         }
         case 'publish': {
           if (typeof msg.topic !== 'string') return
+          if (pending.delete(msg.topic)) subscribe(msg.topic)
           const subs = topics.get(msg.topic)
           if (!subs) return
           // 与官方实现一致：回报订阅者数量，供客户端判断是否需要继续 announce
@@ -129,7 +140,7 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
     },
     close(): void {
       clearInterval(timer)
-      for (const conn of wss.clients) conn.terminate()
+      for (const conn of wss.clients) conn.close(1001, '服务关闭')
       wss.close()
     },
   }

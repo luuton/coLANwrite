@@ -34,6 +34,7 @@
 | 方法 | 路径 | 返回 |
 | --- | --- | --- |
 | GET | `/api/health` | `{ ok: true, ts }` |
+| GET | `/api/lan-addresses` | 本机同源访问，返回非回环 IPv4 列表和证书未覆盖的地址 |
 | GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
 | POST | `/api/rooms` | `{ code, name, title }`（201） |
 | GET | `/api/rooms/:code` | `{ code, name, title, users }` |
@@ -92,11 +93,11 @@ interface RoomSummary {
 
 ## 5. 待办
 
-- [ ] **UDP 通告的客户端接收**：服务端在广播，但没有任何接收实现，
-      目前等于白做。需要提供 `lan-scan` 工具或前端接入方式
-- [ ] **多实例部署**：当前房间注册表是内存态，多进程需换 Redis
+- [x] **UDP 通告的客户端接收**：`npm run discover` 被动接收通告，启动终端打印大厅二维码
+- [ ] 同一局域网两台设备验证通告、扫码、短码兜底和 P2P 退场
+- [ ] **多实例部署**：目前仅支持单进程独占房间登记与文档目录
 - [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
-- [ ] 优雅退出（确保 `onStoreDocument` 全部落盘）
+- [x] 优雅退出（等待 `onStoreDocument` 落盘，回收空闲连接）
 
 ---
 
@@ -160,3 +161,7 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - `2026-11 · [配合契约变更] 确认跨源部署下 CORS 已满足；
   记录"鉴权接入时需改为 Origin 白名单"的待办` · docs
 - `2026-11 · 修复只读权限未生效：直接写入 connectionConfig.readOnly；实测 ro 用户写入不落库` · bugfix
+- 2026-12-12 · LH · [契约变更] 新增 `GET /api/lan-addresses`，仅本机直连的同源页面可读 `{ addresses: string[], missing: string[] }`。missing 列出本机证书未覆盖的地址。原房间接口不变。
+- 2026-12-12 · LH · 完整服务启用房间索引原子保存和恢复。独立目录实测两次重启，标题、正文、口令、归属及关闭状态均保留。统一信号处理，回收未发出请求的预连接，退出后原端口可重新使用。通告接收已通过本机回环测试。
+- 2026-12-12 · LH · 沿用 `36007d5` 的 `connectionConfig.readOnly` 鉴权方式。新增 WS 集成测试，验证观察者写入被拒绝后仍能接收编辑者的修改。
+- 2026-12-12 · LH · [契约变更] WS 使用共享的口令前缀转义规则。`/signaling?announceFirst=1` 让发出首条公告的订阅者开始接收广播，防止同时入房时双方都发起 WebRTC 协商。未带此参数的普通订阅行为不变。

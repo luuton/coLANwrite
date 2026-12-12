@@ -78,7 +78,7 @@ export function createProvider(
 
 ## 4. 待办
 
-- [ ] 抽象层支持 `password`（P2P 房间口令），需 C 线提供设置界面
+- [x] 双适配器支持 `password`，与只读身份分别传递
 - [ ] 大文档性能：超 3000 行时的虚拟化与分片策略
 
 **编辑器扩展候选**：表格、链接、任务列表、下划线、高亮、文字颜色、
@@ -142,3 +142,7 @@ npm run build:client
   useCollab 暴露 backend 字段；API 客户端改用解析后的 origin。
   影响 C 线：界面可用 `collab.backend` 展示当前地址。` · feature
 - `2026-11 · [契约变更] 只读观察者：CreateProviderOptions.readOnly、buildToken、CollabStatus.access；编辑器最终以 provider.access 强制只读。P2P 仅客户端只读，ws 由服务端拒绝写入。` · feature
+- 2026-12-12 · LH · [契约变更] B 新增仅限本机的 `GET /api/lan-addresses` 供 C 生成邀请。A 沿用现有后端解析和协同会话接口，复测离线合并和模式切换。
+- 2026-12-12 · LH · 新增 `npm run test:rooms`。两独立 Edge 进程验证公开房与口令房的离线续写、重连合并、远程光标、切换 P2P、停服后继续互编及缓存刷新。尚待跨设备验证。
+- 2026-12-12 · LH · 整合 `36007d5`。将只读标记一并交给 TipTap 光标扩展，防止它覆盖用户状态后，其他客户端的在线列表丢失观察者标识。
+- 2026-12-12 · LH · [契约变更] WS 保留观察者的 `ro:` 约定，编辑者口令以 `ro:` 或 `rw:` 开头时额外加一层 `rw:`。手动重连后重新绑定在线状态与光标。P2P 使用 `/signaling?announceFirst=1`，仅在有实际同步通道时显示就绪。

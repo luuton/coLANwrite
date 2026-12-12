@@ -2,7 +2,6 @@ import * as Y from 'yjs'
 import { WebrtcProvider } from 'y-webrtc'
 import type { CollabMode, CreateProviderOptions } from '../types.ts'
 import { BaseProvider } from './base.ts'
-import { readPeers } from '../awareness.ts'
 
 /**
  * p2p 模式适配器：浏览器间 WebRTC 直连（全连接网格）。
@@ -72,11 +71,11 @@ export class P2pProvider extends BaseProvider {
      * 看到绿色的已同步状态，误以为协作正常。
      */
     const maybeMarkSynced = (): void => {
-      if (this.isDestroyed() || this.synced) return
+      if (this.isDestroyed()) return
       const room = provider.room
       if (!room) return
 
-      const conns = [...room.webrtcConns.values()] as Array<{ synced?: boolean }>
+      const conns = [...room.webrtcConns.values()]
       const bcCount = room.bcConns.size
 
       // 任一通道可用即认为同步就绪：有已同步的 webrtc 对端，或有 bc 对端
@@ -90,11 +89,12 @@ export class P2pProvider extends BaseProvider {
     }
 
     provider.on('synced', ({ synced }) => {
-      if (this.isDestroyed()) return
-      if (synced) {
-        this.setPhase('connected')
-        this.markSynced()
-      }
+      if (this.isDestroyed() || !synced) return
+      // y-webrtc 把空连接集合也视为全部已同步。清除内部标记，否则它会
+      // 跳过下一条连接的 SyncStep2 回调，导致真正同步时没有事件。
+      const room = provider.room
+      if (room && room.webrtcConns.size === 0) room.synced = false
+      maybeMarkSynced()
     })
 
     provider.on('peers', ({ added, removed }) => {
@@ -104,6 +104,7 @@ export class P2pProvider extends BaseProvider {
       const bcCount = room?.bcConns.size ?? 0
 
       if (added.length > 0 && !this.synced) this.setPhase('connecting')
+      if (room && removed.length > 0 && webrtcCount === 0) room.synced = false
       if (removed.length > 0 && webrtcCount === 0 && bcCount === 0) {
         this.setPhase('reconnecting')
       }
@@ -122,16 +123,12 @@ export class P2pProvider extends BaseProvider {
         this.setPhase(this.synced ? 'reconnecting' : 'offline')
         return
       }
-      // 信令恢复：若此前已同步过，重回 connected；否则继续等待数据通道
-      if (this.synced) {
-        this.setPhase('connected')
-      } else if (this.phase === 'offline') {
-        this.setPhase('connecting')
-      }
+      if (this.phase === 'offline') this.setPhase('connecting')
+      maybeMarkSynced()
     })
 
     provider.awareness.on('change', () => {
-      // awareness 变化是"对端可见"的直接证据，用它兜住 synced 判定
+      // 仍以真实通道为准，避免仅凭在线列表误判。
       maybeMarkSynced()
       this.onAwarenessChanged()
     })
@@ -147,24 +144,24 @@ export class P2pProvider extends BaseProvider {
 
   /**
    * p2p 的重连是自动的（信令与对端都会自行重试）。
-   * 仅当底层已被断开且确实没有对端时才重建。
+   * 无对端时重新订阅信令，保留原 awareness 和编辑器的绑定。
    */
   reconnect(): void {
     if (this.isDestroyed()) return
     const conns = this.provider.room?.webrtcConns.size ?? 0
-    if (conns > 0) {
-      this.setPhase('connected')
-      return
-    }
-    try { this.provider.destroy() } catch { /* ignore */ }
+    if (conns > 0 || this.provider.room?.bcConns.size) return
+    const local = this.awareness.getLocalState()
+    this.provider.disconnect()
+    this.awareness.setLocalState(local)
     this.synced = false
     this.phase = 'connecting'
-    this.provider = this.build()
+    this.provider.connect()
     this.emitStatus()
   }
 
   protected doDestroy(): void {
     this.detachNetworkListeners()
+    this.provider.disconnect()
     try { this.provider.destroy() } catch { /* ignore */ }
   }
 

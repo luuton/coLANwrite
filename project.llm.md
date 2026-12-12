@@ -110,9 +110,9 @@ packages/server/
   src/stack.ts            单端口 TLS 服务，复用 页面/collab/signaling/api
   src/collab-factory.ts   Hocuspocus 挂载、持久化、连接数回调
   src/signaling.ts        自建 wss 信令（官方无 TLS 选项）
-  src/room.ts             短码 ↔ 房间注册表
+  src/room.ts             短码 ↔ 房间注册表，完整服务用 room-store.ts 保存和恢复登记信息
   src/http-api.ts         /api/rooms 等
-  src/discovery.ts        UDP 局域网通告
+  src/discovery.ts        UDP 局域网通告，scripts/discover.ts 接收并显示入口
   src/tls.ts              证书加载与 SAN 校验
 
 packages/client/
@@ -189,9 +189,8 @@ npm run build:client
 | WebDAV 云备份 | 未开始 |
 | 在线收集表 | 未开始 |
 | 选课配额裁决 | 未开始（设计见 project.md §4.5） |
-| 版本历史回放 | 未开始 |
-| 只读观察者 | 服务端有 `isReadOnly` 钩子，前端无入口 |
-| UDP 广播的客户端接收 | 服务端在广播，客户端未实现接收 |
+| 版本恢复 | 已有回放预览，尚不能恢复 |
+| 局域网跨设备验收 | 命令行接收与二维码已完成，仍需使用同网段真机复测 |
 
 ---
 

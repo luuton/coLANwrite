@@ -150,6 +150,20 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 /* ========== 房间栏 ========== */
 .room-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .room-label { font-size: 0.8125rem; color: var(--text-muted); }
+.room-invite-btn { color: var(--primary); font-weight: 600; }
+.invite-summary, .invite-host {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+.invite-summary { margin-bottom: 8px; }
+.invite-qr { display: block; width: min(100%, 232px); margin: 0 auto 8px; }
+.invite-host { margin-bottom: 13px; }
+.invite-host .dialog-input { flex: 1; min-width: 0; margin: 0; }
+.room-invite .dialog-actions { align-items: center; flex-wrap: wrap; }
+.room-invite [role="status"] { margin-right: auto; font-size: 0.8125rem; color: var(--text-muted); }
 
 .room-code {
   font-family: var(--font-mono);
@@ -778,6 +792,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .dialog {
+  max-height: 100%;
+  overflow-y: auto;
   background: var(--surface);
   border-radius: var(--radius);
   box-shadow: 0 10px 40px rgba(15, 23, 42, 0.22);

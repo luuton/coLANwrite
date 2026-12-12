@@ -5,11 +5,10 @@ import { hashPassword, validatePassword, timingSafeEqual } from '@colanwrite/sha
 import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
 import { verifyAdmin } from './adminAuth.ts'
 import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = join(HERE, '..', 'data')
+import { join } from 'node:path'
+import { DATA_DIR } from './data-dir.ts'
+import { handleLanAddresses } from './lan-addresses.ts'
+import { RoomPersistenceError } from './room-store.ts'
 
 /**
  * 统计各房间磁盘占用（字节）。
@@ -106,6 +105,28 @@ export async function handleApi(
   disconnectRoom?: (documentName: string) => number
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/')) return false
+
+  try {
+    return await handleRoomApi(req, res, pathname, countOf, disconnectRoom)
+  } catch (error) {
+    if (!(error instanceof RoomPersistenceError)) throw error
+    // 摘要与归属只在磁盘落盘成功后才算提交成功，客户端可安全重试。
+    json(res, 503, { error: '房间信息暂时无法保存，请稍后重试' })
+    return true
+  }
+}
+
+async function handleRoomApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  countOf?: (documentName: string) => number,
+  disconnectRoom?: (documentName: string) => number
+): Promise<boolean> {
+  if (pathname === '/api/lan-addresses') {
+    handleLanAddresses(req, res)
+    return true
+  }
 
   if (req.method === 'OPTIONS') {
     json(res, 204, null)

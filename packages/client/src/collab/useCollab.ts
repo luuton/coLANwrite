@@ -137,7 +137,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       room,
       user: { name: userName || '匿名', color },
       serverUrl: `${resolved.wsOrigin}/collab`,
-      signalingUrl: `${resolved.wsOrigin}/signaling`,
+      signalingUrl: `${resolved.wsOrigin}/signaling?announceFirst=1`,
       password,
       readOnly,
     })

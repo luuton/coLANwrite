@@ -14,7 +14,9 @@ import { buildToken } from '../roomAuth.ts'
  */
 export class WsProvider extends BaseProvider {
   readonly mode: CollabMode = 'ws'
-  readonly awareness: NonNullable<HocuspocusProvider['awareness']>
+  get awareness(): NonNullable<HocuspocusProvider['awareness']> {
+    return this.provider.awareness!
+  }
 
   private provider: HocuspocusProvider
   private readonly doc: Y.Doc
@@ -29,12 +31,6 @@ export class WsProvider extends BaseProvider {
     this.opts = opts
     this.access = opts.readOnly ? 'readonly' : 'read-write'
     this.provider = this.build()
-    const aw = this.provider.awareness
-    if (!aw) {
-      // 本项目依赖 awareness 做在线列表与远程光标，缺失说明配置有误
-      throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
-    }
-    this.awareness = aw
     this.attachNetworkListeners()
   }
 
@@ -45,7 +41,7 @@ export class WsProvider extends BaseProvider {
       name: this.opts.room,
       document: this.doc,
       // 房间口令通过 token 传给服务端，格式见 shared/roomAuth.ts：
-      //   "口令" 或 "ro:口令"（只读）。公开房间传空串。
+      // 观察者使用 ro: 前缀，编辑者口令中的保留前缀由 buildToken 转义。
       token: buildToken(this.opts.password ?? '', this.opts.readOnly === true),
       onAuthenticated: ({ scope }) => {
         if (this.isDestroyed()) return
@@ -75,14 +71,17 @@ export class WsProvider extends BaseProvider {
 
     // 写入本地用户信息，供远程光标与在线列表使用
     const aw = provider.awareness
-    if (aw) {
-      aw.setLocalStateField('user', {
-        name: this.opts.user.name,
-        color: this.opts.user.color,
-        readOnly: this.access === 'readonly',
-      })
-      aw.on('change', () => this.onAwarenessChanged())
-    }
+    if (!aw) throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
+    // 手动重连保留了同一份 Y.Doc 和 clientID。新状态的时钟要接续旧值，
+    // 否则其他用户会把重连后的身份和光标当作迟到消息忽略。
+    const previous = this.provider?.awareness?.meta.get(aw.clientID)
+    if (previous) aw.meta.set(aw.clientID, previous)
+    aw.setLocalStateField('user', {
+      name: this.opts.user.name,
+      color: this.opts.user.color,
+      readOnly: this.access === 'readonly',
+    })
+    aw.on('change', () => this.onAwarenessChanged())
     return provider
   }
 

@@ -1,5 +1,6 @@
 import { randomShortCode, isValidShortCode, normalizeShortCode } from '@colanwrite/shared/protocol'
 import type { RoomSummary } from '@colanwrite/shared/protocol'
+import { FileRoomStore } from './room-store.ts'
 
 export interface RoomRecord {
   code: string
@@ -33,11 +34,48 @@ const MAX_ROOMS = 500
 
 /**
  * 短码 <-> 房间 注册表。
- * 纯内存态：P2P 方案不需要它，服务端方案用它支撑 /api/rooms 与短码加入。
+ * 默认纯内存。完整服务启动时显式启用持久化，测试与 P2P 不会触碰真实数据。
  */
 export class RoomRegistry {
   private byCode = new Map<string, RoomRecord>()
   private byName = new Map<string, RoomRecord>()
+  private store: FileRoomStore | null = null
+
+  /** 必须在监听前调用；损坏的元数据不能被静默覆盖成空注册表。 */
+  enablePersistence(filePath: string): { restored: number; orphanedDocuments: number } {
+    if (this.store || this.byCode.size > 0) {
+      throw new Error('请在创建房间和启动监听前启用房间持久化')
+    }
+    const store = new FileRoomStore(filePath)
+    const now = Date.now()
+    const rooms = store.load().map((room): RoomRecord => ({
+      ...room,
+      users: 0,
+      // 重启前仍在线的房间从现在开始计空闲，不继承已失效的在线人数。
+      idleSince: room.idleSince ?? now,
+    }))
+    const orphanedDocuments = store.orphanedDocuments(new Set(rooms.map((room) => room.code)))
+    // 同时检查写权限。写入成功后才安装新状态，失败时保持原对象不变。
+    store.save(rooms)
+    this.byCode = new Map(rooms.map((room) => [room.code, room]))
+    this.byName = new Map(rooms.map((room) => [room.name, room]))
+    this.store = store
+    return { restored: rooms.length, orphanedDocuments }
+  }
+
+  private persist(): void {
+    this.store?.save(this.byCode.values())
+  }
+
+  /** 保留记录对象的引用；磁盘失败时 API 不能返回一个只存在于内存的成功状态。 */
+  private update(room: RoomRecord, change: () => void): void {
+    const before = { ...room }
+    change()
+    try { this.persist() } catch (error) {
+      Object.assign(room, before)
+      throw error
+    }
+  }
 
   /** 取或创建房间；短码就是对外标识 */
   ensure(
@@ -51,14 +89,24 @@ export class RoomRegistry {
 
     const existing = this.byCode.get(normalized)
     if (existing) {
-      if (title !== undefined) existing.title = title
-      existing.updatedAt = Date.now()
+      const nextTitle = title?.slice(0, 80)
+      if (nextTitle !== undefined && nextTitle !== existing.title) {
+        this.update(existing, () => {
+          existing.title = nextTitle
+          existing.updatedAt = Date.now()
+        })
+      } else {
+        // 连接建立时经常调用 ensure，刷新活动时间不值得重写整个注册表。
+        existing.updatedAt = Date.now()
+      }
       // 已有房间不因后续访问而改变口令：只有创建时能设定
       return existing
     }
 
     if (this.byCode.size >= MAX_ROOMS) this.sweep()
     if (this.byCode.size >= MAX_ROOMS) return null
+    // 旧文档无法推断口令/归属，不能自动重建成一个公开房间。
+    if (this.store?.hasDocument(normalized)) return null
 
     const record: RoomRecord = {
       code: normalized,
@@ -66,7 +114,7 @@ export class RoomRegistry {
       // 之前用 `room-${code}` 前缀，导致前端的房间标识与服务端注册表的键不一致，
       // 在线人数永远对不上（实测发现）。统一成短码后两端天然一致。
       name: normalized,
-      title: title ?? `房间 ${normalized}`,
+      title: title?.slice(0, 80) ?? `房间 ${normalized}`,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       idleSince: null,
@@ -79,6 +127,11 @@ export class RoomRegistry {
     }
     this.byCode.set(normalized, record)
     this.byName.set(record.name, record)
+    try { this.persist() } catch (error) {
+      this.byCode.delete(normalized)
+      this.byName.delete(record.name)
+      throw error
+    }
     return record
   }
 
@@ -90,7 +143,9 @@ export class RoomRegistry {
   ): RoomRecord | null {
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = randomShortCode()
-      if (!this.byCode.has(code)) return this.ensure(code, title, passwordHash, ownerHash)
+      if (!this.byCode.has(code) && !this.store?.hasDocument(code)) {
+        return this.ensure(code, title, passwordHash, ownerHash)
+      }
     }
     return null
   }
@@ -107,16 +162,18 @@ export class RoomRegistry {
   }
 
   /**
-   * 关闭房间：标记为已关闭并清空口令，阻止后续连接。
+   * 关闭房间：持久化关闭状态，阻止后续连接。
    * 不立即删除记录，便于短时间内仍能给出「房间已关闭」的明确提示。
    */
   close(name: string): boolean {
     const r = this.byName.get(name)
     if (!r || r.closed) return false
-    r.closed = true
-    r.closedAt = Date.now()
-    r.users = 0
-    r.idleSince = Date.now()
+    this.update(r, () => {
+      r.closed = true
+      r.closedAt = Date.now()
+      r.users = 0
+      r.idleSince = Date.now()
+    })
     return true
   }
 
@@ -124,8 +181,10 @@ export class RoomRegistry {
   setTitle(name: string, title: string): boolean {
     const r = this.byName.get(name)
     if (!r) return false
-    r.title = title.slice(0, 80)
-    r.updatedAt = Date.now()
+    this.update(r, () => {
+      r.title = title.slice(0, 80)
+      r.updatedAt = Date.now()
+    })
     return true
   }
 
@@ -135,6 +194,11 @@ export class RoomRegistry {
     if (!r) return false
     this.byName.delete(name)
     this.byCode.delete(r.code)
+    try { this.persist() } catch (error) {
+      this.byCode.set(r.code, r)
+      this.byName.set(name, r)
+      throw error
+    }
     return true
   }
 
@@ -142,8 +206,10 @@ export class RoomRegistry {
   setPassword(name: string, hash: string | null): boolean {
     const r = this.byName.get(name)
     if (!r) return false
-    r.passwordHash = hash
-    r.updatedAt = Date.now()
+    this.update(r, () => {
+      r.passwordHash = hash
+      r.updatedAt = Date.now()
+    })
     return true
   }
 
@@ -155,6 +221,11 @@ export class RoomRegistry {
   /** 房间是否存在 */
   has(name: string): boolean {
     return this.byName.has(name)
+  }
+
+  /** 旧文档缺少原口令/归属时，即便允许匿名建房也不能将它当公开房间恢复。 */
+  hasOrphanedDocument(name: string): boolean {
+    return !this.byName.has(name) && (this.store?.hasDocument(name) ?? false)
   }
 
   byRoomName(name: string): RoomRecord | undefined {
@@ -169,6 +240,8 @@ export class RoomRegistry {
   setUsers(name: string, users: number): void {
     const r = this.byName.get(name)
     if (!r) return
+    // 在线状态由连接回调高频更新；只在内存中维护，不能阻塞或使断开钩子失败。
+    // 下次元数据变更时会顺带保存活动时间；重启后旧连接一律视为离线。
     r.users = users
     r.updatedAt = Date.now()
     r.idleSince = users === 0 ? Date.now() : null
@@ -207,15 +280,24 @@ export class RoomRegistry {
 
   /** 回收长时间空闲的房间（不删除数据文件，仅释放注册表） */
   sweep(now = Date.now()): number {
-    let removed = 0
+    const removed: RoomRecord[] = []
     for (const [code, r] of this.byCode) {
       if (r.idleSince !== null && now - r.idleSince > IDLE_TTL_MS) {
         this.byCode.delete(code)
         this.byName.delete(r.name)
-        removed++
+        removed.push(r)
       }
     }
-    return removed
+    if (removed.length > 0) {
+      try { this.persist() } catch (error) {
+        for (const room of removed) {
+          this.byCode.set(room.code, room)
+          this.byName.set(room.name, room)
+        }
+        throw error
+      }
+    }
+    return removed.length
   }
 }
 

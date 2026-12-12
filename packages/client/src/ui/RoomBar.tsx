@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, type CollabMode, type ResolvedBackend } from '@colanwrite/shared'
+import { useDialog } from './Dialog.tsx'
+import { RoomInvitation } from './RoomInvitation.tsx'
 
 interface RoomBarProps {
   room: string | null
   readOnly?: boolean
+  mode: CollabMode
+  requiresPassword: boolean
+  backend: ResolvedBackend | null
   onJoin: (code: string, password?: string, readOnly?: boolean) => void
   onLeave: () => void
 }
 
-export function RoomBar({ room, readOnly = false, onJoin, onLeave }: RoomBarProps) {
+export function RoomBar({ room, mode, backend, readOnly = false, requiresPassword, onJoin, onLeave }: RoomBarProps) {
+  const dialog = useDialog()
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -32,6 +38,16 @@ export function RoomBar({ room, readOnly = false, onJoin, onLeave }: RoomBarProp
         <span className="room-label">房间</span>
         <code className="room-code">{room}</code>
         {readOnly && <span className="readonly-chip">观察者</span>}
+        <button type="button" className="btn-ghost room-invite-btn" disabled={!backend}
+          onClick={() => backend && void dialog.custom({
+            title: '邀请协作者',
+            render: ({ close }) => (
+              <RoomInvitation room={room} mode={mode} backend={backend.origin} readOnly={readOnly}
+                requiresPassword={requiresPassword} onClose={close} />
+            ),
+          })}>
+          邀请
+        </button>
         <button type="button" className="btn-ghost" onClick={onLeave}>
           离开
         </button>

@@ -1,0 +1,187 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { RoomRegistry } from '../src/room.ts'
+import { RoomPersistenceError } from '../src/room-store.ts'
+
+const PASSWORD_HASH = 'a'.repeat(64)
+const OWNER_HASH = 'b'.repeat(64)
+
+function workspace(t: TestContext): { dir: string; file: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'colanwrite-room-store-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return { dir, file: join(dir, 'rooms.json') }
+}
+
+test('重启恢复标题、口令和创建者归属，在线人数归零且不写入文件', (t) => {
+  const { file } = workspace(t)
+  const first = new RoomRegistry()
+  assert.deepEqual(first.enablePersistence(file), { restored: 0, orphanedDocuments: 0 })
+  const room = first.ensure('ABC234', '原标题', PASSWORD_HASH, OWNER_HASH)!
+  first.setTitle(room.name, '协作笔记')
+  first.setUsers(room.name, 3)
+
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.version, 1)
+  assert.equal('users' in saved.rooms[0], false)
+
+  const second = new RoomRegistry()
+  assert.equal(second.enablePersistence(file).restored, 1)
+  const restored = second.get(room.code)!
+  assert.equal(restored.title, '协作笔记')
+  assert.equal(restored.passwordHash, PASSWORD_HASH)
+  assert.equal(restored.ownerHash, OWNER_HASH)
+  assert.equal(restored.createdAt, room.createdAt)
+  assert.equal(restored.users, 0)
+  assert.ok(restored.idleSince !== null, '重启前在线的房间应重新开始空闲计时')
+  assert.equal(second.list()[0]!.hasPassword, true)
+})
+
+test('关闭状态在重启后保留，不因 ensure 或人数事件而开放', (t) => {
+  const { file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  const room = first.ensure('ABC234', '已结束', PASSWORD_HASH, OWNER_HASH)!
+  first.close(room.name)
+  const closedAt = room.closedAt
+
+  const second = new RoomRegistry()
+  second.enablePersistence(file)
+  second.ensure(room.code)
+  second.setUsers(room.name, 0)
+  assert.equal(second.isClosed(room.name), true)
+  assert.equal(second.get(room.code)!.closedAt, closedAt)
+  assert.equal(second.get(room.code)!.passwordHash, PASSWORD_HASH)
+  assert.equal(second.list().length, 0)
+})
+
+test('修改口令与删除记录均落盘，删除后不会在重启时复活', (t) => {
+  const { file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  first.ensure('ABC234', 'A', PASSWORD_HASH, OWNER_HASH)
+  first.ensure('DEF567', 'B')
+  first.setPassword('ABC234', null)
+  first.remove('DEF567')
+
+  const second = new RoomRegistry()
+  second.enablePersistence(file)
+  assert.equal(second.passwordOf('ABC234'), null)
+  assert.equal(second.has('DEF567'), false)
+  assert.equal(second.get('ABC234')!.ownerHash, OWNER_HASH)
+})
+
+test('启动不会主动回收旧房间，显式 sweep 的回收结果才持久化', (t) => {
+  const { dir, file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  first.ensure('ABC234')
+  first.setUsers('ABC234', 0)
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  saved.rooms[0].idleSince = Date.now() - 31 * 60_000
+  writeFileSync(file, JSON.stringify(saved))
+  writeFileSync(join(dir, 'ABC234.ydoc'), 'legacy-document')
+
+  const second = new RoomRegistry()
+  second.enablePersistence(file)
+  assert.equal(second.has('ABC234'), true, '恢复本身不改变原有回收时机')
+  assert.equal(second.sweep(), 1)
+
+  const third = new RoomRegistry()
+  assert.equal(third.enablePersistence(file).orphanedDocuments, 1)
+  assert.equal(third.has('ABC234'), false)
+  assert.equal(third.hasOrphanedDocument('ABC234'), true)
+  assert.equal(third.ensure('ABC234'), null, '保留的数据文件不能被短码复用为公开房间')
+  assert.equal(readFileSync(join(dir, 'ABC234.ydoc'), 'utf8'), 'legacy-document')
+})
+
+test('历史文档无元数据时保留文件并报告数量，不推断口令或自动开放', (t) => {
+  const { dir, file } = workspace(t)
+  writeFileSync(join(dir, 'ABC234.ydoc'), 'old-content')
+  const registry = new RoomRegistry()
+  assert.deepEqual(registry.enablePersistence(file), { restored: 0, orphanedDocuments: 1 })
+  assert.equal(registry.hasOrphanedDocument('ABC234'), true)
+  assert.equal(registry.hasOrphanedDocument('DEF567'), false)
+  assert.equal(registry.ensure('ABC234'), null)
+  assert.equal(registry.list().length, 0)
+  assert.equal(readFileSync(join(dir, 'ABC234.ydoc'), 'utf8'), 'old-content')
+})
+
+test('新房间与恢复的已知房间不会被误认为孤立文档', (t) => {
+  const { dir, file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  first.ensure('ABC234', '有元数据', PASSWORD_HASH, OWNER_HASH)
+  writeFileSync(join(dir, 'ABC234.ydoc'), 'existing-content')
+  writeFileSync(join(dir, 'room-DEF567.ydoc'), 'old-name-content')
+  const second = new RoomRegistry()
+  second.enablePersistence(file)
+  assert.equal(second.hasOrphanedDocument('ABC234'), false)
+  assert.equal(second.hasOrphanedDocument('room-DEF567'), true, '旧版文档名也不能匿名开放')
+  assert.equal(second.ensure('DEF567')?.name, 'DEF567', '没有同名历史文档的新短码仍可创建')
+})
+
+test('损坏、未知版本和字段缺失均拒绝启动，绝不覆盖原注册表', (t) => {
+  const { file } = workspace(t)
+  const invalid = [
+    '{broken-json',
+    JSON.stringify({ version: 2, rooms: [] }),
+    JSON.stringify({ version: 1, rooms: [{ code: 'ABC234' }] }),
+  ]
+  for (const content of invalid) {
+    writeFileSync(file, content)
+    const registry = new RoomRegistry()
+    assert.throws(() => registry.enablePersistence(file), RoomPersistenceError)
+    assert.equal(registry.list().length, 0)
+    assert.equal(readFileSync(file, 'utf8'), content)
+  }
+})
+
+test('原子替换失败时回滚内存，清理临时文件且不报告修改成功', (t) => {
+  const { dir, file } = workspace(t)
+  const registry = new RoomRegistry()
+  registry.enablePersistence(file)
+  const room = registry.ensure('ABC234', '原内容', PASSWORD_HASH, OWNER_HASH)!
+  const original = readFileSync(file, 'utf8')
+  const backup = join(dir, 'saved.json')
+  renameSync(file, backup)
+  mkdirSync(file) // 让最终 rename 失败，Windows 与 POSIX 均不依赖权限行为。
+
+  assert.throws(() => registry.setTitle(room.name, '未提交的修改'), RoomPersistenceError)
+  assert.equal(room.title, '原内容', '之前拿到的记录引用也应回滚')
+  assert.throws(() => registry.close(room.name), RoomPersistenceError)
+  assert.equal(room.closed, false)
+  assert.throws(() => registry.remove(room.name), RoomPersistenceError)
+  assert.equal(registry.has(room.name), true)
+  assert.throws(() => registry.ensure('DEF567'), RoomPersistenceError)
+  assert.equal(registry.has('DEF567'), false)
+  assert.doesNotThrow(() => registry.ensure(room.name), '重连不应等待磁盘写入')
+  assert.doesNotThrow(() => {
+    for (let users = 10; users >= 0; users--) registry.setUsers(room.name, users)
+  }, '人数变化与断开回调不应受磁盘失败影响')
+  assert.equal(room.users, 0)
+  assert.equal(readFileSync(backup, 'utf8'), original)
+  assert.equal(readdirSync(dir).some((name) => name.endsWith('.tmp')), false)
+})
+
+test('两个显式数据目录互不影响，默认内存实例不改变持久化状态', (t) => {
+  const a = workspace(t)
+  const b = workspace(t)
+  const first = new RoomRegistry()
+  const second = new RoomRegistry()
+  first.enablePersistence(a.file)
+  second.enablePersistence(b.file)
+  first.ensure('ABC234', 'A')
+  second.ensure('DEF567', 'B')
+  const before = readFileSync(a.file, 'utf8')
+  const memoryOnly = new RoomRegistry()
+  memoryOnly.ensure('XYZ789', '测试房间')
+  assert.equal(readFileSync(a.file, 'utf8'), before)
+  const restored = new RoomRegistry()
+  restored.enablePersistence(a.file)
+  assert.equal(restored.has('ABC234'), true)
+  assert.equal(restored.has('DEF567'), false)
+  assert.equal(restored.has('XYZ789'), false)
+})

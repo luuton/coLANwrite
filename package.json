@@ -14,8 +14,10 @@
     "cert": "node --experimental-strip-types scripts/gen-cert.ts",
     "dev:p2p": "node --experimental-strip-types scripts/serve-p2p.ts",
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
+    "discover": "node --experimental-strip-types scripts/discover.ts",
+    "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
     "build": "npm run build:client",
-    "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts",
+    "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts packages/client/test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/client/tsconfig.json",
     "build:client": "npm run build -w @colanwrite/client",
     "dev:client": "npm run dev -w @colanwrite/client",
@@ -36,6 +38,7 @@
   },
   "dependencies": {
     "selfsigned": "2.4.1",
+    "uqr": "0.1.3",
     "ws": "^8.23.1"
   },
   "overrides": {

@@ -10,6 +10,22 @@ function apiBase(): string {
   return b ? b.origin : ''
 }
 
+// P2P 端在信令服务退出后无法查房。只记是否需要重新输入，不存口令或摘要。
+function protectedRoomKey(code: string): string {
+  return `colanwrite:protected:${apiBase()}:${code}`
+}
+
+export function rememberRoomProtection(code: string, required: boolean): void {
+  try {
+    if (required) localStorage.setItem(protectedRoomKey(code), '1')
+    else localStorage.removeItem(protectedRoomKey(code))
+  } catch { /* 隐私模式下仍可通过邀请链接提示 */ }
+}
+
+export function wasRoomProtected(code: string): boolean {
+  try { return localStorage.getItem(protectedRoomKey(code)) === '1' } catch { return false }
+}
+
 export interface RoomDetail {
   code: string
   name: string
@@ -19,6 +35,16 @@ export interface RoomDetail {
   hasPassword?: boolean
   /** 仅创建时返回一次，客户端应存入 localStorage */
   ownerToken?: string
+}
+
+/** 保留 HTTP 状态码，让界面区分房间不存在、已关闭和网络暂时不可用。 */
+class RoomApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -32,7 +58,7 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
       const body = (await res.json()) as { error?: string }
       if (body.error) detail = body.error
     } catch { /* 响应体不是 JSON，保留状态码 */ }
-    throw new Error(detail)
+    throw new RoomApiError(res.status, detail)
   }
   return (await res.json()) as T
 }
@@ -54,8 +80,28 @@ export async function createRoom(title?: string, password?: string): Promise<Roo
   })
 }
 
-export async function getRoom(code: string): Promise<RoomDetail> {
-  return getJson<RoomDetail>(`/api/rooms/${encodeURIComponent(code)}`)
+export async function getRoom(code: string, signal?: AbortSignal): Promise<RoomDetail> {
+  return getJson<RoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+}
+
+type RoomAccess = 'public' | 'protected' | 'closed' | 'missing' | 'unavailable'
+
+/** 短时间内查不到服务端时，允许加载 IndexedDB 中的本地文档。 */
+export async function checkRoomAccess(code: string): Promise<RoomAccess> {
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 3000)
+  try {
+    const room = await getRoom(code, controller.signal)
+    return room.hasPassword ? 'protected' : 'public'
+  } catch (e) {
+    if (e instanceof RoomApiError) {
+      if (e.status === 410) return 'closed'
+      if (e.status === 404) return 'missing'
+    }
+    return 'unavailable'
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 /** 探测服务端是否可用（方案 B）。方案 A 只有信令时该接口不存在。 */

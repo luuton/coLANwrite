@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode } from '@colanwrite/shared'
 import { isValidShortCode } from '@colanwrite/shared'
+import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
@@ -29,8 +30,15 @@ function readInitialMode(): CollabMode {
   return 'ws'
 }
 
-function readInitialRoom(): string | null {
-  const fromUrl = new URLSearchParams(location.search).get('room')
+// 链接里的房间要先经过大厅的入房检查，未确认之前不要连接协同服务。
+type RoomTarget =
+  | { code: string; active: false; rejected?: boolean; requiresPassword?: boolean }
+  | { code: string; active: true; password?: string }
+
+function readInitialRoom(): RoomTarget | null {
+  if (location.pathname === '/admin') return null
+  const params = new URLSearchParams(location.search)
+  const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
   const raw = (fromUrl ?? fromPath ?? '').toUpperCase()
   if (!raw) return null
@@ -42,7 +50,7 @@ function readInitialRoom(): string | null {
     console.warn('[room] URL 中的短码不合法，已忽略:', raw)
     return null
   }
-  return raw
+  return { code: raw, active: false, requiresPassword: params.get('protected') === '1' }
 }
 
 export function App() {
@@ -50,63 +58,91 @@ export function App() {
   const { name: userName, displayName: effectiveName, color: userColor, setName } = useUserName()
   // 已经在房间里时不能强制踢出（会丢失编辑状态），只做视觉提示
   const nameEmpty = userName.trim().length === 0
-  const [room, setRoom] = useState<string | null>(readInitialRoom)
-  // 房间口令只存在内存里，不写 localStorage——避免明文落盘
-  const [roomPassword, setRoomPassword] = useState<string | undefined>(undefined)
-  const [observeOnly, setObserveOnly] = useState<boolean>(() => {
+  const [target, setTarget] = useState(readInitialRoom)
+  const room = target?.code
+  // 请求身份独立于口令和连接状态，重试、刷新和切换模式时都要保留。
+  const [observeOnly, setObserveOnly] = useState(() => {
     const v = new URLSearchParams(location.search).get('observe')
     return v === '1' || v === 'true'
   })
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
+  const protectedP2p = mode === 'p2p' && !!(target?.active ? target.password : target?.requiresPassword)
 
   const collab = useCollab({
     mode,
     room: room ?? '',
     userName: effectiveName,
-    password: roomPassword,
+    password: target?.active ? target.password : undefined,
     readOnly: observeOnly,
-    enabled: room !== null,
+    enabled: !!target?.active,
   })
 
+  const isReadOnly = observeOnly || collab.access === 'readonly'
   const self = useMemo(
-    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: collab.access === 'readonly' }),
-    [collab.doc, effectiveName, userColor, collab.access]
+    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: isReadOnly }),
+    [collab.doc, effectiveName, userColor, isReadOnly]
   )
 
   // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
   const [replaying, setReplaying] = useState(false)
-  const isReadOnly = collab.access === 'readonly'
 
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
     provider: collab.provider,
     user: self,
-    editable: !replaying,
+    editable: !replaying && !isReadOnly,
   })
 
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
     const url = new URL(location.href)
+    // 旧的 /r/短码 统一转为查询参数，离开房间再刷新时不会重新进入。
+    if (url.pathname.startsWith('/r/')) url.pathname = '/'
     if (room) url.searchParams.set('room', room)
     else url.searchParams.delete('room')
     url.searchParams.set('mode', mode)
     if (observeOnly) url.searchParams.set('observe', '1')
     else url.searchParams.delete('observe')
+    if (protectedP2p) url.searchParams.set('protected', '1')
+    else url.searchParams.delete('protected')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode, observeOnly])
+  }, [room, mode, protectedP2p, observeOnly])
 
-  const enterRoom = useCallback((code: string, password?: string, readOnly?: boolean) => {
-    setRoom(code)
-    setRoomPassword(password)
-    setObserveOnly(readOnly === true)
+  const enterRoom = useCallback((code: string, password?: string, readOnly = false) => {
+    // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
+    if (password) rememberRoomProtection(code, true)
+    setObserveOnly(readOnly)
+    setTarget({ code, active: true, password })
   }, [])
 
   const leaveRoom = useCallback(() => {
-    setRoom(null)
-    setRoomPassword(undefined)
+    setTarget(null)
     setObserveOnly(false)
+    setReplaying(false)
   }, [])
+
+  const reenterP2pPassword = (): void => {
+    if (!target?.active) return
+    setTarget({ code: target.code, active: false, requiresPassword: true })
+    setReplaying(false)
+  }
+
+  const changeMode = (next: CollabMode): void => {
+    // 离线打开服务器模式的缓存后，不能用空口令把已有文档发布到 P2P。
+    if (next === 'p2p' && target?.active && !target.password && wasRoomProtected(target.code)) {
+      reenterP2pPassword()
+    }
+    setMode(next)
+  }
+
+  // 包括离线打开文档后恢复联网、服务端要求重新提供口令的情况。
+  useEffect(() => {
+    if (target?.active && collab.status.phase === 'auth-failed') {
+      setTarget({ code: target.code, active: false, rejected: true })
+      setReplaying(false)
+    }
+  }, [target, collab.status.phase])
 
   // 极简路由：/admin 显示后端管理面板
   if (location.pathname === '/admin') {
@@ -117,10 +153,19 @@ export function App() {
     )
   }
 
-  if (!room) {
+  if (!target?.active) {
     return (
       <div className="app-shell">
-        <Lobby userName={userName} onNameChange={setName} onEnterRoom={enterRoom} />
+        <Lobby
+          key={room ?? 'lobby'}
+          userName={userName}
+          onNameChange={setName}
+          onEnterRoom={enterRoom}
+          initialObserveOnly={observeOnly}
+          mode={mode}
+          invite={target}
+          onCancelInvite={leaveRoom}
+        />
       </div>
     )
   }
@@ -133,10 +178,11 @@ export function App() {
       <header className="app-header">
         <div className="app-header-left">
           <h1 className="app-title">coLANwrite</h1>
-          <RoomBar room={room} readOnly={isReadOnly} onJoin={enterRoom} onLeave={leaveRoom} />
+          <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
+            requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
-          <ModeSwitch mode={mode} peerCount={peerCount} onChange={setMode} />
+          <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode} />
           <input
             className="name-input"
             value={userName}
@@ -148,7 +194,8 @@ export function App() {
         </div>
       </header>
 
-      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom} />
+      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom}
+        onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
 
       <main className="app-main">
         <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />

@@ -42,7 +42,8 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
             Collaboration.configure({ document: doc }),
             CollaborationCaret.configure({
               provider,
-              user: { name: user.name, color: user.color },
+              // CollaborationCaret 会替换整个 awareness.user，需同时保留观察者标记。
+              user: { name: user.name, color: user.color, readOnly: user.readOnly },
             }),
           ]
         : [StarterKit.configure({ undoRedo: false })],
@@ -53,8 +54,8 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
         },
       },
     },
-    // 关键：doc/provider 变化时必须重建编辑器，否则会绑定到旧的 Y.Doc
-    [doc, provider]
+    // 手动重连也可能替换 awareness，光标插件必须重新绑定。
+    [doc, provider, provider?.awareness]
   )
 
   useEffect(() => {

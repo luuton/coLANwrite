@@ -11,6 +11,9 @@ import { startStack } from '../packages/server/src/stack.ts'
 import { checkCertCoverage, localIPv4 } from '../packages/server/src/tls.ts'
 import { startDiscovery } from '../packages/server/src/discovery.ts'
 import { registry } from '../packages/server/src/room.ts'
+import { DATA_DIR } from '../packages/server/src/data-dir.ts'
+import { join } from 'node:path'
+import { renderUnicodeCompact } from 'uqr'
 import { existsSync } from 'node:fs'
 import { DIST, guardOrExit } from './startup-guard.ts'
 
@@ -27,6 +30,11 @@ if (!cov.ok) {
   console.warn('   换过网络后请重新执行: npm run cert')
 }
 
+// 先恢复房间元数据，避免在鉴权信息就绪前接受连接。
+const { restored, orphanedDocuments } = registry.enablePersistence(join(DATA_DIR, 'rooms.json'))
+if (restored) console.log(`已恢复 ${restored} 个房间的登记信息。`)
+if (orphanedDocuments) console.warn(`保留了 ${orphanedDocuments} 份没有房间登记的历史文档，未自动开放访问。`)
+
 const stack = await startStack({
   port: PORT,
   staticDir,
@@ -40,7 +48,7 @@ const discovery = startDiscovery({
   servicePort: PORT,
   getRooms: () => registry.list().map((r) => ({ code: r.code, title: r.title, users: r.users })),
 })
-const discoveryOk = await discovery.start()
+const discoveryOk = process.env['COLANWRITE_DISCOVERY'] !== '0' && await discovery.start()
 
 console.log('\n=== 方案 B：单机服务端大规模 ===')
 console.log('页面、协同、信令、API 共用一个端口。\n')
@@ -51,9 +59,18 @@ for (const ip of localIPv4()) {
   console.log(`  接口: https://${ip}:${PORT}/api/rooms`)
 }
 console.log(`\n  局域网通告: ${discoveryOk ? '已开启（UDP 41234）' : '未开启（不影响主流程）'}`)
+if (stack.urls.length) {
+  console.log('\n同一局域网内扫码打开大厅。建房后点「邀请」可分享房间二维码。')
+  for (const url of stack.urls) {
+    console.log(url, cov.missing.includes(new URL(url).hostname) ? '（证书未覆盖此地址）' : '')
+    console.log(renderUnicodeCompact(url, { border: 4, ecc: 'M' }))
+  }
+} else {
+  console.log(`未找到局域网地址，本机可访问 https://localhost:${PORT}/`)
+}
 console.log('\n提示：')
 console.log('  · 演示前把证书导入系统信任库，否则 PWA 与光标功能不完整')
-console.log('  · 服务端重启后客户端不会自动重连，需调用 provider.reconnect()')
+console.log('  · 重启后可用原短码加入，若未恢复连接，请点「手动重连」')
 console.log('')
 
 const shutdown = async (): Promise<void> => {
@@ -64,3 +81,4 @@ const shutdown = async (): Promise<void> => {
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
+process.on('SIGQUIT', shutdown)

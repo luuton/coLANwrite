@@ -1,0 +1,133 @@
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
+import { isValidShortCode } from '@colanwrite/shared/protocol'
+import type { RoomRecord } from './room.ts'
+
+export type StoredRoom = Omit<RoomRecord, 'users'>
+
+/** 持久化失败时不能降级成空注册表，否则原有口令与归属会丢失。 */
+export class RoomPersistenceError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'RoomPersistenceError'
+  }
+}
+
+function timestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function nullableTimestamp(value: unknown): value is number | null {
+  return value === null || timestamp(value)
+}
+
+function digest(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value))
+}
+
+function parseRoom(value: unknown): StoredRoom {
+  if (!value || typeof value !== 'object') throw new Error('房间记录格式不正确')
+  const room = value as Record<string, unknown>
+  if (
+    typeof room.code !== 'string' || !isValidShortCode(room.code) ||
+    room.code !== room.code.toUpperCase() || room.name !== room.code ||
+    typeof room.title !== 'string' || room.title.length > 80 ||
+    !timestamp(room.createdAt) || !timestamp(room.updatedAt) ||
+    !nullableTimestamp(room.idleSince) || !nullableTimestamp(room.closedAt) ||
+    !digest(room.passwordHash) || !digest(room.ownerHash) ||
+    typeof room.closed !== 'boolean' ||
+    (room.closed && room.closedAt === null) || (!room.closed && room.closedAt !== null)
+  ) throw new Error('房间记录格式不正确')
+
+  return {
+    code: room.code,
+    name: room.code,
+    title: room.title,
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+    idleSince: room.idleSince,
+    passwordHash: room.passwordHash,
+    ownerHash: room.ownerHash,
+    closed: room.closed,
+    closedAt: room.closedAt,
+  }
+}
+
+/**
+ * 注册表与 Y.Doc 存在同一数据目录中，但各自独立落盘。
+ * 构造函数不访问文件；只有显式启用持久化才会读写。
+ */
+export class FileRoomStore {
+  readonly filePath: string
+
+  constructor(filePath: string) {
+    this.filePath = resolve(filePath)
+  }
+
+  load(): StoredRoom[] {
+    if (!existsSync(this.filePath)) return []
+    try {
+      const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown>
+      if (!data || data.version !== 1 || !Array.isArray(data.rooms) || data.rooms.length > 500) {
+        throw new Error('房间注册表版本或格式不支持')
+      }
+      const rooms = data.rooms.map(parseRoom)
+      if (new Set(rooms.map((room) => room.code)).size !== rooms.length) {
+        throw new Error('房间注册表包含重复短码')
+      }
+      return rooms
+    } catch (cause) {
+      throw new RoomPersistenceError('无法读取房间注册表；请保留原文件并检查数据目录', { cause })
+    }
+  }
+
+  save(rooms: Iterable<RoomRecord>): void {
+    const tempPath = `${this.filePath}.${randomUUID()}.tmp`
+    let fd: number | undefined
+    try {
+      // 显式选字段，在线人数和未来新增的连接状态不得被写入文件。
+      const entries: StoredRoom[] = [...rooms].map(({ users: _users, ...room }) => parseRoom(room))
+      mkdirSync(dirname(this.filePath), { recursive: true })
+      fd = openSync(tempPath, 'wx', 0o600)
+      writeFileSync(fd, JSON.stringify({ version: 1, rooms: entries }) + '\n', 'utf8')
+      fsyncSync(fd)
+      closeSync(fd)
+      fd = undefined
+      // 同目录替换：写完并刷盘后才覆盖旧版本，失败时保留原注册表。
+      renameSync(tempPath, this.filePath)
+    } catch (cause) {
+      throw new RoomPersistenceError('无法保存房间注册表；请检查数据目录是否可写', { cause })
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd) } catch { /* 保留原来的持久化错误 */ }
+      }
+      try { unlinkSync(tempPath) } catch { /* 成功替换后临时文件已不存在 */ }
+    }
+  }
+
+  /** 避开已回收/旧版本留下的文档，防止短码复用时恢复旧内容。 */
+  hasDocument(code: string): boolean {
+    return existsSync(join(dirname(this.filePath), `${encodeURIComponent(code)}.ydoc`))
+  }
+
+  orphanedDocuments(knownCodes: Set<string>): number {
+    const dir = dirname(this.filePath)
+    if (!existsSync(dir)) return 0
+    return readdirSync(dir).filter((name) => {
+      if (!name.endsWith('.ydoc')) return false
+      try { return !knownCodes.has(decodeURIComponent(name.slice(0, -5))) } catch { return true }
+    }).length
+  }
+}

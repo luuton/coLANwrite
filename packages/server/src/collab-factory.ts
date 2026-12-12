@@ -23,11 +23,8 @@ const require = createRequire(import.meta.url)
 const { Server } = require('@hocuspocus/server') as typeof import('@hocuspocus/server')
 const Y = require('yjs') as typeof import('yjs')
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = join(HERE, '..', 'data')
+import { join } from 'node:path'
+import { DATA_DIR } from './data-dir.ts'
 
 export interface CollabOptions {
   /** Hocuspocus 监听的内部端口（只绑 127.0.0.1，对外由 TLS 服务暴露） */
@@ -76,6 +73,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     port: opts.internalPort ?? 0,
     address: '127.0.0.1',
     quiet: true,
+    // 由启动脚本统一关闭整套服务，避免内部服务收到同一信号后提前退出进程。
+    stopOnSignals: false,
     // 落盘节流：100ms 内的多次修改合并写一次，最多拖 500ms
     debounce: 100,
     maxDebounce: 500,
@@ -181,6 +180,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       instance.httpServer.emit('upgrade', req, socket, head)
     },
     async destroy(): Promise<void> {
+      // Hocuspocus 只断开逻辑文档，复用它们的 WebSocket 也需主动关闭。
+      for (const doc of instance.hocuspocus.documents.values()) {
+        for (const conn of doc.getConnections()) conn.webSocket.close(1001, '服务关闭')
+      }
       await instance.destroy()
     },
     /** 供 API 层直接查询某文档的实时连接数 */
