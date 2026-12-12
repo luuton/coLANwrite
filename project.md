@@ -44,6 +44,8 @@
 | ⏳ 待验证 | Word/WPS 桥接（F13） | 非主线，暂不投入 |
 | ✅ 可行 | 在线收集表（F14） | Y.Array<Y.Map> 实测：1000 行 146KB，单格改 43B，20 人 18ms 同步 |
 | ⚠️ 需服务端裁决 | 选课系统（F15） | **CRDT 无法保证名额**，实测并发会超额，必须服务端权威裁决，见 §4.5.2 |
+| ✅ 可行 | 服务能力声明（F16） | 新增 `GET /api/info`，返回版本、协议与能力；旧客户端忽略即可 |
+| ✅ 可行 | 文档导出（F17） | 编辑器侧读取 ProseMirror JSON/HTML，生成 MD / HTML / PDF |
 
 ### 0.3 必须先接受的架构级结论
 
@@ -1088,6 +1090,44 @@ new WebrtcProvider(room, doc, {
   - 离线不能直接占名额。允许离线填写"意向"（走 CRDT），联网后提交正式请求。
   - 多实例部署时内存态会失效，必须换 Redis 原子操作或数据库行锁。
   - 客户端乐观展示必须可回滚，否则失败提示与界面不一致。
+
+#### F16 服务能力声明
+
+- **做什么**：让服务端明确声明"我是谁、提供哪些能力、协议版本是多少"，供前端、部署检查与第三方工具发现。
+- **在哪做**：`packages/server/src/http-api.ts`，可选 `/.well-known/colanwrite.json` 别名。
+- **怎么做**：
+  1. `GET /api/info` 无需鉴权，返回固定结构，不包含在线人数、磁盘路径、令牌等敏感信息。
+  2. 字段至少包含：`service`、`protocol`、`version`、`capabilities`（collab / signaling / rooms / password / readonly / export）、`endpoints`。
+  3. 旧服务端没有该接口时，客户端收到 404 后按"基础能力"降级。
+  4. UDP 通告可附加 `protocol` 与能力摘要，便于 `npm run discover` 显示版本。
+  5. `/api/health` 保持最小响应，避免监控探针依赖能力字段。
+- **验收**：
+  - `curl /api/info` 返回稳定 JSON，重启后 `version` 不变、能力与启动模式一致。
+  - 以 `--no-static` 启动时，能力中明确标记 `static: false`。
+  - 日志与响应中不出现管理令牌、口令、数据目录。
+- **坑**：能力声明只能描述"服务端支持什么"，不能作为安全边界；真正的写权限仍由 Hocuspocus 鉴权强制。
+
+#### F17 文档导出
+
+- **做什么**：把当前房间正文导出为 Markdown、HTML 或 PDF，供提交作业、归档与打印。
+- **在哪做**：`packages/client/src/export/`（C 线），读取 TipTap 编辑器与 Y.Doc，不改协议。
+- **分阶段**：
+  1. P1：Markdown、HTML、打印 / PDF。纯客户端，不经过服务端。
+  2. P2：docx 导出（与 F13 的导入桥接共用转换库）、大文档服务端导出。
+- **怎么做**：
+  1. Markdown：遍历 ProseMirror JSON，映射标题、列表、引用、代码块、表格、任务项、链接。
+  2. HTML：取 `editor.getHTML()`，内联一份最小打印样式，避免依赖页面 CSS。
+  3. PDF：独立打印样式表 + `window.print()`；分页避免截断表格行。
+  4. 文件名：`房间标题-短码-YYYYMMDD.ext`，清理路径分隔符。
+  5. 观察者可以导出；历史回放只导出当前快照，不导出"回放视图"。
+- **验收**：
+  - 标题、列表、代码块、表格、任务项、链接往返可读。
+  - 中文与 emoji 不乱码；HTML 导出不包含脚本，避免 XSS。
+  - 3000 字以上文档导出不阻塞主线程超过 200ms（可放到 `requestIdleCallback`）。
+- **坑**：
+  - 不要用 `innerHTML` 直接拼未转义内容。
+  - 任务项与表格是 TipTap 扩展节点，Markdown 映射需要显式处理。
+  - 导出期间不要修改 Y.Doc；只读快照，避免把导出操作记进历史。
 
 ---
 

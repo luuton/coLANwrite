@@ -19,6 +19,11 @@
 
 排期时从那里挑，勾选后把进度写回对应 stream 文档。
 
+当前已排入计划的两项：
+
+- **文档导出（F17）**：Markdown / HTML / 打印 PDF，纯客户端，C 线，详见 editor-features.md
+- **服务能力声明（F16）**：`GET /api/info` 与 UDP 版本/能力通告，B 线，详见 stream-b-transport.md
+
 ## 依赖关系
 
 ```
