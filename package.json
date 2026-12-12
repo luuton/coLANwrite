@@ -16,6 +16,7 @@
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
     "discover": "node --experimental-strip-types scripts/discover.ts",
     "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
+    "test:editor": "node --experimental-strip-types scripts/check-editor.ts",
     "build": "npm run build:client",
     "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts packages/client/test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/client/tsconfig.json",

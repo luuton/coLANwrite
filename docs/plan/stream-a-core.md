@@ -69,6 +69,7 @@ export function createProvider(
 - [x] 在线用户读取与颜色派生（`awareness.ts`）
 - [x] `useCollab` 会话生命周期（IndexedDB → provider → 编辑器顺序）
 - [x] TipTap 协作编辑器与工具栏（含撤销重做）
+- [x] 表格插入与结构编辑、链接设置与移除、嵌套任务列表
 - [x] 远程光标（v3 的 `collaboration-carets__caret`）
 - [x] 断网即时反馈（监听 `online`/`offline` 事件）
 - [x] 单人 / 多标签 / 跨浏览器三种场景的状态判定
@@ -131,6 +132,8 @@ npm run build:client
 ---
 
 ## 7. 进度日志
+
+2026-12-13 · 第二阶段接入表格、超链接与嵌套任务列表，补充协作及观察者回归。涉及 C 线的工具栏、表格与任务样式在本次一并调整，协同接口保持原结构。· LH
 
 > 追加记录，不要删除历史。格式：`日期 · 内容 · 作者`
 

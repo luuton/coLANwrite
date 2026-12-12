@@ -378,6 +378,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .tool-btn.is-active { background: #eff6ff; color: var(--primary); border-color: #bfdbfe; font-weight: 600; }
 
 .toolbar-sep { width: 1px; height: 18px; background: var(--border); margin: 0 5px; }
+.table-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; flex-basis: 100%; border-top: 1px solid var(--border); padding-top: 5px; }
+.table-tools-label { font-size: 0.75rem; color: var(--text-muted); margin-right: 5px; }
+.tool-btn:disabled { cursor: not-allowed; opacity: 0.45; }
+.link-field { display: block; font-size: 0.8125rem; }
+.link-field .dialog-input { margin-top: 8px; }
 
 .editor-scroll { flex: 1; overflow-y: auto; padding: 21px 34px; position: relative; }
 
@@ -432,6 +437,28 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .colanwrite-editor pre code { background: none; padding: 0; font-size: inherit; }
 
 .colanwrite-editor hr { border: none; border-top: 1px solid var(--border); margin: 1.5em 0; }
+
+.colanwrite-editor a { color: var(--primary); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.colanwrite-editor[contenteditable="true"] a { cursor: text; }
+.colanwrite-editor .tableWrapper { overflow-x: auto; margin: 13px 0; max-width: 100%; }
+.colanwrite-editor table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0; }
+.colanwrite-editor td,
+.colanwrite-editor th { min-width: 85px; border: 1px solid var(--border-strong); padding: 8px; vertical-align: top; position: relative; overflow-wrap: anywhere; }
+.colanwrite-editor th { background: #f1f5f9; font-weight: 600; }
+.colanwrite-editor td > p,
+.colanwrite-editor th > p { margin: 0; min-height: 1.75em; }
+.colanwrite-editor .selectedCell::after { content: ''; position: absolute; inset: 0; background: #3b82f626; pointer-events: none; z-index: 1; }
+.colanwrite-editor .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: var(--primary); pointer-events: none; z-index: 2; }
+.colanwrite-editor.resize-cursor { cursor: col-resize; }
+.colanwrite-editor ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+.colanwrite-editor li[data-checked] { display: flex; align-items: flex-start; gap: 8px; }
+.colanwrite-editor li[data-checked] > label { flex: 0 0 auto; padding-top: 2px; user-select: none; }
+.colanwrite-editor li[data-checked] > div { flex: 1; min-width: 0; }
+.colanwrite-editor li[data-checked] > div > p { margin: 0; }
+.colanwrite-editor li[data-checked] > div > ul { margin: 5px 0; padding-left: 21px; }
+.colanwrite-editor li[data-checked] input { accent-color: var(--primary); width: 16px; height: 16px; cursor: pointer; }
+.colanwrite-editor li[data-checked] input:disabled { cursor: not-allowed; }
+.colanwrite-editor li[data-checked="true"] > div > p { color: var(--text-muted); text-decoration: line-through; }
 
 .editor-readonly-banner {
   padding: 8px 13px;

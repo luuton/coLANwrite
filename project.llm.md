@@ -94,6 +94,8 @@ StarterKit.configure({ undoRedo: false })   // 1. 必须关，否则与 Yjs 撤�
 
 ---
 
+编辑器基础扩展统一由 `packages/client/src/editor/extensions.ts` 创建。TableKit 提供表格节点，TaskItem 启用嵌套任务，Link 配置沿用 StarterKit，避免重复注册。工具栏订阅选区变化，读写状态以 EditorPane 的权限参数为准，命令执行时再次核对 editor.isEditable。更新这些文档结构后，参与协作的页面需要一并构建和刷新。第二阶段的浏览器回归为 `npm run test:editor`。
+
 ## 3. 目录职责
 
 ```

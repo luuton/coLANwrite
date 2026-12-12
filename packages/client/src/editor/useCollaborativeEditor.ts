@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import * as Y from 'yjs'
 import { useEditor, type Editor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
 import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import type { CollabProvider, PeerInfo } from '@colanwrite/shared'
+import { createEditorExtensions } from './extensions.ts'
 
 export interface UseEditorOptions {
   doc: Y.Doc | null
@@ -29,24 +29,23 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
   const readOnly = provider?.access === 'readonly'
   const effectiveEditable = editable && !readOnly
   const [remoteCursors, setRemoteCursors] = useState(0)
+  const extensions = createEditorExtensions()
+  if (doc && provider) {
+    extensions.push(
+      Collaboration.configure({ document: doc }),
+      CollaborationCaret.configure({
+        provider,
+        // CollaborationCaret 会替换整个 awareness.user，需同时保留观察者标记。
+        user: { name: user.name, color: user.color, readOnly: user.readOnly },
+      }),
+    )
+  }
 
   const editor = useEditor(
     {
       // doc/provider 就绪前不渲染内容，避免出现两个编辑器实例
       editable: effectiveEditable,
-      extensions: doc && provider
-        ? [
-            StarterKit.configure({
-              undoRedo: false, // 交给 Yjs 管理撤销栈
-            }),
-            Collaboration.configure({ document: doc }),
-            CollaborationCaret.configure({
-              provider,
-              // CollaborationCaret 会替换整个 awareness.user，需同时保留观察者标记。
-              user: { name: user.name, color: user.color, readOnly: user.readOnly },
-            }),
-          ]
-        : [StarterKit.configure({ undoRedo: false })],
+      extensions,
       editorProps: {
         attributes: {
           class: 'colanwrite-editor',
@@ -59,7 +58,12 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
   )
 
   useEffect(() => {
-    if (editor) editor.setEditable(effectiveEditable)
+    if (!editor || editor.isDestroyed) return
+    editor.setEditable(effectiveEditable)
+    // 权限切换不会重建任务节点，需要同时更新已有的复选框。
+    for (const checkbox of editor.view.dom.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) {
+      checkbox.disabled = !effectiveEditable
+    }
   }, [editor, effectiveEditable])
 
   // 统计远程光标数量，用于界面提示（不参与实际渲染）
