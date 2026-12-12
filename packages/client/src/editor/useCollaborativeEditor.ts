@@ -26,12 +26,14 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
   remoteCursors: number
 } {
   const { doc, provider, user, editable } = opts
+  const readOnly = provider?.access === 'readonly'
+  const effectiveEditable = editable && !readOnly
   const [remoteCursors, setRemoteCursors] = useState(0)
 
   const editor = useEditor(
     {
       // doc/provider 就绪前不渲染内容，避免出现两个编辑器实例
-      editable,
+      editable: effectiveEditable,
       extensions: doc && provider
         ? [
             StarterKit.configure({
@@ -56,8 +58,8 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
   )
 
   useEffect(() => {
-    if (editor) editor.setEditable(editable)
-  }, [editor, editable])
+    if (editor) editor.setEditable(effectiveEditable)
+  }, [editor, effectiveEditable])
 
   // 统计远程光标数量，用于界面提示（不参与实际渲染）
   useEffect(() => {

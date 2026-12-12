@@ -6,6 +6,7 @@ import {
   timingSafeEqual,
   verifyRoomPassword,
   parseToken,
+  buildToken,
   MIN_PASSWORD_LENGTH,
 } from '../src/roomAuth.ts'
 
@@ -70,4 +71,11 @@ test('parseToken 解析只读标记', () => {
 test('parseToken 不会把含冒号的普通口令误判为只读', () => {
   // 只有以 "ro:" 开头才算只读
   assert.deepEqual(parseToken('ab:cd'), { password: 'ab:cd', readOnly: false })
+})
+
+test('buildToken 与 parseToken 往返', () => {
+  assert.deepEqual(parseToken(buildToken('secret123', true)), { password: 'secret123', readOnly: true })
+  assert.deepEqual(parseToken(buildToken('secret123', false)), { password: 'secret123', readOnly: false })
+  assert.deepEqual(parseToken(buildToken(undefined, true)), { password: '', readOnly: true })
+  assert.deepEqual(parseToken(buildToken(undefined)), { password: '', readOnly: false })
 })

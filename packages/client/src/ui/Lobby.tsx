@@ -11,7 +11,7 @@ import { resolveBackend } from '@colanwrite/shared'
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string, password?: string) => void
+  onEnterRoom: (code: string, password?: string, readOnly?: boolean) => void
 }
 
 /** 首页：选择或创建房间。对应文档 §5.4 的方案 A（房间列表 + 手动短码）。 */
@@ -23,6 +23,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [password, setPassword] = useState('')
+  const [observeOnly, setObserveOnly] = useState(false)
   const passwordRef = useRef<HTMLInputElement>(null)
   const [roomNeedsPassword, setRoomNeedsPassword] = useState(false)
   const dialog = useDialog()
@@ -108,7 +109,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-      onEnterRoom(room.code, password.trim() || undefined)
+      onEnterRoom(room.code, password.trim() || undefined, observeOnly)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -136,7 +137,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
     setError(null)
 
     if (!serverOk) {
-      onEnterRoom(normalized, password.trim() || undefined)
+      onEnterRoom(normalized, password.trim() || undefined, observeOnly)
       return
     }
 
@@ -160,8 +161,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
       return
     }
     setRoomNeedsPassword(false)
-    onEnterRoom(normalized, password.trim() || undefined)
-  }, [serverOk, password, onEnterRoom, nameInvalid])
+    onEnterRoom(normalized, password.trim() || undefined, observeOnly)
+  }, [serverOk, password, onEnterRoom, nameInvalid, observeOnly])
 
   const handleJoin = async (): Promise<void> => {
     await enterWithCheck(code)
@@ -237,6 +238,19 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
         {roomNeedsPassword && (
           <p className="lobby-hint">房间设了口令，请输入后点「加入」。</p>
         )}
+        <label className="observe-toggle">
+          <input
+            type="checkbox"
+            checked={observeOnly}
+            onChange={(e) => setObserveOnly(e.target.checked)}
+          />
+          <span>以观察者身份加入</span>
+        </label>
+        <p className="lobby-hint">
+          {observeOnly
+            ? '观察者可查看内容与他人光标，但不能编辑或参与修改。'
+            : '仍需填写房间代码；有口令的房间还要填写口令。'}
+        </p>
 
         <div className="lobby-divider"><span>或</span></div>
 

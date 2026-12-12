@@ -19,6 +19,8 @@ export interface CollabSession {
   doc: Y.Doc | null
   provider: CollabProvider | null
   status: CollabStatus
+  /** 本次会话请求的权限；ws 模式的最终权限以 status.access 为准 */
+  access: 'read-write' | 'readonly'
   /** IndexedDB 是否已加载完本地数据（与网络同步是两件事） */
   persistence: PersistencePhase
   /** 最近一次编辑产生的 CRDT update 字节数 */
@@ -36,13 +38,15 @@ export interface CollabSession {
   backend: ResolvedBackend | null
 }
 
-const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [] }
+const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [], access: 'read-write' }
 
 export interface UseCollabOptions {
   mode: CollabMode
   room: string
   userName: string
   password?: string
+  /** 以观察者身份加入：编辑器只读；ws 模式还由服务端拒绝写入 */
+  readOnly?: boolean
   /** 关闭后不创建 provider（用于只读预览或调试） */
   enabled?: boolean
 }
@@ -54,7 +58,7 @@ export interface UseCollabOptions {
  * 否则首屏会空白等待网络，断网时也不会有本地内容。
  */
 export function useCollab(opts: UseCollabOptions): CollabSession {
-  const { mode, room, userName, password, enabled = true } = opts
+  const { mode, room, userName, password, readOnly = false, enabled = true } = opts
 
   const [status, setStatus] = useState<CollabStatus>(EMPTY_STATUS)
   const [persistence, setPersistence] = useState<PersistencePhase>('idle')
@@ -135,6 +139,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       serverUrl: `${resolved.wsOrigin}/collab`,
       signalingUrl: `${resolved.wsOrigin}/signaling`,
       password,
+      readOnly,
     })
 
     const offStatus = provider.on('status', (s) => {
@@ -156,7 +161,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       doc.destroy()
       sessionRef.current = null
     }
-  }, [enabled, mode, room, userName, password])
+  }, [enabled, mode, room, userName, password, readOnly])
 
   const reconnect = useCallback(() => {
     sessionRef.current?.provider.reconnect()
@@ -167,10 +172,12 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     setHistorySize(0)
   }, [])
 
+  const actualAccess = status.access
   return {
     doc: identity?.doc ?? null,
     provider: identity?.provider ?? null,
     status,
+    access: actualAccess,
     persistence,
     lastUpdateBytes,
     totalUpdateBytes,

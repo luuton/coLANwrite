@@ -100,3 +100,9 @@ export function parseToken(token: string): ParsedToken {
   }
   return { password: t, readOnly: false }
 }
+
+/** 组装普通或只读 token，供 provider 与界面复用 */
+export function buildToken(password: string | undefined, readOnly = false): string {
+  const p = password ?? ''
+  return readOnly ? `ro:${p}` : p
+}

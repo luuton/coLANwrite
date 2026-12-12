@@ -3,11 +3,12 @@ import { normalizeShortCode } from '@colanwrite/shared'
 
 interface RoomBarProps {
   room: string | null
-  onJoin: (code: string) => void
+  readOnly?: boolean
+  onJoin: (code: string, password?: string, readOnly?: boolean) => void
   onLeave: () => void
 }
 
-export function RoomBar({ room, onJoin, onLeave }: RoomBarProps) {
+export function RoomBar({ room, readOnly = false, onJoin, onLeave }: RoomBarProps) {
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -30,6 +31,7 @@ export function RoomBar({ room, onJoin, onLeave }: RoomBarProps) {
       <div className="room-bar is-joined">
         <span className="room-label">房间</span>
         <code className="room-code">{room}</code>
+        {readOnly && <span className="readonly-chip">观察者</span>}
         <button type="button" className="btn-ghost" onClick={onLeave}>
           离开
         </button>

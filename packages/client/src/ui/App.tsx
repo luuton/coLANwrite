@@ -53,6 +53,10 @@ export function App() {
   const [room, setRoom] = useState<string | null>(readInitialRoom)
   // 房间口令只存在内存里，不写 localStorage——避免明文落盘
   const [roomPassword, setRoomPassword] = useState<string | undefined>(undefined)
+  const [observeOnly, setObserveOnly] = useState<boolean>(() => {
+    const v = new URLSearchParams(location.search).get('observe')
+    return v === '1' || v === 'true'
+  })
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
 
   const collab = useCollab({
@@ -60,16 +64,18 @@ export function App() {
     room: room ?? '',
     userName: effectiveName,
     password: roomPassword,
+    readOnly: observeOnly,
     enabled: room !== null,
   })
 
   const self = useMemo(
-    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor }),
-    [collab.doc, effectiveName, userColor]
+    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: collab.access === 'readonly' }),
+    [collab.doc, effectiveName, userColor, collab.access]
   )
 
   // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
   const [replaying, setReplaying] = useState(false)
+  const isReadOnly = collab.access === 'readonly'
 
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
@@ -84,18 +90,22 @@ export function App() {
     if (room) url.searchParams.set('room', room)
     else url.searchParams.delete('room')
     url.searchParams.set('mode', mode)
+    if (observeOnly) url.searchParams.set('observe', '1')
+    else url.searchParams.delete('observe')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode])
+  }, [room, mode, observeOnly])
 
-  const enterRoom = useCallback((code: string, password?: string) => {
+  const enterRoom = useCallback((code: string, password?: string, readOnly?: boolean) => {
     setRoom(code)
     setRoomPassword(password)
+    setObserveOnly(readOnly === true)
   }, [])
 
   const leaveRoom = useCallback(() => {
     setRoom(null)
     setRoomPassword(undefined)
+    setObserveOnly(false)
   }, [])
 
   // 极简路由：/admin 显示后端管理面板
@@ -123,7 +133,7 @@ export function App() {
       <header className="app-header">
         <div className="app-header-left">
           <h1 className="app-title">coLANwrite</h1>
-          <RoomBar room={room} onJoin={enterRoom} onLeave={leaveRoom} />
+          <RoomBar room={room} readOnly={isReadOnly} onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={setMode} />
@@ -141,9 +151,9 @@ export function App() {
       <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom} />
 
       <main className="app-main">
-        <EditorPane editor={editor} editable={!replaying} loading={loading} />
+        <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
         <aside className="app-sidebar">
-          <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} />
+          <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} selfReadOnly={isReadOnly} />
           <BackendPanel backend={collab.backend} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}

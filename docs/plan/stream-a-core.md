@@ -74,10 +74,10 @@ export function createProvider(
 - [x] 单人 / 多标签 / 跨浏览器三种场景的状态判定
 - [x] **版本历史回放**：`HistoryRecorder` + 时间轴面板，回放时自动切只读
 - [x] **后端地址解析**（`shared/backend.ts`）：支持静态站与后端分离部署
+- [x] **只读观察者**：`CreateProviderOptions.readOnly`、`buildToken()`、`CollabStatus.access`；编辑器在 provider 权限或回放期间强制只读
 
 ## 4. 待办
 
-- [ ] **只读模式前端入口**：服务端已有 `isReadOnly` 钩子，需在 `useCollab` 暴露
 - [ ] 抽象层支持 `password`（P2P 房间口令），需 C 线提供设置界面
 - [ ] 大文档性能：超 3000 行时的虚拟化与分片策略
 
@@ -141,3 +141,4 @@ npm run build:client
 - `2026-11 · [契约变更] 新增 shared/backend.ts：后端地址解析（?server= > 本地存储 > 同源），
   useCollab 暴露 backend 字段；API 客户端改用解析后的 origin。
   影响 C 线：界面可用 `collab.backend` 展示当前地址。` · feature
+- `2026-11 · [契约变更] 只读观察者：CreateProviderOptions.readOnly、buildToken、CollabStatus.access；编辑器最终以 provider.access 强制只读。P2P 仅客户端只读，ws 由服务端拒绝写入。` · feature

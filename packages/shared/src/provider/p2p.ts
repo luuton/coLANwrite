@@ -28,6 +28,7 @@ export class P2pProvider extends BaseProvider {
     }
     this.doc = doc
     this.opts = opts
+    this.access = opts.readOnly ? 'readonly' : 'read-write'
     this.provider = this.build()
     // y-webrtc 总是创建 awareness，但类型上允许 undefined，这里做运行时兜底
     const aw = this.provider.awareness
@@ -52,6 +53,7 @@ export class P2pProvider extends BaseProvider {
     provider.awareness.setLocalStateField('user', {
       name: this.opts.user.name,
       color: this.opts.user.color,
+      readOnly: this.access === 'readonly',
     })
 
     /**

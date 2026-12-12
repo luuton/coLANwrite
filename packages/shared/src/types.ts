@@ -12,6 +12,8 @@ export interface PeerInfo {
   clientId: number
   name: string
   color: string
+  /** 是否为观察者；旧客户端未发送该字段时默认为 false */
+  readOnly: boolean
 }
 
 /**
@@ -38,6 +40,8 @@ export interface CollabStatus {
   synced: boolean
   /** 其他在线协作者，不含自己 */
   peers: PeerInfo[]
+  /** 当前连接权限。ws 模式以服务端认证结果为准；p2p 模式为请求的权限 */
+  access: 'read-write' | 'readonly'
 }
 
 export type StatusListener = (status: CollabStatus) => void
@@ -48,6 +52,7 @@ export type Unsubscribe = () => void
 /** 全项目唯一的协作入口。UI 层只依赖这个接口，不直接碰底层 provider */
 export interface CollabProvider {
   readonly mode: CollabMode
+  readonly access: 'read-write' | 'readonly'
   readonly awareness: Awareness
   readonly status: CollabStatus
 
@@ -80,4 +85,10 @@ export interface CreateProviderOptions {
    * - p2p 模式：用作端到端加密密钥，需 HTTPS
    */
   password?: string
+  /**
+   * 是否以观察者加入。ws 模式最终权限以服务端认证 scope 为准；
+   * p2p 没有中心服务端，只能通过客户端只读与 awareness 标记约束，
+   * 不能提供密码学上的强制只读。
+   */
+  readOnly?: boolean
 }

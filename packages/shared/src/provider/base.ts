@@ -18,6 +18,12 @@ export abstract class BaseProvider implements CollabProvider {
   abstract readonly mode: CollabMode
   abstract readonly awareness: Awareness
 
+  /**
+   * 当前权限。子类可根据服务端实际授权更新；
+   * p2p 没有中心授权方，只能反映请求权限。
+   */
+  access: 'read-write' | 'readonly' = 'read-write'
+
   protected phase: CollabPhase = 'connecting'
   protected synced = false
 
@@ -30,7 +36,15 @@ export abstract class BaseProvider implements CollabProvider {
       phase: this.phase,
       synced: this.synced,
       peers: readPeers(this.awareness, this.selfClientId()),
+      access: this.access,
     }
+  }
+
+  /** 更新权限并通知 UI；仅状态变化时触发 */
+  protected setAccess(access: 'read-write' | 'readonly'): void {
+    if (this.destroyed || this.access === access) return
+    this.access = access
+    this.emitStatus()
   }
 
   /** 自身 clientId，用于从 peers 中排除自己 */

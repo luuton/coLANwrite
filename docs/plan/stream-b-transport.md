@@ -73,6 +73,7 @@ interface RoomSummary {
 - [x] 启动自检（端口占用 / 缺证书 / 缺构建，给可操作提示）
 - [x] `stop` 脚本（支持多端口）
 - [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
+- [x] **只读观察者强制执行**：在 `connectionConfig.readOnly` 上写入权限；ws 实测 `ro:` scope 为 `readonly`，同步写入不落库。注意当前 Hocuspocus 版本不能只返回 `{ readOnly: true }`
 
 ## 4. 跨源部署支持（B 线相关）
 
@@ -93,7 +94,6 @@ interface RoomSummary {
 
 - [ ] **UDP 通告的客户端接收**：服务端在广播，但没有任何接收实现，
       目前等于白做。需要提供 `lan-scan` 工具或前端接入方式
-- [ ] **权限体系**：`isReadOnly` 钩子已存在，但 token 解析逻辑是占位
 - [ ] **多实例部署**：当前房间注册表是内存态，多进程需换 Redis
 - [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
 - [ ] 优雅退出（确保 `onStoreDocument` 全部落盘）
@@ -159,3 +159,4 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - `2026-11 · 连接即自动注册房间，直接通过 URL 进入的房间也会出现在列表` · bugfix
 - `2026-11 · [配合契约变更] 确认跨源部署下 CORS 已满足；
   记录"鉴权接入时需改为 Origin 白名单"的待办` · docs
+- `2026-11 · 修复只读权限未生效：直接写入 connectionConfig.readOnly；实测 ro 用户写入不落库` · bugfix

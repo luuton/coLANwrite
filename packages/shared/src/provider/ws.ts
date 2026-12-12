@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
 import { HocuspocusProvider } from '@hocuspocus/provider'
-import type { CollabMode } from '../types.ts'
-import type { CreateProviderOptions } from '../types.ts'
+import type { CollabMode, CreateProviderOptions } from '../types.ts'
 import { BaseProvider } from './base.ts'
+import { buildToken } from '../roomAuth.ts'
 
 /**
  * ws 模式适配器：经 Hocuspocus 服务器中转（星型）。
@@ -27,6 +27,7 @@ export class WsProvider extends BaseProvider {
     }
     this.doc = doc
     this.opts = opts
+    this.access = opts.readOnly ? 'readonly' : 'read-write'
     this.provider = this.build()
     const aw = this.provider.awareness
     if (!aw) {
@@ -45,7 +46,11 @@ export class WsProvider extends BaseProvider {
       document: this.doc,
       // 房间口令通过 token 传给服务端，格式见 shared/roomAuth.ts：
       //   "口令" 或 "ro:口令"（只读）。公开房间传空串。
-      token: this.opts.password ?? '',
+      token: buildToken(this.opts.password ?? '', this.opts.readOnly === true),
+      onAuthenticated: ({ scope }) => {
+        if (this.isDestroyed()) return
+        this.setAccess(scope === 'readonly' ? 'readonly' : 'read-write')
+      },
       onStatus: ({ status }) => {
         if (this.isDestroyed()) return
         if (status === 'connected') {
@@ -74,6 +79,7 @@ export class WsProvider extends BaseProvider {
       aw.setLocalStateField('user', {
         name: this.opts.user.name,
         color: this.opts.user.color,
+        readOnly: this.access === 'readonly',
       })
       aw.on('change', () => this.onAwarenessChanged())
     }

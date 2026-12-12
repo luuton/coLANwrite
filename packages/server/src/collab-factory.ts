@@ -121,7 +121,7 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      *
      * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
      */
-    async onAuthenticate({ documentName, token, request }) {
+    async onAuthenticate({ documentName, token, request, connectionConfig }) {
       const { password, readOnly } = parseToken(token ?? '')
 
       // 客户端 IP。
@@ -159,11 +159,11 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       }
       authThrottle.recordSuccess(ip, documentName)
 
-      // 3) 只读标记优先于旧的 isReadOnly 钩子
-      if (readOnly) return { readOnly: true }
-      if (opts.isReadOnly?.(documentName, token)) {
-        return { readOnly: true }
-      }
+      // 3) 在同一 connectionConfig 上显式写入权限。
+      // Hocuspocus 不会把 onAuthenticate 的返回值合并到 connectionConfig；
+      // 只 return { readOnly: true } 会继续以 read-write 建立连接（实测确认）。
+      const effectiveReadOnly = readOnly || (opts.isReadOnly?.(documentName, token) ?? false)
+      connectionConfig.readOnly = effectiveReadOnly
       return {}
     },
   })
