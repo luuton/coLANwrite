@@ -195,6 +195,7 @@ export function App() {
       </header>
 
       <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom}
+        serverOrigin={collab.backend?.origin}
         onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
 
       <main className="app-main">

@@ -8,35 +8,21 @@ echo   coLANwrite launcher
 echo ==========================================
 echo.
 
-if not exist "node_modules" (
-  echo [1/4] Installing dependencies...
-  call npm install
-  if errorlevel 1 goto fail
-) else (
-  echo [1/4] Dependencies OK
-)
+call "%~dp0rebuild.cmd" --no-pause
+if errorlevel 1 goto fail
 
 if not exist "packages\server\certs\cert.pem" (
-  echo [2/4] Generating TLS certificate...
+  echo Generating TLS certificate...
   call npm run cert
   if errorlevel 1 goto fail
   echo.
   echo   To remove the browser warning, run once:
   echo   certutil -user -addstore Root "packages\server\certs\cert.pem"
 ) else (
-  echo [2/4] Certificate OK
+  echo Certificate OK
 )
 
-if not exist "packages\client\dist\index.html" (
-  echo [3/4] Building frontend...
-  call npm run build:client
-  if errorlevel 1 goto fail
-) else (
-  echo [3/4] Frontend already built
-)
-
-echo [4/4] Freeing port and starting...
-call npm run stop >nul 2>&1
+echo Starting server...
 
 echo.
 if /i "%~1"=="p2p" (
@@ -46,14 +32,11 @@ if /i "%~1"=="p2p" (
   echo   Mode: B - Full server ^(recommended^)
   call npm run dev:full
 )
-
-goto end
+if errorlevel 1 goto fail
+exit /b 0
 
 :fail
 echo.
 echo [ERROR] Startup failed. See output above.
 pause
 exit /b 1
-
-:end
-endlocal

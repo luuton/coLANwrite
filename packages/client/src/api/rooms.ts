@@ -65,11 +65,15 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** 列出活跃房间。服务端不可用时返回空数组而不是抛错，让首页仍可手动建房间。 */
 export async function listRooms(): Promise<RoomSummary[]> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    const data = await getJson<{ rooms: RoomSummary[] }>('/api/rooms')
+    const data = await getJson<{ rooms: RoomSummary[] }>('/api/rooms', { signal: controller.signal })
     return data.rooms ?? []
   } catch {
     return []
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -104,13 +108,17 @@ export async function checkRoomAccess(code: string): Promise<RoomAccess> {
   }
 }
 
-/** 探测服务端是否可用（方案 B）。方案 A 只有信令时该接口不存在。 */
-export async function checkServer(): Promise<boolean> {
+/** 只验证 HTTP 接口。静态站回退到首页或请求超时，都不能判定服务可用。 */
+export async function checkServer(origin = apiBase()): Promise<boolean> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    await getJson<{ ok: boolean }>('/api/health')
-    return true
+    const res = await fetch(`${origin}/api/health`, { signal: controller.signal, cache: 'no-store' })
+    return res.ok && (await res.json())?.ok === true
   } catch {
     return false
+  } finally {
+    clearTimeout(timer)
   }
 }
 

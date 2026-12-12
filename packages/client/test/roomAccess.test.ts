@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkRoomAccess, rememberRoomProtection, wasRoomProtected } from '../src/api/rooms.ts'
+import { checkRoomAccess, checkServer, rememberRoomProtection, wasRoomProtected } from '../src/api/rooms.ts'
+
+test('连接检测只认指定后端的健康响应，拒绝静态站回退和非成功状态', async t => {
+  const request = t.mock.method(globalThis, 'fetch')
+  const origin = 'https://host.example.test:8443'
+  for (const [response, expected] of [
+    [Response.json({ ok: true }), true],
+    [Response.json({ ok: false }), false],
+    [Response.json({ ok: true }, { status: 503 }), false],
+    [new Response('<html></html>'), false],
+  ] as const) {
+    request.mock.mockImplementationOnce(async () => response)
+    assert.equal(await checkServer(origin), expected)
+  }
+  const [url, init] = request.mock.calls[0]!.arguments
+  assert.equal(url, origin + '/api/health')
+  assert.equal(init?.cache, 'no-store')
+})
+
+test('连接检测在三秒超时后结束', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const request = t.mock.method(globalThis, 'fetch')
+  request.mock.mockImplementationOnce((_url, init) => new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+  }))
+  const pending = checkServer()
+  t.mock.timers.tick(3000)
+  assert.equal(await pending, false)
+})
 
 test('入房预检区分公开房、口令房、已关闭和不存在，保留 JSON 错误对应的状态码', async t => {
   const cases = [

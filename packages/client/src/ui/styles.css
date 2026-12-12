@@ -229,6 +229,18 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .sync-chip.is-synced { background: #dcfce7; color: #15803d; }
 
 .status-hint { font-size: 0.6875rem; color: var(--warning); margin-left: auto; }
+.server-check {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.server-check [role="status"] { flex-basis: 100%; }
+.server-check a { color: var(--text); text-decoration: underline; }
 
 .btn-reconnect {
   margin-left: auto;
