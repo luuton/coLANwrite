@@ -6,6 +6,7 @@
  * 且证书被浏览器信任，否则注册会抛 SecurityError（文档 §5.1 实测）。
  */
 import { registerSW } from 'virtual:pwa-register'
+import { clientLog } from '../log.ts'
 
 export type PwaStatus = 'unsupported' | 'insecure' | 'registered' | 'failed'
 
@@ -60,7 +61,7 @@ export function initPwa(): void {
         emit()
       },
       onOfflineReady() {
-        console.info('[pwa] 离线可用已就绪')
+        clientLog.info('offline-ready')
       },
       onRegisteredSW(_url: string, registration: ServiceWorkerRegistration | undefined) {
         state = { ...state, status: 'registered' }
@@ -70,7 +71,7 @@ export function initPwa(): void {
         }
       },
       onRegisterError(err: unknown) {
-        console.warn('[pwa] 注册失败', err)
+        clientLog.warn('register-failed', err instanceof Error ? err.message : String(err))
         state = { ...state, status: 'failed' }
         emit()
       },
@@ -83,7 +84,7 @@ export function initPwa(): void {
     }
     emit()
   } catch (e) {
-    console.warn('[pwa] 初始化异常', e)
+    clientLog.warn('init-failed', e instanceof Error ? e.message : String(e))
     state = { ...state, status: 'failed' }
     emit()
   }

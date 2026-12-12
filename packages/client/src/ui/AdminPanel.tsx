@@ -5,6 +5,8 @@ import {
   type AdminRoom, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
 import { useDialog } from './Dialog.tsx'
+import { REPO_URL } from './SiteFooter.tsx'
+import { clientLog } from '../log.ts'
 
 /**
  * 后端管理面板（/admin）。
@@ -39,6 +41,7 @@ export function AdminPanel() {
       setAuthed(true)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-refresh-failed', msg)
       if (msg.includes('401')) {
         setAuthed(false)
         setAuthError('令牌无效或已过期（服务重启后随机令牌会变化）')
@@ -62,7 +65,11 @@ export function AdminPanel() {
     const t = tokenInput.trim()
     if (!t) { setAuthError('请输入管理令牌'); return }
     const ok = await verifyAdminToken(t)
-    if (!ok) { setAuthError('令牌无效'); return }
+    if (!ok) {
+      clientLog.warn('admin-login-failed')
+      setAuthError('令牌无效')
+      return
+    }
     setAuthError(null)
     saveAdminToken(t)
     setToken(t)
@@ -91,7 +98,9 @@ export function AdminPanel() {
       await adminCloseRoom(code, token)
       await refresh(token)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-close-failed', msg)
+      setError(msg)
     } finally { setBusy(null) }
   }
 
@@ -108,7 +117,9 @@ export function AdminPanel() {
       await adminRemoveRoom(code, token)
       await refresh(token)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-remove-failed', msg)
+      setError(msg)
     } finally { setBusy(null) }
   }
 
@@ -140,7 +151,9 @@ export function AdminPanel() {
       await adminRenameRoom(code, t, token)
       await refresh(token)
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-rename-failed', msg)
+      setError(msg)
     } finally { setBusy(null) }
   }
 
@@ -157,7 +170,7 @@ export function AdminPanel() {
         <section className="lobby-card">
           <h2>管理令牌</h2>
           <p className="lobby-hint">
-            服务启动时终端会打印令牌；若设置了 ADMIN_TOKEN 环境变量则使用该值。
+            服务启动时会打印令牌；也可以用 <code>ADMIN_TOKEN</code> 环境变量或启动参数 <code>--admin-token</code> 自定义。令牌至少 8 个字符。
           </p>
           <div className="lobby-row">
             <input
@@ -182,6 +195,11 @@ export function AdminPanel() {
       <header className="admin-header">
         <h1>后端管理</h1>
         <div className="admin-actions">
+          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
+            title="GitHub 开源仓库">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+          <span className="admin-version">v{__APP_VERSION__}</span>
           <label className="admin-auto">
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
             自动刷新

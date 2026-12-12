@@ -12,6 +12,9 @@ import {
   type CollabStatus,
   type HistoryEntry,
 } from '@colanwrite/shared'
+import { clientLog } from '../log.ts'
+
+const log = clientLog.child('collab')
 
 export type PersistencePhase = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -19,6 +22,8 @@ export interface CollabSession {
   doc: Y.Doc | null
   provider: CollabProvider | null
   status: CollabStatus
+  /** 本次会话请求的权限；ws 模式的最终权限以 status.access 为准 */
+  access: 'read-write' | 'readonly'
   /** IndexedDB 是否已加载完本地数据（与网络同步是两件事） */
   persistence: PersistencePhase
   /** 最近一次编辑产生的 CRDT update 字节数 */
@@ -36,13 +41,15 @@ export interface CollabSession {
   backend: ResolvedBackend | null
 }
 
-const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [] }
+const EMPTY_STATUS: CollabStatus = { phase: 'connecting', synced: false, peers: [], access: 'read-write' }
 
 export interface UseCollabOptions {
   mode: CollabMode
   room: string
   userName: string
   password?: string
+  /** 以观察者身份加入：编辑器只读；ws 模式还由服务端拒绝写入 */
+  readOnly?: boolean
   /** 关闭后不创建 provider（用于只读预览或调试） */
   enabled?: boolean
 }
@@ -54,7 +61,7 @@ export interface UseCollabOptions {
  * 否则首屏会空白等待网络，断网时也不会有本地内容。
  */
 export function useCollab(opts: UseCollabOptions): CollabSession {
-  const { mode, room, userName, password, enabled = true } = opts
+  const { mode, room, userName, password, readOnly = false, enabled = true } = opts
 
   const [status, setStatus] = useState<CollabStatus>(EMPTY_STATUS)
   const [persistence, setPersistence] = useState<PersistencePhase>('idle')
@@ -68,7 +75,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
   const sessionRef = useRef<{
     doc: Y.Doc
     provider: CollabProvider
-    idb: IndexeddbPersistence
+    idb: IndexeddbPersistence | null
     history: HistoryRecorder
   } | null>(null)
 
@@ -91,17 +98,28 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     const history = new HistoryRecorder({ maxEntries: 5000 })
 
     // 1) 先挂本地持久化，保证离线可用
-    const idb = new IndexeddbPersistence(`colanwrite-${room}`, doc)
     let disposed = false
-    idb.on('synced', () => {
-      if (!disposed) setPersistence('ready')
-    })
-    // 某些环境（隐私模式）下 IndexedDB 不可用，不能让 UI 永远卡在 loading
-    const idbTimeout = window.setTimeout(() => {
-      if (!disposed) {
+    let idb: IndexeddbPersistence | null = null
+    let idbTimeout = 0
+    try {
+      idb = new IndexeddbPersistence(`colanwrite-${room}`, doc)
+      idb.on('synced', () => {
+        if (disposed) return
+        window.clearTimeout(idbTimeout)
+        setPersistence('ready')
+      })
+    } catch (error) {
+      log.error('idb-init-failed', error instanceof Error ? error.message : String(error))
+      setPersistence('error')
+    }
+    // 某些环境（隐私模式、禁用存储）下 IndexedDB 不可用，不能让 UI 永远卡在 loading
+    if (idb) {
+      idbTimeout = window.setTimeout(() => {
+        if (disposed) return
+        log.warn('idb-timeout', room)
         setPersistence((p) => (p === 'loading' ? 'error' : p))
-      }
-    }, 5000)
+      }, 5000)
+    }
 
     // 2) 统计增量传输量，供流量面板展示
     const onUpdate = (update: Uint8Array, origin: unknown) => {
@@ -124,21 +142,40 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
 
     if (!resolved) {
       // 地址非法（例如参数里传了乱七八糟的值），不要静默连到一个错误地址
+      log.warn('backend-invalid', location.origin)
       setPersistence('error')
       return
     }
 
     const color = colorFromString(userName || '匿名')
-    const provider = createProvider(mode, doc, {
-      room,
-      user: { name: userName || '匿名', color },
-      serverUrl: `${resolved.wsOrigin}/collab`,
-      signalingUrl: `${resolved.wsOrigin}/signaling`,
-      password,
-    })
+    let provider: CollabProvider
+    try {
+      provider = createProvider(mode, doc, {
+        room,
+        user: { name: userName || '匿名', color },
+        serverUrl: `${resolved.wsOrigin}/collab`,
+        signalingUrl: `${resolved.wsOrigin}/signaling?announceFirst=1`,
+        password,
+        readOnly,
+      })
+    } catch (error) {
+      log.error(
+        'provider-create-failed',
+        (mode === 'p2p' ? 'p2p: ' : 'ws: ') + (error instanceof Error ? error.message : String(error))
+      )
+      setPersistence('error')
+      doc.off('update', onUpdate)
+      window.clearTimeout(idbTimeout)
+      try { idb?.destroy() } catch { /* 初始化失败时可能已关闭 */ }
+      doc.destroy()
+      return
+    }
 
     const offStatus = provider.on('status', (s) => {
-      if (!disposed) setStatus(s)
+      if (!disposed) {
+        setStatus(s)
+        log.debug('status', s.phase + (s.synced ? ' synced' : ''))
+      }
     })
     setStatus(provider.status)
 
@@ -151,12 +188,16 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       offStatus()
       doc.off('update', onUpdate)
       // 先销毁 provider 再销毁 doc，避免 provider 在销毁期访问已释放的文档
-      try { provider.destroy() } catch { /* 已断开时可能抛错 */ }
-      try { idb.destroy() } catch { /* ignore */ }
+      try { provider.destroy() } catch (error) {
+        log.debug('provider-destroy-failed', error instanceof Error ? error.message : String(error))
+      }
+      try { idb?.destroy() } catch (error) {
+        log.debug('idb-destroy-failed', error instanceof Error ? error.message : String(error))
+      }
       doc.destroy()
       sessionRef.current = null
     }
-  }, [enabled, mode, room, userName, password])
+  }, [enabled, mode, room, userName, password, readOnly])
 
   const reconnect = useCallback(() => {
     sessionRef.current?.provider.reconnect()
@@ -167,10 +208,12 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     setHistorySize(0)
   }, [])
 
+  const actualAccess = status.access
   return {
     doc: identity?.doc ?? null,
     provider: identity?.provider ?? null,
     status,
+    access: actualAccess,
     persistence,
     lastUpdateBytes,
     totalUpdateBytes,

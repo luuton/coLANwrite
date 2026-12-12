@@ -11,7 +11,7 @@
   │
   ├── HTTPS ──► Cloudflare Pages（前端静态站，待部署）
   │
-  └── WSS ────► 47.96.238.237:8443
+  └── WSS ────► <服务器公网IP>:8443
                   │
                   ├── Nginx（TLS 终止、限流）
                   │     limit_req 10r/s, limit_conn 20/IP
@@ -26,13 +26,13 @@
 | --- | --- | --- |
 | 服务器 | ✅ 运行中 | 阿里云 Ubuntu 26.04，2 核 1.7G |
 | Node 22.23.5 | ✅ | systemd 托管，开机自启 |
-| 证书 | ✅ | SAN 含公网 IP 47.96.238.237 |
+| 证书 | ✅ | SAN 含公网 IP <服务器公网IP> |
 | Nginx | ✅ | 8443 对外 → 8843 内部 |
 | 安全组 8443 | ✅ | 已放行 |
 | 房间口令 | ✅ | 空/错口令拒绝，正确放行 |
 | 限流 | ✅ | 60 请求中 25 个 429，3 秒后恢复 |
-| 前端静态站 | ✅ 已部署 | `colanwrite.luuton.cn`（Cloudflare Pages） |
-| 后端子域 | ⚠️ 证书问题未解 | `colanwriteapi.luuton.cn` 橙云，Full(strict) 下自签证书报 525 |
+| 前端静态站 | ✅ 已部署 | Cloudflare Pages（具体域名见内部记录） |
+| 后端子域 | ⚠️ 证书问题未解 | 独立子域走橙云，Full(strict) 下自签证书报 525 |
 | 后端服务 | ⏸️ 已关闭 | 验证完毕，`colanwrite`/`nginx` 均已 disable |
 
 ## 三、实测验证结果
@@ -40,7 +40,7 @@
 ### 公网 HTTP API
 
 ```
-GET https://47.96.238.237:8443/api/health
+GET https://<服务器公网IP>:8443/api/health
 → {"ok":true,"ts":...}   HTTP 200，耗时 83ms
 ```
 
@@ -77,13 +77,13 @@ GET https://47.96.238.237:8443/api/health
 前端（无论部署在哪）在「服务端」面板填：
 
 ```
-47.96.238.237:8443
+<服务器公网IP>:8443
 ```
 
 或 URL 参数：
 
 ```
-https://你的前端地址/?server=47.96.238.237:8443
+https://你的前端地址/?server=<服务器公网IP>:8443
 ```
 
 ## 六、待办
@@ -109,7 +109,7 @@ npm install --omit=dev --no-audit --no-fund
 systemctl restart colanwrite
 
 # 证书（换 IP 后必须重生成）
-PUBLIC_HOST=47.96.238.237 npm run cert
+PUBLIC_HOST=<服务器公网IP> npm run cert
 systemctl restart colanwrite && systemctl reload nginx
 ```
 

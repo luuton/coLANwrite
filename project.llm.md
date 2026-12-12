@@ -94,6 +94,8 @@ StarterKit.configure({ undoRedo: false })   // 1. 必须关，否则与 Yjs 撤�
 
 ---
 
+编辑器基础扩展统一由 `packages/client/src/editor/extensions.ts` 创建。TableKit 提供表格节点，TaskItem 启用嵌套任务，Link 配置沿用 StarterKit，避免重复注册。工具栏订阅选区变化，读写状态以 EditorPane 的权限参数为准，命令执行时再次核对 editor.isEditable。更新这些文档结构后，参与协作的页面需要一并构建和刷新。第二阶段的浏览器回归为 `npm run test:editor`。
+
 ## 3. 目录职责
 
 ```
@@ -110,9 +112,9 @@ packages/server/
   src/stack.ts            单端口 TLS 服务，复用 页面/collab/signaling/api
   src/collab-factory.ts   Hocuspocus 挂载、持久化、连接数回调
   src/signaling.ts        自建 wss 信令（官方无 TLS 选项）
-  src/room.ts             短码 ↔ 房间注册表
+  src/room.ts             短码 ↔ 房间注册表，完整服务用 room-store.ts 保存和恢复登记信息
   src/http-api.ts         /api/rooms 等
-  src/discovery.ts        UDP 局域网通告
+  src/discovery.ts        UDP 局域网通告，scripts/discover.ts 接收并显示入口
   src/tls.ts              证书加载与 SAN 校验
 
 packages/client/
@@ -189,9 +191,8 @@ npm run build:client
 | WebDAV 云备份 | 未开始 |
 | 在线收集表 | 未开始 |
 | 选课配额裁决 | 未开始（设计见 project.md §4.5） |
-| 版本历史回放 | 未开始 |
-| 只读观察者 | 服务端有 `isReadOnly` 钩子，前端无入口 |
-| UDP 广播的客户端接收 | 服务端在广播，客户端未实现接收 |
+| 版本恢复 | 已有回放预览，尚不能恢复 |
+| 局域网跨设备验收 | 命令行接收与二维码已完成，仍需使用同网段真机复测 |
 
 ---
 
@@ -201,7 +202,7 @@ npm run build:client
 | --- | --- |
 | `EADDRINUSE` | `npm run stop`，或换端口 |
 | 页面空白 | 未 `build:client` |
-| 显示"已同步"但不同步 | 检查是否被 mDNS 混淆（`/diag.html` 可诊断） |
+| 显示"已同步"但不同步 | 检查是否被 mDNS 混淆（`/status` 可诊断） |
 | 单人时一直"同步中" | 正常：没有对端时通道未建立 |
 | 方案 A 下 ws 模式"已离线" | 正常：方案 A 无协同服务 |
 | Yjs 重复导入警告 | 检查是否有人改回了 ESM import |

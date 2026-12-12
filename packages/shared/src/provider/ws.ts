@@ -1,8 +1,8 @@
 import * as Y from 'yjs'
 import { HocuspocusProvider } from '@hocuspocus/provider'
-import type { CollabMode } from '../types.ts'
-import type { CreateProviderOptions } from '../types.ts'
+import type { CollabMode, CreateProviderOptions } from '../types.ts'
 import { BaseProvider } from './base.ts'
+import { buildToken } from '../roomAuth.ts'
 
 /**
  * ws 模式适配器：经 Hocuspocus 服务器中转（星型）。
@@ -14,11 +14,15 @@ import { BaseProvider } from './base.ts'
  */
 export class WsProvider extends BaseProvider {
   readonly mode: CollabMode = 'ws'
-  readonly awareness: NonNullable<HocuspocusProvider['awareness']>
+  get awareness(): NonNullable<HocuspocusProvider['awareness']> {
+    return this.provider.awareness!
+  }
 
   private provider: HocuspocusProvider
   private readonly doc: Y.Doc
   private readonly opts: CreateProviderOptions
+  /** 服务端主动踢出后忽略后续状态事件，避免覆盖 auth-failed 提示 */
+  private kicked = false
 
   constructor(doc: Y.Doc, opts: CreateProviderOptions) {
     super()
@@ -27,13 +31,8 @@ export class WsProvider extends BaseProvider {
     }
     this.doc = doc
     this.opts = opts
+    this.access = opts.readOnly ? 'readonly' : 'read-write'
     this.provider = this.build()
-    const aw = this.provider.awareness
-    if (!aw) {
-      // 本项目依赖 awareness 做在线列表与远程光标，缺失说明配置有误
-      throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
-    }
-    this.awareness = aw
     this.attachNetworkListeners()
   }
 
@@ -44,10 +43,14 @@ export class WsProvider extends BaseProvider {
       name: this.opts.room,
       document: this.doc,
       // 房间口令通过 token 传给服务端，格式见 shared/roomAuth.ts：
-      //   "口令" 或 "ro:口令"（只读）。公开房间传空串。
-      token: this.opts.password ?? '',
-      onStatus: ({ status }) => {
+      // 观察者使用 ro: 前缀，编辑者口令中的保留前缀由 buildToken 转义。
+      token: buildToken(this.opts.password ?? '', this.opts.readOnly === true),
+      onAuthenticated: ({ scope }) => {
         if (this.isDestroyed()) return
+        this.setAccess(scope === 'readonly' ? 'readonly' : 'read-write')
+      },
+      onStatus: ({ status }) => {
+        if (this.isDestroyed() || this.kicked) return
         if (status === 'connected') {
           this.setPhase('connected')
         } else if (status === 'connecting') {
@@ -66,17 +69,36 @@ export class WsProvider extends BaseProvider {
         // 与离线区分：重连解决不了口令错误，界面应直接提示原因
         this.setPhase('auth-failed')
       },
+      onClose: () => {
+        if (this.isDestroyed()) return
+        // 服务端主动踢出（管理员关闭房间等）只发送 CLOSE 协议消息，
+        // 底层 WebSocket 不会断开，onStatus 不会触发，界面会一直停在"已连接/已同步"。
+        // 用微任务等同步的 status 事件先处理：网络断线时 phase 已被改成重连/离线，
+        // 只有仍处于 connected 才能判定为服务端踢出。
+        queueMicrotask(() => {
+          if (this.isDestroyed() || this.kicked || this.phase !== 'connected') return
+          this.kicked = true
+          this.synced = false
+          this.phase = 'auth-failed'
+          this.emitStatus()
+          try { this.provider.configuration.websocketProvider.disconnect() } catch (error) { console.debug('[provider] 关闭底层连接失败', error) }
+        })
+      },
     })
 
     // 写入本地用户信息，供远程光标与在线列表使用
     const aw = provider.awareness
-    if (aw) {
-      aw.setLocalStateField('user', {
-        name: this.opts.user.name,
-        color: this.opts.user.color,
-      })
-      aw.on('change', () => this.onAwarenessChanged())
-    }
+    if (!aw) throw new Error('[WsProvider] provider.awareness 为空，请检查 Hocuspocus 配置')
+    // 手动重连保留了同一份 Y.Doc 和 clientID。新状态的时钟要接续旧值，
+    // 否则其他用户会把重连后的身份和光标当作迟到消息忽略。
+    const previous = this.provider?.awareness?.meta.get(aw.clientID)
+    if (previous) aw.meta.set(aw.clientID, previous)
+    aw.setLocalStateField('user', {
+      name: this.opts.user.name,
+      color: this.opts.user.color,
+      readOnly: this.access === 'readonly',
+    })
+    aw.on('change', () => this.onAwarenessChanged())
     return provider
   }
 
@@ -98,8 +120,10 @@ export class WsProvider extends BaseProvider {
    */
   reconnect(): void {
     if (this.isDestroyed()) return
-    try { this.provider.destroy() } catch { /* 已断开时可能抛错，忽略 */ }
+    console.debug('[provider] 重建 ws provider')
+    try { this.provider.destroy() } catch (error) { console.debug('[provider] destroy 失败', error) }
     this.synced = false
+    this.kicked = false
     this.phase = 'connecting'
     this.provider = this.build()
     this.emitStatus()
@@ -107,7 +131,7 @@ export class WsProvider extends BaseProvider {
 
   protected doDestroy(): void {
     this.detachNetworkListeners()
-    try { this.provider.destroy() } catch { /* ignore */ }
+    try { this.provider.destroy() } catch (error) { console.debug('[provider] 关闭底层连接失败', error) }
   }
 
   /** 测试与诊断用：暴露底层实例只读引用 */

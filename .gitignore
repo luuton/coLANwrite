@@ -16,3 +16,6 @@ packages/server/data/
 
 # TypeScript 增量构建信息
 *.tsbuildinfo
+
+# 本地运行日志
+logs-live*.txt

@@ -4,9 +4,10 @@ interface PresencePanelProps {
   peers: PeerInfo[]
   selfName: string
   selfColor: string
+  selfReadOnly?: boolean
 }
 
-export function PresencePanel({ peers, selfName, selfColor }: PresencePanelProps) {
+export function PresencePanel({ peers, selfName, selfColor, selfReadOnly = false }: PresencePanelProps) {
   const total = peers.length + 1
 
   return (
@@ -24,11 +25,13 @@ export function PresencePanel({ peers, selfName, selfColor }: PresencePanelProps
         <li className="peer-item is-self">
           <span className="peer-dot" style={{ background: selfColor }} aria-hidden />
           <span className="peer-name">{selfName}（我）</span>
+          {selfReadOnly && <span className="readonly-chip">观察者</span>}
         </li>
         {peers.map((p) => (
           <li className="peer-item" key={p.clientId}>
             <span className="peer-dot" style={{ background: p.color }} aria-hidden />
             <span className="peer-name">{p.name}</span>
+            {p.readOnly && <span className="readonly-chip">观察者</span>}
           </li>
         ))}
       </ul>

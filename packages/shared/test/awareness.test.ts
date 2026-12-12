@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { readPeers, isValidColor, colorFromString } from '../src/awareness.ts'
+import { readPeers, isValidColor, colorFromString, isReadOnlyPeer } from '../src/awareness.ts'
 
 /**
  * Awareness 内部会启动定时器，测试结束后必须显式 destroy，
@@ -72,4 +72,20 @@ test('colorFromString 稳定且总是合法', () => {
   for (const name of ['', 'bob', '张三', 'x'.repeat(100)]) {
     assert.equal(isValidColor(colorFromString(name)), true)
   }
+})
+
+test('readPeers 识别观察者并兼容旧字段', () => {
+  withAwareness((aw) => {
+    aw.setLocalStateField('user', { name: '观察者', color: '#30bced', readOnly: true })
+    const peers = readPeers(aw, -1)
+    assert.equal(peers[0]!.readOnly, true)
+    assert.equal(isReadOnlyPeer(peers[0]!), true)
+  })
+
+  withAwareness((aw) => {
+    // 旧客户端没有 readOnly 字段，应默认可写
+    aw.setLocalStateField('user', { name: '旧客户端', color: '#30bced' })
+    const peers = readPeers(aw, -1)
+    assert.equal(peers[0]!.readOnly, false)
+  })
 })

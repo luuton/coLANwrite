@@ -100,6 +100,7 @@ export class HistoryRecorder {
       this.baseline = Y.mergeUpdates(parts)
     } catch {
       // 合并失败（极端情况）时退化为丢弃，至少不会崩
+      console.warn('[history] 基线合并失败，已退化为丢弃')
       this.baseline = null
     }
   }
@@ -119,7 +120,7 @@ export class HistoryRecorder {
     const doc = new Y.Doc()
 
     if (this.baseline) {
-      try { Y.applyUpdate(doc, this.baseline) } catch { /* 基线损坏时从空开始 */ }
+      try { Y.applyUpdate(doc, this.baseline) } catch { console.warn('[history] 基线损坏，回放从空文档开始') }
     }
 
     let at: HistoryEntry | null = null
@@ -130,6 +131,7 @@ export class HistoryRecorder {
         at = e
       } catch {
         // 单条损坏不影响后续，继续尝试
+        console.warn('[history] 跳过损坏的历史帧', e.seq)
       }
     }
 
@@ -148,7 +150,7 @@ export class HistoryRecorder {
     const doc = new Y.Doc()
 
     if (this.baseline) {
-      try { Y.applyUpdate(doc, this.baseline) } catch { /* ignore */ }
+      try { Y.applyUpdate(doc, this.baseline) } catch { console.warn('[history] 基线损坏，逐帧回放从空文档开始') }
     }
 
     const out: HistoryFrame[] = []
@@ -156,6 +158,7 @@ export class HistoryRecorder {
       try {
         Y.applyUpdate(doc, e.update)
       } catch {
+        console.warn('[history] 跳过损坏的历史帧', e.seq)
         continue
       }
       const fragment = doc.getXmlFragment(fragmentName)

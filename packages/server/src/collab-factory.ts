@@ -1,6 +1,11 @@
 import { createRequire } from 'node:module'
 import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
 import { authThrottle } from './authThrottle.ts'
+import { logger } from './logger.ts'
+import { ipFromForwarded } from './request.ts'
+
+const log = logger.child('collab')
+const authLog = logger.child('auth')
 
 /**
  * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
@@ -23,11 +28,8 @@ const require = createRequire(import.meta.url)
 const { Server } = require('@hocuspocus/server') as typeof import('@hocuspocus/server')
 const Y = require('yjs') as typeof import('yjs')
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const HERE = dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = join(HERE, '..', 'data')
+import { join } from 'node:path'
+import { DATA_DIR } from './data-dir.ts'
 
 export interface CollabOptions {
   /** Hocuspocus 监听的内部端口（只绑 127.0.0.1，对外由 TLS 服务暴露） */
@@ -76,6 +78,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     port: opts.internalPort ?? 0,
     address: '127.0.0.1',
     quiet: true,
+    // 由启动脚本统一关闭整套服务，避免内部服务收到同一信号后提前退出进程。
+    stopOnSignals: false,
     // 落盘节流：100ms 内的多次修改合并写一次，最多拖 500ms
     debounce: 100,
     maxDebounce: 500,
@@ -87,7 +91,7 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       try {
         Y.applyUpdate(document, new Uint8Array(readFileSync(file)))
       } catch (e) {
-        console.error(`[collab] 读取文档失败 ${documentName}:`, e)
+        log.error('document-load-failed', { room: documentName, error: e })
       }
     },
 
@@ -97,19 +101,25 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       try {
         writeFileSync(file, Y.encodeStateAsUpdate(document))
       } catch (e) {
-        console.error(`[collab] 写入文档失败 ${documentName}:`, e)
+        log.error('document-store-failed', { room: documentName, error: e })
       }
     },
 
     // 连接建立：connected 的 payload 不含 document，需要经 instance 取
     async connected({ documentName, instance }) {
       const doc = instance.documents.get(documentName)
-      if (doc) opts.onConnectionCountChange?.(documentName, doc.getConnectionsCount())
+      if (doc) {
+        const count = doc.getConnectionsCount()
+        opts.onConnectionCountChange?.(documentName, count)
+        log.debug('connection-count', { room: documentName, connections: count })
+      }
     },
 
     // 连接断开：此时该连接已从文档移除，计数是断开后的值
     async onDisconnect({ documentName, document }) {
-      opts.onConnectionCountChange?.(documentName, document.getConnectionsCount())
+      const count = document.getConnectionsCount()
+      opts.onConnectionCountChange?.(documentName, count)
+      log.debug('connection-count', { room: documentName, connections: count })
     },
 
     /**
@@ -121,32 +131,39 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      *
      * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
      */
-    async onAuthenticate({ documentName, token, request }) {
+    async onAuthenticate({ documentName, token, request, connectionConfig }) {
       const { password, readOnly } = parseToken(token ?? '')
 
       // 客户端 IP。
       // Hocuspocus 的 request 是 Web Fetch API 的 Request，headers 用 .get()。
-      // 优先 X-Forwarded-For（经 Nginx / Cloudflare 时由它们注入），
-      // 否则退化为 unknown——此时同房间失败共享一个计数桶，
-      // 仍比完全不限流强，但会误伤同房间的其他用户。
-      const xff = request?.headers?.get?.('x-forwarded-for') ?? ''
-      const ip = (xff.split(',')[0] ?? '').trim() || 'unknown'
+      // 优先取代理注入的转发头（X-Forwarded-For / CF-Connecting-IP / X-Real-IP）；
+      // 直连时底层 socket 地址不可见，退化为 unknown——此时同房间失败共享
+      // 一个计数桶，仍比完全不限流强，但会误伤同房间的其他用户。
+      const headers = request?.headers
+      const ip = ipFromForwarded(
+        headers?.get?.('x-forwarded-for') ??
+        headers?.get?.('cf-connecting-ip') ??
+        headers?.get?.('x-real-ip')
+      )
 
       // -1) 失败次数过多时直接拒绝，即使口令正确
       const blocked = authThrottle.blockedFor(ip, documentName)
       if (blocked > 0) {
+        authLog.warn('blocked', { room: documentName, ip, retryAfterMs: blocked })
         const sec = Math.ceil(blocked / 1000)
         throw new Error('尝试过于频繁，请 ' + sec + ' 秒后重试')
       }
 
       // 0) 已关闭的房间拒绝任何连接
       if (opts.isRoomClosed?.(documentName)) {
+        authLog.warn('denied', { room: documentName, ip, reason: 'room-closed' })
         throw new Error('房间已关闭')
       }
 
       // 1) 房间必须已存在（除非显式允许匿名建房）
       const allowUnknown = opts.allowUnknownRoom ?? true
       if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
+        authLog.warn('denied', { room: documentName, ip, reason: 'room-not-found' })
         throw new Error('房间不存在')
       }
 
@@ -154,16 +171,33 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       const stored = opts.passwordOf?.(documentName) ?? null
       const ok = await verifyRoomPassword(password, stored)
       if (!ok) {
-        authThrottle.recordFailure(ip, documentName)
+        const justBlocked = authThrottle.recordFailure(ip, documentName)
+        authLog.warn('denied', {
+          room: documentName,
+          ip,
+          reason: password ? 'bad-password' : 'password-required',
+        })
+        if (justBlocked) {
+          authLog.warn('throttled', {
+            room: documentName,
+            ip,
+            blockMs: authThrottle.blockDurationMs,
+          })
+        }
         throw new Error('房间口令错误')
       }
       authThrottle.recordSuccess(ip, documentName)
 
-      // 3) 只读标记优先于旧的 isReadOnly 钩子
-      if (readOnly) return { readOnly: true }
-      if (opts.isReadOnly?.(documentName, token)) {
-        return { readOnly: true }
-      }
+      // 3) 在同一 connectionConfig 上显式写入权限。
+      // Hocuspocus 不会把 onAuthenticate 的返回值合并到 connectionConfig；
+      // 只 return { readOnly: true } 会继续以 read-write 建立连接（实测确认）。
+      const effectiveReadOnly = readOnly || (opts.isReadOnly?.(documentName, token) ?? false)
+      connectionConfig.readOnly = effectiveReadOnly
+      authLog.info('accepted', {
+        room: documentName,
+        ip,
+        scope: effectiveReadOnly ? 'readonly' : 'read-write',
+      })
       return {}
     },
   })
@@ -181,6 +215,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       instance.httpServer.emit('upgrade', req, socket, head)
     },
     async destroy(): Promise<void> {
+      // Hocuspocus 只断开逻辑文档，复用它们的 WebSocket 也需主动关闭。
+      for (const doc of instance.hocuspocus.documents.values()) {
+        for (const conn of doc.getConnections()) conn.webSocket.close(1001, '服务关闭')
+      }
       await instance.destroy()
     },
     /** 供 API 层直接查询某文档的实时连接数 */

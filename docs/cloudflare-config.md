@@ -55,14 +55,14 @@ Cannot find module '@colanwrite/shared'
 
 | 参数 | 示例 | 作用 |
 | --- | --- | --- |
-| `server` | `?server=192.168.1.104:8443` | 指定协同服务地址 |
+| `server` | `?server=<局域网IP>:8443` | 指定协同服务地址 |
 | `mode` | `?mode=p2p` | 协作模式，`ws` 或 `p2p` |
 | `room` | `?room=ABC234` | 直接进入某个房间 |
 
 组合使用：
 
 ```
-https://你的项目.pages.dev/?server=192.168.1.104:8443&mode=ws&room=ABC234
+https://你的项目.pages.dev/?server=<局域网IP>:8443&mode=ws&room=ABC234
 ```
 
 `server` 也可以省掉——在界面「服务端」面板填一次，会存进 localStorage。
@@ -90,7 +90,7 @@ npm run preview:client
 这是**构建产物**的预览，不是开发服务器。用它验证的才是 Cloudflare 上会跑的东西。
 
 > `localhost` 被视为安全上下文，所以此环境下 Service Worker 正常工作。
-> 换成局域网 IP（如 `http://192.168.1.104:4173`）会失去安全上下文，PWA 失效。
+> 换成局域网 IP（如 `http://<局域网IP>:4173`）会失去安全上下文，PWA 失效。
 
 ### 开发（热更新）
 

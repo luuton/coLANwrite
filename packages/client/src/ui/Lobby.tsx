@@ -1,28 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RoomSummary } from '@colanwrite/shared'
-import { listRooms, createRoom, checkServer, getRoom, closeRoom, renameRoom } from '../api/rooms.ts'
+import type { CollabMode, RoomSummary } from '@colanwrite/shared'
+import {
+  listRooms, createRoom, checkServer, checkRoomAccess, closeRoom, renameRoom,
+  rememberRoomProtection, wasRoomProtected,
+} from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
 import { normalizeShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
+import { BrandMark } from './BrandMark.tsx'
+import { SiteFooter } from './SiteFooter.tsx'
 import { resolveBackend } from '@colanwrite/shared'
 
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string, password?: string) => void
+  onEnterRoom: (code: string, password?: string, readOnly?: boolean) => void
+  initialObserveOnly: boolean
+  mode: CollabMode
+  invite: { code: string; rejected?: boolean; requiresPassword?: boolean } | null
+  onCancelInvite: () => void
 }
 
 /** 首页：选择或创建房间。对应文档 §5.4 的方案 A（房间列表 + 手动短码）。 */
-export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
+export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly, mode, invite, onCancelInvite }: LobbyProps) {
   const [rooms, setRooms] = useState<RoomSummary[]>([])
   const [serverOk, setServerOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(invite?.code ?? '')
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [checking, setChecking] = useState(!!invite)
+  const checkId = useRef(0)
   const [password, setPassword] = useState('')
+  const [observeOnly, setObserveOnly] = useState(initialObserveOnly)
   const passwordRef = useRef<HTMLInputElement>(null)
   const [roomNeedsPassword, setRoomNeedsPassword] = useState(false)
   const dialog = useDialog()
@@ -46,7 +58,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
     setLoading(false)
   }, [])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => { if (!invite) void refresh() }, [invite, refresh])
 
   const handleRename = useCallback(async (code: string, current: string) => {
     const token = getOwnerToken(code)
@@ -108,7 +120,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-      onEnterRoom(room.code, password.trim() || undefined)
+      onEnterRoom(room.code, password.trim() || undefined, observeOnly)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -116,63 +128,122 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
     }
   }
 
-  /**
-   * 进入房间前的统一校验。
-   *
-   * 之前「活跃房间」列表的点击直接调 onEnterRoom(code)，绕过这里，
-   * 导致：点带口令的房间会直接进入，但因口令缺失被服务端拒绝，
-   * 表现为「进不去也看不到提示」。现在两条入口共用同一套校验。
-   */
-  const enterWithCheck = useCallback(async (rawCode: string): Promise<void> => {
-    if (nameInvalid) {
-      setError('名字不能为空，请先填写名字')
-      return
-    }
+  // 邀请、刷新、短码和列表共用入房检查。只有服务端能最终判定口令是否正确。
+  const enterWithCheck = useCallback(async (rawCode: string, secret: string, rejected = false): Promise<void> => {
     const normalized = normalizeShortCode(rawCode)
     if (!normalized) {
       setError('短码格式不正确')
       return
     }
+    const id = ++checkId.current
+    setChecking(true)
     setError(null)
-
-    if (!serverOk) {
-      onEnterRoom(normalized, password.trim() || undefined)
+    const access = await checkRoomAccess(normalized)
+    if (id !== checkId.current) return
+    setChecking(false)
+    // 纯 P2P 房间可以没有注册记录。断网时也要允许先加载本地文档。
+    if (access === 'closed' || (access === 'missing' && mode === 'ws')) {
+      setRoomNeedsPassword(false)
+      setError(access === 'closed' ? '该房间已关闭' : '该房间不存在，请确认短码')
       return
     }
-
-    try {
-      const detail = await getRoom(normalized)
-      if (detail.hasPassword && !password.trim()) {
-        // 需要口令但没填：填入短码并聚焦口令框，让用户补输
-        setCode(normalized)
-        setRoomNeedsPassword(true)
-        setError('该房间需要口令，请在上方填写后点「加入」')
-        passwordRef.current?.focus()
-        return
-      }
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      if (msg.includes('410')) {
-        setError('该房间已被创建者关闭')
-      } else {
-        setError('该房间不存在，请确认短码或让创建者先打开')
-      }
+    const protectedP2p = mode === 'p2p' && (invite?.requiresPassword || wasRoomProtected(normalized))
+    if (rejected || ((access === 'protected' || protectedP2p) && !secret.trim())) {
+      setCode(normalized)
+      setRoomNeedsPassword(true)
+      if (rejected) setError('无法加入，请检查口令或稍后重试')
+      else if (!invite) setError('该房间需要口令，请输入后点「加入」')
       return
     }
-    setRoomNeedsPassword(false)
-    onEnterRoom(normalized, password.trim() || undefined)
-  }, [serverOk, password, onEnterRoom, nameInvalid])
+    if (mode === 'ws' && access === 'public') {
+      rememberRoomProtection(normalized, false)
+      onEnterRoom(normalized, undefined, observeOnly)
+      return
+    }
+    onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+  }, [invite, mode, onEnterRoom, observeOnly])
 
-  const handleJoin = async (): Promise<void> => {
-    await enterWithCheck(code)
+  useEffect(() => {
+    if (invite) void enterWithCheck(invite.code, '', invite.rejected)
+    // 用户在检查期间退出，或 StrictMode 重挂载时，丢弃旧请求的结果。
+    return () => { checkId.current++ }
+  }, [invite, enterWithCheck])
+
+  useEffect(() => {
+    if (roomNeedsPassword && !checking) passwordRef.current?.focus()
+  }, [roomNeedsPassword, checking])
+
+  const handleJoin = (rawCode: string): void => {
+    if (nameInvalid && !invite) {
+      setError('名字不能为空，请先填写名字')
+      return
+    }
+    if (!checking && !creating) void enterWithCheck(rawCode, password)
+  }
+
+  const passwordInput = (
+    <input
+      ref={passwordRef}
+      className="room-input password-input"
+      type="password"
+      value={password}
+      onChange={(e) => { setPassword(e.target.value); setError(null) }}
+      onKeyDown={(e) => { if (e.key === 'Enter') handleJoin(code) }}
+      placeholder={roomNeedsPassword ? '此房间需要口令' : '房间口令（可留空）'}
+      aria-label="房间口令"
+      autoComplete="off"
+      disabled={checking || creating}
+    />
+  )
+
+  if (invite) {
+    return (
+      <div className="lobby">
+        <header className="lobby-header">
+          <div className="lobby-brand">
+            <BrandMark size={30} />
+            <h1>coLANwrite</h1>
+          </div>
+        </header>
+        <section className="lobby-card">
+          <h2>加入房间 <code className="room-code">{code}</code>
+            {observeOnly && <span className="readonly-chip">观察者</span>}
+          </h2>
+          <p className="lobby-hint">{mode === 'p2p' ? 'P2P 直连' : '服务器模式'} · {resolveBackend()?.origin}</p>
+          {checking && <p className="lobby-hint" role="status">正在检查房间…</p>}
+          {roomNeedsPassword && passwordInput}
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="dialog-actions">
+            <button type="button" className="btn-ghost" onClick={onCancelInvite}>返回房间列表</button>
+            {roomNeedsPassword && (
+              <button type="button" className="btn-primary" onClick={() => handleJoin(code)}
+                disabled={checking || !password.trim()}>加入</button>
+            )}
+          </div>
+        </section>
+        <SiteFooter />
+      </div>
+    )
   }
 
   return (
     <div className="lobby">
       <header className="lobby-header">
-        <h1>coLANwrite</h1>
+        <div className="lobby-brand">
+          <BrandMark size={38} />
+          <h1>coLANwrite</h1>
+        </div>
         <p className="lobby-tagline">
           局域网内实时协作，不依赖公网，数据留在你自己的设备上
+        </p>
+        <ul className="lobby-badges" aria-label="核心特性">
+          <li>无需公网</li>
+          <li>CRDT 实时合并</li>
+          <li>离线可用</li>
+          <li>开源</li>
+        </ul>
+        <p className="lobby-guide">
+          <a href="/guide">第一次使用？查看使用指南 →</a>
         </p>
       </header>
 
@@ -206,8 +277,9 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
           <input
             className="room-input"
             value={code}
-            onChange={(e) => { setCode(e.target.value); setError(null) }}
-            onKeyDown={(e) => { if (e.key === 'Enter') void handleJoin() }}
+            onChange={(e) => { setCode(e.target.value); setError(null); setRoomNeedsPassword(false) }}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleJoin(code) }}
+            disabled={checking || creating}
             placeholder="6 位短码"
             maxLength={8}
             aria-label="房间短码"
@@ -215,28 +287,21 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
           <button
             type="button"
             className="btn-primary"
-            onClick={() => void handleJoin()}
-            disabled={nameInvalid}
+            onClick={() => handleJoin(code)}
+            disabled={nameInvalid || checking || creating}
             title={nameInvalid ? '请先填写名字' : undefined}
           >
             加入
           </button>
         </div>
-        <input
-          ref={passwordRef}
-          className="room-input password-input"
-          type="password"
-          value={password}
-          onChange={(e) => { setPassword(e.target.value); setError(null) }}
-          onKeyDown={(e) => { if (e.key === 'Enter') void handleJoin() }}
-          placeholder={roomNeedsPassword ? '此房间需要口令' : '房间口令（可留空）'}
-          aria-label="房间口令"
-          autoComplete="off"
-        />
+        {passwordInput}
         {error && <p className="field-error" role="alert">{error}</p>}
-        {roomNeedsPassword && (
-          <p className="lobby-hint">房间设了口令，请输入后点「加入」。</p>
-        )}
+        <label className="observe-toggle">
+          <input type="checkbox" checked={observeOnly} disabled={checking || creating}
+            onChange={e => setObserveOnly(e.target.checked)} />
+          <span>以观察者身份加入</span>
+        </label>
+        {observeOnly && <p className="lobby-hint">观察者可查看内容与他人光标，但不能编辑。</p>}
 
         <div className="lobby-divider"><span>或</span></div>
 
@@ -244,7 +309,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
           type="button"
           className="btn-secondary btn-block"
           onClick={() => void handleCreate()}
-          disabled={creating || serverOk === false || nameInvalid}
+          disabled={checking || creating || serverOk === false || nameInvalid}
         >
           {creating ? '正在创建…' : '新建房间'}
         </button>
@@ -278,7 +343,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
           <ul className="room-list">
             {rooms.map((r) => (
               <li key={r.code} className="room-row">
-                <button type="button" className="room-item" onClick={() => void enterWithCheck(r.code)}>
+                <button type="button" className="room-item" onClick={() => handleJoin(r.code)}
+                  disabled={checking || creating}>
                   <span className="room-item-code">{r.code}</span>
                   <span className="room-item-title">{r.title}</span>
                   <span className="room-item-users">
@@ -313,6 +379,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom }: LobbyProps) {
           </ul>
         )}
       </section>
+
+      <SiteFooter />
     </div>
   )
 }

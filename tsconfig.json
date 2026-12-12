@@ -6,6 +6,7 @@
     "packages/server/src/**/*",
     "packages/shared/test/**/*",
     "packages/server/test/**/*",
+    "packages/client/test/**/*",
     "scripts/**/*"
   ]
 }

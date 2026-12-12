@@ -69,17 +69,24 @@ export function createProvider(
 - [x] 在线用户读取与颜色派生（`awareness.ts`）
 - [x] `useCollab` 会话生命周期（IndexedDB → provider → 编辑器顺序）
 - [x] TipTap 协作编辑器与工具栏（含撤销重做）
+- [x] 表格插入与结构编辑、链接设置与移除、嵌套任务列表
 - [x] 远程光标（v3 的 `collaboration-carets__caret`）
 - [x] 断网即时反馈（监听 `online`/`offline` 事件）
 - [x] 单人 / 多标签 / 跨浏览器三种场景的状态判定
 - [x] **版本历史回放**：`HistoryRecorder` + 时间轴面板，回放时自动切只读
 - [x] **后端地址解析**（`shared/backend.ts`）：支持静态站与后端分离部署
+- [x] **只读观察者**：`CreateProviderOptions.readOnly`、`buildToken()`、`CollabStatus.access`；编辑器在 provider 权限或回放期间强制只读
 
 ## 4. 待办
 
-- [ ] **只读模式前端入口**：服务端已有 `isReadOnly` 钩子，需在 `useCollab` 暴露
-- [ ] 抽象层支持 `password`（P2P 房间口令），需 C 线提供设置界面
+- [x] 双适配器支持 `password`，与只读身份分别传递
 - [ ] 大文档性能：超 3000 行时的虚拟化与分片策略
+
+**编辑器扩展候选**：表格、链接、任务列表、下划线、高亮、文字颜色、
+对齐、占位提示、字数统计、代码高亮——完整清单与验收要点见
+[editor-features.md](./editor-features.md)。
+
+**协作专有候选**：版本回放恢复、行内评论（高成本）、跟随视角。
 
 ---
 
@@ -126,6 +133,8 @@ npm run build:client
 
 ## 7. 进度日志
 
+2026-12-13 · 第二阶段接入表格、超链接与嵌套任务列表，补充协作及观察者回归。涉及 C 线的工具栏、表格与任务样式在本次一并调整，协同接口保持原结构。· LH
+
 > 追加记录，不要删除历史。格式：`日期 · 内容 · 作者`
 
 - `2026-11 · 抽象层与双适配器完成，三场景状态判定修正` · 初始实现
@@ -135,3 +144,8 @@ npm run build:client
 - `2026-11 · [契约变更] 新增 shared/backend.ts：后端地址解析（?server= > 本地存储 > 同源），
   useCollab 暴露 backend 字段；API 客户端改用解析后的 origin。
   影响 C 线：界面可用 `collab.backend` 展示当前地址。` · feature
+- `2026-11 · [契约变更] 只读观察者：CreateProviderOptions.readOnly、buildToken、CollabStatus.access；编辑器最终以 provider.access 强制只读。P2P 仅客户端只读，ws 由服务端拒绝写入。` · feature
+- 2026-12-12 · LH · [契约变更] B 新增仅限本机的 `GET /api/lan-addresses` 供 C 生成邀请。A 沿用现有后端解析和协同会话接口，复测离线合并和模式切换。
+- 2026-12-12 · LH · 新增 `npm run test:rooms`。两独立 Edge 进程验证公开房与口令房的离线续写、重连合并、远程光标、切换 P2P、停服后继续互编及缓存刷新。尚待跨设备验证。
+- 2026-12-12 · LH · 整合 `36007d5`。将只读标记一并交给 TipTap 光标扩展，防止它覆盖用户状态后，其他客户端的在线列表丢失观察者标识。
+- 2026-12-12 · LH · [契约变更] WS 保留观察者的 `ro:` 约定，编辑者口令以 `ro:` 或 `rw:` 开头时额外加一层 `rw:`。手动重连后重新绑定在线状态与光标。P2P 使用 `/signaling?announceFirst=1`，仅在有实际同步通道时显示就绪。

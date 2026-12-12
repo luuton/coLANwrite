@@ -1,8 +1,25 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// 开发页面与正式页面使用相同的 API 和 WebSocket 路径。
+// 仅转发给本机的开发服务，生产构建仍然直接连接所选服务端。
+const localBackend = {
+  target: 'https://127.0.0.1:8443',
+  changeOrigin: true,
+  secure: false,
+}
+
+const pkg = JSON.parse(
+  readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+) as { version: string }
+
 export default defineConfig({
+  define: {
+    // 版本号只在构建时注入，运行时无需再请求 package.json
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   plugins: [
     react(),
     VitePWA({
@@ -64,11 +81,9 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
-      '/api': {
-        target: 'https://127.0.0.1:8443',
-        changeOrigin: true,
-        secure: false,
-      },
+      '/api': localBackend,
+      '/collab': { ...localBackend, ws: true },
+      '/signaling': { ...localBackend, ws: true },
     },
   },
 

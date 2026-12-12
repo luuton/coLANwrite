@@ -42,7 +42,7 @@ P2P 模式下，后端只做「介绍人」，工作量与 ws 模式有本质差
 
 | 条件 | 说明 |
 | --- | --- |
-| 子域 A 记录指向服务器 IP | 如 `colanwriteapi.luuton.cn → 47.96.238.237` |
+| 子域 A 记录指向服务器 IP | 如 `api.example.com → <服务器公网IP>` |
 | **开启橙云代理** | 目的：隐藏源站 IP、自动 HTTPS |
 | 服务器监听 **443** | ⚠️ Cloudflare 回源默认走 443，不会转发到 8443 |
 | 安全组放行 **443** | 否则橙云回源失败，浏览器侧报 522/000 |
@@ -56,7 +56,7 @@ Cloudflare 橙云**只回源到 443/2053/2083/2087/2096/8443 等特定端口**�
 实测现象：
 
 ```
-服务器只监听 8443  → colanwriteapi.luuton.cn 请求 HTTP 000
+服务器只监听 8443  → api.example.com 请求 HTTP 000
 服务器加上 443 监听 → 恢复正常
 ```
 
@@ -160,7 +160,7 @@ colanwriteapi.example.com
 或 URL 参数：
 
 ```
-https://colanwrite.luuton.cn/?server=colanwriteapi.luuton.cn&mode=p2p
+https://colanwrite.example.com/?server=api.example.com&mode=p2p
 ```
 
 **注意**：橙云提供的是标准 443，所以填地址时**不要带 8443 端口**。
@@ -227,15 +227,18 @@ curl -s "https://api.example.com/api/rooms?t=$(date +%s)"
 
 ---
 
-## 九、当前部署实例（luuton.cn）
+## 九、参考部署实例
+
+> 以下是实际验证时的拓扑结构。真实域名与 IP 不写入仓库，
+> 用 `<前端域名>` / `<后端子域>` / `<服务器公网IP>` 代替。
 
 ```
-前端:  colanwrite.luuton.cn       → Cloudflare Pages（橙云）
-后端:  colanwriteapi.luuton.cn    → 47.96.238.237:443（橙云）
+前端:  <前端域名>      → Cloudflare Pages（橙云）
+后端:  <后端子域>      → <服务器公网IP>:443（橙云）
 服务器: 阿里云 Ubuntu 26.04, Nginx:443/8443 → Node:8843
 ```
 
-前端「服务端」填 `colanwriteapi.luuton.cn`（不带端口）。
+前端「服务端」填 `<后端子域>`（不带端口）。
 
 **当前状态**：后端服务已关闭（验证完毕后停用），
 `colanwrite` 与 `nginx` 均已 `disable`，443/8443 端口不再监听。

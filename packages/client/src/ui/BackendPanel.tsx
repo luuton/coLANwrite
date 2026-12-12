@@ -75,7 +75,15 @@ interface BackendFormProps {
 function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
   const [input, setInput] = useState(initial)
   const [error, setError] = useState<string | null>(null)
-  const [saved, setSaved] = useState(false)
+
+  // 邀请中的 server 优先于已保存的设置。手动更改时也要同步修改该参数，
+  // 否则刷新后仍会连接到旧地址。保留房间、协作模式和观察者身份。
+  const reloadWithServer = (origin: string | null): void => {
+    const url = new URL(location.href)
+    if (origin) url.searchParams.set('server', origin)
+    else url.searchParams.delete('server')
+    location.replace(url.href)
+  }
 
   const save = (): void => {
     const normalized = normalizeBackendOrigin(input, isSecurePage)
@@ -91,15 +99,14 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
     }
     setError(null)
     rememberBackend(input, undefined, isSecurePage)
-    setSaved(true)
     onDone()
     // 地址变化影响 WebSocket 与 API，必须重载才生效
-    setTimeout(() => location.reload(), 500)
+    reloadWithServer(normalized)
   }
 
   const reset = (): void => {
     forgetBackend()
-    location.reload()
+    reloadWithServer(null)
   }
 
   return (
@@ -116,10 +123,9 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
       />
 
       {error && <p className="field-error" role="alert">{error}</p>}
-      {saved && <p className="persistence-note is-ready">已保存，正在重新加载…</p>}
 
       <p className="metric-note">
-        只填主机与端口即可，程序会自动补协议。留空或点「恢复同源」回到默认。
+        填写主机与端口即可。保存后会更新链接中的服务端地址。「恢复同源」会使用当前页面所在的地址。
       </p>
 
       <div className="dialog-actions">

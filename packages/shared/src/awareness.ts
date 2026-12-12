@@ -13,12 +13,13 @@ export function readPeers(
   const out: PeerInfo[] = []
   awareness.getStates().forEach((state, clientId) => {
     if (clientId === selfClientId) return
-    const user = state?.['user'] as { name?: unknown; color?: unknown } | undefined
+    const user = state?.['user'] as { name?: unknown; color?: unknown; readOnly?: unknown } | undefined
     out.push({
       clientId,
       name: typeof user?.name === 'string' ? user.name : '匿名',
       // TipTap v3 会校验颜色格式，非 #RRGGBB 会渲染为透明
       color: typeof user?.color === 'string' ? user.color : '#9ca3af',
+      readOnly: user?.readOnly === true,
     })
   })
   return out.sort((a, b) => a.clientId - b.clientId)
@@ -27,6 +28,11 @@ export function readPeers(
 /** 六位十六进制颜色，TipTap CollaborationCaret 要求该格式 */
 export function isValidColor(color: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(color)
+}
+
+/** 是否为观察者；仅认显式布尔 true，兼容旧客户端缺失字段 */
+export function isReadOnlyPeer(peer: Pick<PeerInfo, 'readOnly'>): boolean {
+  return peer.readOnly === true
 }
 
 /** 从字符串稳定地派生一个合法颜色，避免同名不同色 */

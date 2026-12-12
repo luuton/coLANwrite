@@ -92,14 +92,14 @@ npm install --omit=dev --no-audit --no-fund
 必须显式指定公网地址：
 
 ```bash
-PUBLIC_HOST=47.96.238.237 npm run cert
+PUBLIC_HOST=<服务器公网IP> npm run cert
 ```
 
 支持域名和多地址：
 
 ```bash
 PUBLIC_HOST=colanwrite.example.com npm run cert
-PUBLIC_HOST=47.96.238.237,colanwrite.example.com npm run cert
+PUBLIC_HOST=<服务器公网IP>,colanwrite.example.com npm run cert
 ```
 
 验证证书是否正确：
@@ -198,7 +198,7 @@ curl -sk --max-time 10 https://你的公网IP:8443/api/health
 在 Cloudflare 页面的「服务端」面板填：
 
 ```
-47.96.238.237:8443
+<服务器公网IP>:8443
 ```
 
 或域名：
@@ -235,7 +235,7 @@ https://colanwrite.example.com
 这样 5.2 MB 的静态资源不占服务器带宽，只有协同流量产生费用。
 
 配置前端指向后端：Cloudflare 页面里填「服务端」地址即可，
-或在 URL 上加 `?server=47.96.238.237:8443`。
+或在 URL 上加 `?server=<服务器公网IP>:8443`。
 
 ---
 

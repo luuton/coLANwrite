@@ -35,12 +35,22 @@ export function isIPv4(s: string): boolean {
 /** 枚举本机所有非回环 IPv4 地址：证书 SAN 必须覆盖它们，否则浏览器拒绝 */
 export function localIPv4(): string[] {
   const out: string[] = []
-  for (const list of Object.values(networkInterfaces())) {
+  const preferred = new Set<string>()
+  for (const [name, list] of Object.entries(networkInterfaces())) {
     for (const info of list ?? []) {
-      if (info.family === 'IPv4' && !info.internal) out.push(info.address)
+      if (info.family !== 'IPv4' || info.internal) continue
+      out.push(info.address)
+      if (/^(wi-?fi|wlan|无线局域网|ethernet|以太网|en\d|enp|wlp|eth\d)/i.test(name)) preferred.add(info.address)
     }
   }
-  return out
+  // 多网卡时，终端二维码和本机邀请优先采用常用局域网网段，仍允许切换地址。
+  const rank = (ip: string): number => {
+    const [a, b = 0] = ip.split('.').map(Number)
+    if (a === 169 && b === 254) return 3
+    if (preferred.has(ip)) return 0
+    return (a === 192 && b === 168) || a === 10 || (a === 172 && b >= 16 && b <= 31) ? 1 : 2
+  }
+  return [...new Set(out)].sort((a, b) => rank(a) - rank(b))
 }
 
 export interface TlsMaterial {
@@ -67,9 +77,8 @@ export function checkCertCoverage(): { ok: boolean; missing: string[]; present: 
   if (!existsSync(CERT_PATH)) return { ok: false, missing: localIPv4(), present: [] }
   const pem = readFileSync(CERT_PATH, 'utf8')
   const x509 = new X509Certificate(pem)
-  const san = x509.subjectAltName ?? ''
   const ips = localIPv4()
-  const missing = ips.filter((ip) => !san.includes(`IP Address:${ip}`))
+  const missing = ips.filter(ip => !x509.checkIP(ip))
   return { ok: missing.length === 0, missing, present: ips }
 }
 

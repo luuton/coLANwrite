@@ -34,6 +34,7 @@
 | 方法 | 路径 | 返回 |
 | --- | --- | --- |
 | GET | `/api/health` | `{ ok: true, ts }` |
+| GET | `/api/lan-addresses` | 本机同源访问，返回非回环 IPv4 列表和证书未覆盖的地址 |
 | GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
 | POST | `/api/rooms` | `{ code, name, title }`（201） |
 | GET | `/api/rooms/:code` | `{ code, name, title, users }` |
@@ -73,6 +74,7 @@ interface RoomSummary {
 - [x] 启动自检（端口占用 / 缺证书 / 缺构建，给可操作提示）
 - [x] `stop` 脚本（支持多端口）
 - [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
+- [x] **只读观察者强制执行**：在 `connectionConfig.readOnly` 上写入权限；ws 实测 `ro:` scope 为 `readonly`，同步写入不落库。注意当前 Hocuspocus 版本不能只返回 `{ readOnly: true }`
 
 ## 4. 跨源部署支持（B 线相关）
 
@@ -91,12 +93,14 @@ interface RoomSummary {
 
 ## 5. 待办
 
-- [ ] **UDP 通告的客户端接收**：服务端在广播，但没有任何接收实现，
-      目前等于白做。需要提供 `lan-scan` 工具或前端接入方式
-- [ ] **权限体系**：`isReadOnly` 钩子已存在，但 token 解析逻辑是占位
-- [ ] **多实例部署**：当前房间注册表是内存态，多进程需换 Redis
+- [x] 排查 Windows 偶发 `EPERM`。2026-12-13 使用独立进程持有目标文件，复现 `rename` 权限错误。增加仅限 Windows 替换步骤的有限重试，短锁释放后同次保存可恢复，持续失败仍回滚。历史故障的具体占用进程未能追溯。
+- [ ] 后续若频繁出现替换失败，记录服务端错误码及发生时间，再结合 Windows 文件句柄工具定位具体占用者。保留单进程独占数据目录的限制。
+
+- [x] **UDP 通告的客户端接收**：`npm run discover` 被动接收通告，启动终端打印大厅二维码
+- [ ] 同一局域网两台设备验证通告、扫码、短码兜底和 P2P 退场
+- [ ] **多实例部署**：目前仅支持单进程独占房间登记与文档目录
 - [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
-- [ ] 优雅退出（确保 `onStoreDocument` 全部落盘）
+- [x] 优雅退出（等待 `onStoreDocument` 落盘，回收空闲连接）
 
 ---
 
@@ -150,6 +154,10 @@ curl -sk https://127.0.0.1:8443/api/rooms
 
 ## 8. 进度日志
 
+2026-12-13 · LH · Windows 注册表原子替换遇到 EPERM、EACCES、EBUSY 时，复用已刷盘临时文件，按 10、20、40、80ms 最多重试四次。明确的永久错误及目录目标直接失败。保留旧文件、内存回滚和 HTTP 503，终端补充系统错误码。同步等待合计最多 150ms，实际请求时间另含 I/O 与调度。已有短锁、持续锁和故障注入验证。
+
+2026-12-13 · LH · 注册表改为直接读取，仅 ENOENT 视为尚未创建。读取权限失败会阻止初始化，避免覆盖为新空表。新增八项确定性回归，完整测试 163 项通过。
+
 > 追加记录，不要删除历史。
 
 - `2026-11 · 单端口复用、Hocuspocus、自建信令、房间 API 完成` · 初始实现
@@ -159,3 +167,8 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - `2026-11 · 连接即自动注册房间，直接通过 URL 进入的房间也会出现在列表` · bugfix
 - `2026-11 · [配合契约变更] 确认跨源部署下 CORS 已满足；
   记录"鉴权接入时需改为 Origin 白名单"的待办` · docs
+- `2026-11 · 修复只读权限未生效：直接写入 connectionConfig.readOnly；实测 ro 用户写入不落库` · bugfix
+- 2026-12-12 · LH · [契约变更] 新增 `GET /api/lan-addresses`，仅本机直连的同源页面可读 `{ addresses: string[], missing: string[] }`。missing 列出本机证书未覆盖的地址。原房间接口不变。
+- 2026-12-12 · LH · 完整服务启用房间索引原子保存和恢复。独立目录实测两次重启，标题、正文、口令、归属及关闭状态均保留。统一信号处理，回收未发出请求的预连接，退出后原端口可重新使用。通告接收已通过本机回环测试。
+- 2026-12-12 · LH · 沿用 `36007d5` 的 `connectionConfig.readOnly` 鉴权方式。新增 WS 集成测试，验证观察者写入被拒绝后仍能接收编辑者的修改。
+- 2026-12-12 · LH · [契约变更] WS 使用共享的口令前缀转义规则。`/signaling?announceFirst=1` 让发出首条公告的订阅者开始接收广播，防止同时入房时双方都发起 WebRTC 协商。未带此参数的普通订阅行为不变。
