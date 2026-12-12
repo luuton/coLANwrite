@@ -202,7 +202,7 @@ npm run build:client
 | --- | --- |
 | `EADDRINUSE` | `npm run stop`，或换端口 |
 | 页面空白 | 未 `build:client` |
-| 显示"已同步"但不同步 | 检查是否被 mDNS 混淆（`/diag.html` 可诊断） |
+| 显示"已同步"但不同步 | 检查是否被 mDNS 混淆（`/status` 可诊断） |
 | 单人时一直"同步中" | 正常：没有对端时通道未建立 |
 | 方案 A 下 ws 模式"已离线" | 正常：方案 A 无协同服务 |
 | Yjs 重复导入警告 | 检查是否有人改回了 ESM import |

@@ -1,8 +1,6 @@
 import { BrandMark } from './BrandMark.tsx'
 
 export const REPO_URL = 'https://github.com/luuton/coLANwrite'
-const DOCS_URL = REPO_URL + '/blob/master/README.md'
-const CONTRIBUTING_URL = REPO_URL + '/blob/master/CONTRIBUTING.md'
 const LICENSE_URL = REPO_URL + '/blob/master/LICENSE'
 
 /** 首页与邀请页共用：开源地址、文档入口、版本与隐私说明。 */
@@ -15,9 +13,9 @@ export function SiteFooter() {
           GitHub 开源
         </a>
         <span className="footer-sep" aria-hidden="true">·</span>
-        <a href={DOCS_URL} target="_blank" rel="noreferrer noopener">使用文档</a>
+        <a href="/guide">使用指南</a>
         <span className="footer-sep" aria-hidden="true">·</span>
-        <a href={CONTRIBUTING_URL} target="_blank" rel="noreferrer noopener">参与协作</a>
+        <a href="/status">连接诊断</a>
         <span className="footer-sep" aria-hidden="true">·</span>
         <a href={LICENSE_URL} target="_blank" rel="noreferrer noopener">MIT 许可证</a>
       </nav>

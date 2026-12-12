@@ -3,96 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>P2P 连接诊断</title>
+<title>连接诊断已迁移</title>
+<meta http-equiv="refresh" content="0; url=/status" />
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #e2e8f0; }
-  h1 { font-size: 1.1rem; margin: 0 0 12px; }
-  .card { background: #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-  .row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 0.85rem; border-bottom: 1px solid #334155; }
-  .row:last-child { border: none; }
-  .k { color: #94a3b8; }
-  .ok { color: #4ade80; }
-  .bad { color: #f87171; }
-  .warn { color: #fbbf24; }
-  pre { background: #0f172a; padding: 8px; border-radius: 6px; font-size: 0.7rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
-  button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 6px; font-size: 0.9rem; width: 100%; margin-bottom: 12px; }
-  input { width: 100%; padding: 8px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; margin-bottom: 8px; font-size: 0.9rem; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 21px; background: #f8fafc; color: #0f172a; }
+  a { color: #2563eb; }
 </style>
 </head>
 <body>
-<h1>P2P 连接诊断</h1>
-
-<div class="card">
-  <div class="row"><span class="k">安全上下文</span><span id="secure">-</span></div>
-  <div class="row"><span class="k">WebRTC 支持</span><span id="rtc">-</span></div>
-  <div class="row"><span class="k">RTCPeerConnection</span><span id="pc">-</span></div>
-  <div class="row"><span class="k">页面来源</span><span id="origin" style="font-size:0.7rem">-</span></div>
-</div>
-
-<div class="card">
-  <div class="k" style="margin-bottom:6px;font-size:0.8rem">本地候选地址（host candidate）</div>
-  <pre id="cands">点击下方按钮开始检测…</pre>
-</div>
-
-<input id="peerip" placeholder="对方设备的 IP（可选，留空只测自己）" />
-<button id="run">开始诊断</button>
-<pre id="log"></pre>
-
-<script>
-const $ = (id) => document.getElementById(id)
-const log = (m) => { $('log').textContent += m + '\n' }
-
-$('secure').textContent = window.isSecureContext ? '是 ✓' : '否 ✗'
-$('secure').className = window.isSecureContext ? 'ok' : 'bad'
-$('rtc').textContent = typeof RTCPeerConnection !== 'undefined' ? '有 ✓' : '无 ✗'
-$('rtc').className = typeof RTCPeerConnection !== 'undefined' ? 'ok' : 'bad'
-$('origin').textContent = location.origin
-
-$('run').onclick = async () => {
-  $('cands').textContent = ''
-  $('log').textContent = ''
-  if (typeof RTCPeerConnection === 'undefined') { log('此浏览器不支持 WebRTC'); return }
-
-  // 1) 收集本机候选地址（不传 iceServers，模拟当前配置）
-  log('正在收集本机候选地址…')
-  const pc = new RTCPeerConnection({ iceServers: [] })
-  const cands = []
-  const done = new Promise((resolve) => {
-    pc.onicecandidate = (e) => {
-      if (!e.candidate) { resolve(); return }
-      const c = e.candidate.candidate
-      cands.push(c)
-      log('候选: ' + c)
-      $('cands').textContent = cands.join('\n')
-    }
-  })
-  pc.createDataChannel('probe')
-  await pc.setLocalDescription(await pc.createOffer())
-  const timer = new Promise(r => setTimeout(r, 5000))
-  await Promise.race([done, timer])
-  pc.close()
-
-  const hostCount = cands.filter(c => c.includes('typ host')).length
-  const srflxCount = cands.filter(c => c.includes('typ srflx')).length
-  $('cands').className = hostCount > 0 ? 'ok' : 'bad'
-  log(`\n共 ${cands.length} 个候选，其中 host ${hostCount} 个，srflx ${srflxCount} 个`)
-  if (hostCount === 0) log('⚠️ 没有 host 候选，跨设备将无法直连')
-
-  // 2) 测试与信令服务器连通
-  const sigUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/signaling`
-  log(`\n测试信令服务器: ${sigUrl}`)
-  await new Promise((resolve) => {
-    let settled = false
-    const ws = new WebSocket(sigUrl)
-    const finish = (msg) => { if (!settled) { settled = true; log(msg); resolve() } }
-    ws.onopen = () => { ws.send(JSON.stringify({ type: 'ping' })) }
-    ws.onmessage = (m) => { if (String(m.data).includes('pong')) finish('信令服务器: 连通 ✓') }
-    ws.onerror = () => finish('信令服务器: 连接失败 ✗')
-    setTimeout(() => finish('信令服务器: 超时 ✗'), 5000)
-  })
-
-  log('\n诊断完成。请把以上内容截图反馈。')
-}
-</script>
+<p>连接诊断已升级为 <a href="/status">/status</a>，正在跳转…</p>
 </body>
 </html>

@@ -18,6 +18,8 @@ import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
+import { Guide } from './Guide.tsx'
+import { StatusPage } from './StatusPage.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -38,7 +40,7 @@ type RoomTarget =
   | { code: string; active: true; password?: string }
 
 function readInitialRoom(): RoomTarget | null {
-  if (location.pathname === '/admin') return null
+  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status') return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
@@ -146,11 +148,27 @@ export function App() {
     }
   }, [target, collab.status.phase])
 
-  // 极简路由：/admin 显示后端管理面板
+  // 极简路由：/admin 显示后端管理面板，/guide 显示使用指南
   if (location.pathname === '/admin') {
     return (
       <div className="app-shell">
         <AdminPanel />
+      </div>
+    )
+  }
+
+  if (location.pathname === '/guide') {
+    return (
+      <div className="app-shell">
+        <Guide />
+      </div>
+    )
+  }
+
+  if (location.pathname === '/status') {
+    return (
+      <div className="app-shell">
+        <StatusPage />
       </div>
     )
   }
@@ -230,8 +248,12 @@ export function App() {
               <li>超过 13 人建议切回服务器模式。</li>
               <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
               <li>
+                <a className="inline-link" href="/guide">使用指南</a>
+                <span aria-hidden="true"> · </span>
+                <a className="inline-link" href="/status">连接诊断</a>
+                <span aria-hidden="true"> · </span>
                 <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
-                  GitHub 项目主页
+                  GitHub
                 </a>
                 <span className="help-version">v{__APP_VERSION__}</span>
               </li>

@@ -242,6 +242,9 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
           <li>离线可用</li>
           <li>开源</li>
         </ul>
+        <p className="lobby-guide">
+          <a href="/guide">第一次使用？查看使用指南 →</a>
+        </p>
       </header>
 
       <section className="lobby-card">
