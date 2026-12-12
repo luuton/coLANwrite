@@ -148,6 +148,7 @@ export class P2pProvider extends BaseProvider {
    */
   reconnect(): void {
     if (this.isDestroyed()) return
+    console.debug('[provider] 重新连接信令')
     const conns = this.provider.room?.webrtcConns.size ?? 0
     if (conns > 0 || this.provider.room?.bcConns.size) return
     const local = this.awareness.getLocalState()
@@ -162,7 +163,7 @@ export class P2pProvider extends BaseProvider {
   protected doDestroy(): void {
     this.detachNetworkListeners()
     this.provider.disconnect()
-    try { this.provider.destroy() } catch { /* ignore */ }
+    try { this.provider.destroy() } catch (error) { console.debug('[provider] 关闭底层连接失败', error) }
   }
 
   /** 当前直连的对端数量（诊断与演示用） */

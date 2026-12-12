@@ -2,6 +2,9 @@ import dgram from 'node:dgram'
 import { networkInterfaces } from 'node:os'
 import { isValidShortCode } from '@colanwrite/shared/protocol'
 import { localIPv4 } from './tls.ts'
+import { logger } from './logger.ts'
+
+const log = logger.child('discovery')
 
 export interface DiscoveryOptions {
   /** 广播端口，需与客户端约定的端口一致 */
@@ -67,14 +70,23 @@ export function startDiscovery(opts: DiscoveryOptions) {
     const buf = Buffer.from(JSON.stringify(buildPayload()), 'utf8')
     // 用回调接收异步错误，禁用 UDP 的网卡不应导致 HTTP 服务退出。
     for (const address of broadcastAddresses()) {
-      try { socket.send(buf, port, address, () => {}) } catch { /* 短码和扫码仍可用 */ }
+      try {
+        socket.send(buf, port, address, (error) => {
+          if (error) log.debug('send-failed', { address, error })
+        })
+      } catch (error) {
+        log.debug('broadcast-failed', { address, error })
+      }
     }
   }
 
   return {
     async start(): Promise<boolean> {
       return new Promise((resolve) => {
-        socket.on('error', () => { resolve(false) })
+        socket.on('error', (error) => {
+          log.warn('socket-error', { error })
+          resolve(false)
+        })
         socket.bind(() => {
           try {
             socket.setBroadcast(true)
@@ -83,7 +95,8 @@ export function startDiscovery(opts: DiscoveryOptions) {
             timer = setInterval(broadcast, intervalMs)
             timer.unref?.()
             resolve(true)
-          } catch {
+          } catch (error) {
+            log.warn('start-failed', { error })
             resolve(false)
           }
         })
@@ -92,7 +105,8 @@ export function startDiscovery(opts: DiscoveryOptions) {
     stop(): void {
       started = false
       if (timer) clearInterval(timer)
-      try { socket.close() } catch { /* ignore */ }
+      log.debug('stopped')
+      try { socket.close() } catch (error) { log.debug('close-failed', { error }) }
     },
     payload: buildPayload,
   }

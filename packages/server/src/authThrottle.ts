@@ -119,6 +119,16 @@ export class AuthThrottle {
   stats(): { buckets: number } {
     return { buckets: this.buckets.size }
   }
+
+  /** 触发封禁时写入日志的时长（毫秒） */
+  get blockDurationMs(): number {
+    return this.blockMs
+  }
+
+  /** 触发封禁所需的窗口内失败次数 */
+  get failureLimit(): number {
+    return this.maxFailures
+  }
 }
 
 /** 全局单例：整个进程共享，避免多实例各自计数 */

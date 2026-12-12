@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
 import type { CollabMode } from '@colanwrite/shared'
 import { invitationUrl, isShareableAddress, needsLanAddress } from './invitation.ts'
+import { clientLog } from '../log.ts'
 
 interface InvitationProps {
   room: string
@@ -38,21 +39,36 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
         setAddresses(ips)
         setAddress(ips[0] ?? '')
       })
-      .catch(() => { /* 旧服务端或离线时由用户手填 */ })
+      .catch((error) => {
+        // 旧服务端或离线时由用户手填，不影响邀请流程
+        clientLog.debug('lan-address-fetch-failed', error instanceof Error ? error.message : String(error))
+      })
       .finally(() => { clearTimeout(timer); if (!disposed) setLoading(false) })
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
   }, [localPage])
 
   const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly)
-  const image = useMemo(() => url && 'data:image/svg+xml;charset=utf-8,' +
-    encodeURIComponent(renderSVG(url, { border: 4, ecc: 'M' })), [url])
+  const qr = useMemo(() => {
+    if (!url) return { src: "", error: false }
+    try {
+      return {
+        src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderSVG(url, { border: 4, ecc: "M" })),
+        error: false,
+      }
+    } catch (error) {
+      // 超长链接等情况下 uqr 可能抛错，不能让整个邀请弹层崩溃
+      clientLog.warn('qr-render-failed', error instanceof Error ? error.message : String(error))
+      return { src: "", error: true }
+    }
+  }, [url])
 
   const copyLink = async (): Promise<void> => {
     if (!url) return
     try {
       await navigator.clipboard.writeText(url)
       setFeedback('邀请链接已复制')
-    } catch {
+    } catch (error) {
+      clientLog.debug('clipboard-write-failed', error instanceof Error ? error.message : String(error))
       link.current?.select()
       setFeedback('请手动复制选中的链接')
     }
@@ -66,7 +82,10 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
         {readOnly && <span className="readonly-chip">观察者</span>}
       </div>
       {loading && <p className="dialog-desc">正在读取本机局域网地址…</p>}
-      {image && <img className="invite-qr" src={image} alt="加入房间二维码" />}
+      {qr.src && <img className="invite-qr" src={qr.src} alt="加入房间二维码" />}
+      {qr.error && (
+        <p className="field-error" role="alert">二维码生成失败，请复制下方链接发送给对方。</p>
+      )}
       {needAddress && !loading && (
         <label className="invite-host">
           局域网地址

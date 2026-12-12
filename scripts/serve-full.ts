@@ -16,8 +16,18 @@ import { join } from 'node:path'
 import { renderUnicodeCompact } from 'uqr'
 import { existsSync } from 'node:fs'
 import { DIST, guardOrExit } from './startup-guard.ts'
+import { logger } from '../packages/server/src/logger.ts'
+import { parseAdminTokenArg } from '../packages/server/src/cli.ts'
 
 const PORT = Number(process.env['PORT'] ?? 8443)
+
+// 启动参数优先于环境变量；显式给出但不合法时直接退出，避免静默退回随机令牌
+const adminArg = parseAdminTokenArg(process.argv.slice(2))
+if (adminArg.error) {
+  console.error('[admin-token] ' + adminArg.error)
+  process.exit(1)
+}
+if (adminArg.value !== undefined) process.env['ADMIN_TOKEN'] = adminArg.value
 
 // 先做环境自检：端口占用、证书缺失、未构建，都给出可操作提示
 await guardOrExit({ port: PORT, needCert: true, needBuild: true, label: 'full' })
@@ -82,3 +92,16 @@ const shutdown = async (): Promise<void> => {
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
 process.on('SIGQUIT', shutdown)
+
+// 兜底：结构化记录后按 Node 默认语义退出，避免进程带着未知状态继续服务
+const fatal = logger.child('process')
+process.on('uncaughtException', (error) => {
+  fatal.error('uncaught-exception', { error })
+  process.exit(1)
+})
+process.on('unhandledRejection', (reason) => {
+  fatal.error('unhandled-rejection', {
+    error: reason instanceof Error ? reason : String(reason),
+  })
+  process.exit(1)
+})

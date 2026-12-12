@@ -1,5 +1,8 @@
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Server as HttpServer } from 'node:http'
+import { logger } from './logger.ts'
+
+const log = logger.child('signaling')
 
 /**
  * 自建 wss 信令中继。
@@ -41,6 +44,8 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
 
   wss.on('connection', (raw, req) => {
     const conn = raw as Subscribable
+    const ip = req.socket.remoteAddress ?? 'unknown'
+    log.debug('connected', { ip, clients: wss.clients.size })
     conn._topics = new Set()
     // y-webrtc 先订阅再发 announce，口令加密期间两端可能恰好互发 offer。
     // 仅对显式选择此模式的客户端，等它发出首条消息才让它接收广播。
@@ -58,7 +63,10 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
 
     conn.on('message', (raw_msg) => {
       let msg: any
-      try { msg = JSON.parse(raw_msg.toString()) } catch { return }
+      try { msg = JSON.parse(raw_msg.toString()) } catch {
+        log.debug('bad-message', { ip })
+        return
+      }
       if (!msg || typeof msg.type !== 'string') return
 
       switch (msg.type) {
@@ -94,7 +102,9 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
           const payload = JSON.stringify(msg)
           for (const peer of subs) {
             if (peer !== conn && peer.readyState === peer.OPEN) {
-              try { peer.send(payload) } catch { /* ignore */ }
+              try { peer.send(payload) } catch (error) {
+                log.debug('send-failed', { error })
+              }
             }
           }
           break
@@ -113,17 +123,22 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
         if (topics.get(topic)?.size === 0) topics.delete(topic)
       }
       conn._topics?.clear()
+      log.debug('disconnected', { ip, clients: wss.clients.size })
     })
 
-    conn.on('error', () => { /* 由 close 统一清理 */ })
+    conn.on('error', (error) => { log.debug('socket-error', { ip, error }) })
   })
 
   // 心跳：清理掉无响应的连接
   const timer = setInterval(() => {
     for (const conn of wss.clients as Set<Subscribable>) {
-      if (conn._alive === false) { conn.terminate(); continue }
+      if (conn._alive === false) {
+        log.warn('heartbeat-timeout', { clients: wss.clients.size })
+        conn.terminate()
+        continue
+      }
       conn._alive = false
-      try { conn.ping() } catch { /* ignore */ }
+      try { conn.ping() } catch (error) { log.debug('ping-failed', { error }) }
     }
   }, heartbeatMs)
   timer.unref?.()
@@ -140,6 +155,7 @@ export function createSignalingServer(opts: SignalingOptions = {}) {
     },
     close(): void {
       clearInterval(timer)
+      log.info('closed', { clients: wss.clients.size })
       for (const conn of wss.clients) conn.close(1001, '服务关闭')
       wss.close()
     },

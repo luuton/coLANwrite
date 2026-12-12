@@ -15,6 +15,9 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { isValidShortCode } from '@colanwrite/shared/protocol'
 import type { RoomRecord } from './room.ts'
+import { logger } from './logger.ts'
+
+const log = logger.child('store')
 
 export type StoredRoom = Omit<RoomRecord, 'users'>
 
@@ -38,6 +41,7 @@ function replaceFileSync(source: string, target: string): void {
       } catch {
         throw error
       }
+      log.debug('rename-retry', { attempt: attempt + 1, code, delayMs: delay })
       // save 与 RoomRegistry 的内存回滚保持同步，重试最多额外等待 150ms。
       // 其他进程可在等待期间释放句柄，不依赖当前事件循环的定时器。
       Atomics.wait(waitState, 0, 0, delay)

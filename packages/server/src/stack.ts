@@ -11,6 +11,10 @@ import { loadTls, localIPv4 } from './tls.ts'
 import { registry } from './room.ts'
 import { RoomPersistenceError } from './room-store.ts'
 import { printAdminTokenOnce } from './adminAuth.ts'
+import { logger } from './logger.ts'
+import { requestIp } from './request.ts'
+
+const log = logger.child('http')
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -59,22 +63,37 @@ function serveStatic(
   const resolved = normalize(join(root, pathname))
   const rootWithSep = normalize(root).endsWith(sep) ? normalize(root) : normalize(root) + sep
   if (!resolved.startsWith(rootWithSep)) {
+    log.warn('static-forbidden', { ip: requestIp(req), path: pathname })
     res.writeHead(403).end('forbidden')
     return
   }
 
   const tryFiles = [resolved, join(root, 'index.html')]
   for (const file of tryFiles) {
-    if (existsSync(file) && statSync(file).isFile()) {
-      const body = readFileSync(file)
-      res.writeHead(200, {
-        'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-        // 带 hash 的资源可长缓存；index.html 必须不缓存，否则更新后拿到旧壳
-        'Cache-Control': file.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable',
-      })
-      res.end(body)
+    let isFile = false
+    try {
+      isFile = existsSync(file) && statSync(file).isFile()
+    } catch (error) {
+      log.warn('static-stat-failed', { path: file, error })
+    }
+    if (!isFile) continue
+
+    let body: Buffer
+    try {
+      body = readFileSync(file)
+    } catch (error) {
+      log.error('static-read-failed', { path: file, error })
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end('internal error')
       return
     }
+
+    res.writeHead(200, {
+      'Content-Type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+      // 带 hash 的资源可长缓存；index.html 必须不缓存，否则更新后拿到旧壳
+      'Cache-Control': file.endsWith('index.html') ? 'no-store' : 'public, max-age=31536000, immutable',
+    })
+    res.end(body)
+    return
   }
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('not found')
 }
@@ -93,7 +112,7 @@ export async function startStack(opts: StackOptions = {}) {
           if (count > 0 && !registry.has(documentName)) {
             try { registry.ensure(documentName) } catch (error) {
               if (!(error instanceof RoomPersistenceError)) throw error
-              console.error('[stack] 无法保存匿名房间', error)
+              log.error('anonymous-room-persist-failed', { room: documentName, error })
             }
           }
           registry.setUsers(documentName, count)
@@ -111,33 +130,42 @@ export async function startStack(opts: StackOptions = {}) {
   const signaling = wantSignaling ? createSignalingServer() : null
 
   const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
-    const pathname = url.pathname
+    try {
+      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
+      const pathname = url.pathname
 
-    if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
+      if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
 
-    if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
-      await collab.requestHandler(req, res)
-      return
+      if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
+        await collab.requestHandler(req, res)
+        return
+      }
+
+      if (signaling && isSignalingRequest(req.url, signaling.path)) {
+        // 普通 HTTP 请求打到信令路径，给个明确回应而不是挂起
+        res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
+          .end('此路径需要 WebSocket 升级')
+        return
+      }
+
+      if (staticDir) {
+        serveStatic(staticDir, req, res)
+        return
+      }
+
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end(
+        'coLANwrite server is running.\n' +
+        '静态目录未配置，前端请单独启动或先执行构建。\n'
+      )
+    } catch (error) {
+      log.error('request-failed', { method: req.method, url: req.url, error })
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }).end('internal error')
+      } else {
+        try { res.end() } catch { /* 响应可能已中断 */ }
+      }
     }
-
-    if (signaling && isSignalingRequest(req.url, signaling.path)) {
-      // 普通 HTTP 请求打到信令路径，给个明确回应而不是挂起
-      res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
-        .end('此路径需要 WebSocket 升级')
-      return
-    }
-
-    if (staticDir) {
-      serveStatic(staticDir, req, res)
-      return
-    }
-
-    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
-    res.end(
-      'coLANwrite server is running.\n' +
-      '静态目录未配置，前端请单独启动或先执行构建。\n'
-    )
   }
 
   let server: HttpsServer | HttpServer
@@ -173,15 +201,20 @@ export async function startStack(opts: StackOptions = {}) {
         return
       }
     } catch (e) {
-      console.error('[stack] upgrade 处理失败:', e)
+      log.error('upgrade-failed', { url: req.url, error: e })
     }
+    log.debug('upgrade-ignored', { url: req.url })
     socket.destroy()
   })
 
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
+    server.once('error', (error) => {
+      log.error('listen-failed', { port, error })
+      reject(error)
+    })
     server.listen(port, '0.0.0.0', () => resolve())
   })
+  log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling })
 
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
@@ -192,6 +225,7 @@ export async function startStack(opts: StackOptions = {}) {
 
   let closing: Promise<void> | undefined
   const shutdown = async (): Promise<void> => {
+    log.info('shutdown', { port })
     // 先停止监听，避免浏览器在关闭期间重连。超时只回收传输连接，
     // 不给文档落盘设超时，必须等 Hocuspocus 清空待写入队列。
     const stopped = new Promise<void>((resolve) => {
@@ -206,6 +240,7 @@ export async function startStack(opts: StackOptions = {}) {
     })
     signaling?.close()
     await Promise.all([stopped, collab?.destroy()])
+    log.info('stopped', { port })
   }
 
   return {

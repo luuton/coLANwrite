@@ -22,6 +22,21 @@ if not exist "packages\server\certs\cert.pem" (
   echo Certificate OK
 )
 
+if /i not "%~1"=="p2p" (
+  if not defined ADMIN_TOKEN (
+    echo.
+    echo   Admin token for /admin ^(press Enter to auto-generate^):
+    set /p "ADMIN_TOKEN=  Token: "
+    if defined ADMIN_TOKEN (
+      echo   Using custom admin token.
+    ) else (
+      echo   No token entered; a random token will be printed after startup.
+    )
+  ) else (
+    echo   Using ADMIN_TOKEN from environment.
+  )
+)
+
 echo Starting server...
 
 echo.

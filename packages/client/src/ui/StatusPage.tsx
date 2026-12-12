@@ -3,6 +3,7 @@ import { resolveBackend } from "@colanwrite/shared"
 import { BrandMark } from "./BrandMark.tsx"
 import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
 import { classifyCandidate, summarizeCandidates, type CandidateInfo } from "../diagnostics.ts"
+import { clientLog, type ClientLogEntry } from "../log.ts"
 
 type ProbeState = "idle" | "running" | "ok" | "warn" | "fail" | "info"
 
@@ -10,6 +11,8 @@ interface ProbeResult {
   state: ProbeState
   detail: string
   ms?: number
+  /** 原始错误摘要，只显示在检测日志里，便于反馈问题时定位 */
+  error?: string
 }
 
 const IDLE: ProbeResult = { state: "idle", detail: "待检测" }
@@ -39,15 +42,23 @@ async function probeApi(origin: string): Promise<ProbeResult> {
   try {
     const res = await fetch(origin + "/api/health", { cache: "no-store", signal: controller.signal })
     const ms = Math.round(performance.now() - start)
-    if (!res.ok) return { state: "fail", detail: "HTTP " + res.status, ms }
+    if (!res.ok) {
+      return { state: "fail", detail: "HTTP " + res.status, ms, error: "HTTP " + res.status }
+    }
     const body = await res.json().catch(() => null) as { ok?: unknown } | null
     if (body && body.ok === true) return { state: "ok", detail: "接口可达", ms }
-    return { state: "warn", detail: "返回内容不是预期格式，可能不是协同服务", ms }
-  } catch {
+    return {
+      state: "warn",
+      detail: "返回内容不是预期格式，可能不是协同服务",
+      ms,
+      error: "unexpected-body",
+    }
+  } catch (error) {
     return {
       state: "fail",
       detail: "无法访问（超时、证书或跨域限制）",
       ms: Math.round(performance.now() - start),
+      error: error instanceof Error ? error.message : String(error),
     }
   } finally {
     clearTimeout(timer)
@@ -61,20 +72,22 @@ function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> 
     let socket: WebSocket | null = null
     let timer = 0
 
-    const finish = (state: ProbeState, detail: string): void => {
+    const finish = (state: ProbeState, detail: string, error?: string): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       try { socket?.close() } catch { /* 已经关闭 */ }
-      resolve({ state, detail, ms: Math.round(performance.now() - start) })
+      const result: ProbeResult = { state, detail, ms: Math.round(performance.now() - start) }
+      if (error !== undefined) result.error = error
+      resolve(result)
     }
 
-    timer = window.setTimeout(() => finish("fail", "连接超时"), 5000)
+    timer = window.setTimeout(() => finish("fail", "连接超时", "timeout"), 5000)
 
     try {
       socket = new WebSocket(url)
-    } catch {
-      finish("fail", "无法创建 WebSocket")
+    } catch (error) {
+      finish("fail", "无法创建 WebSocket", error instanceof Error ? error.message : String(error))
       return
     }
 
@@ -85,8 +98,8 @@ function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> 
       }
       try {
         socket?.send(JSON.stringify({ type: "ping" }))
-      } catch {
-        finish("fail", "发送探测消息失败")
+      } catch (error) {
+        finish("fail", "发送探测消息失败", error instanceof Error ? error.message : String(error))
       }
     }
 
@@ -96,8 +109,12 @@ function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> 
       }
     }
 
-    socket.onerror = () => finish("fail", "连接失败（证书、端口或路径）")
-    socket.onclose = () => finish("fail", "连接被关闭")
+    socket.onerror = () => finish("fail", "连接失败（证书、端口或路径）", "websocket-error")
+    socket.onclose = (event) => finish(
+      "fail",
+      "连接被关闭",
+      "close " + event.code + (event.reason ? " " + event.reason : "")
+    )
   })
 }
 
@@ -199,6 +216,8 @@ export function StatusPage() {
   const [online, setOnline] = useState<boolean>(() => navigator.onLine)
   const [checkedAt, setCheckedAt] = useState<number | null>(null)
   const [feedback, setFeedback] = useState("")
+  const [probeLogs, setProbeLogs] = useState<string[]>([])
+  const [appLogs, setAppLogs] = useState<ClientLogEntry[]>(() => clientLog.snapshot())
   const runId = useRef(0)
 
   const backend = resolveBackend()
@@ -220,6 +239,11 @@ export function StatusPage() {
         if (alive) setSw({ state: "warn", detail: "读取注册状态失败" })
       })
     return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    setAppLogs(clientLog.snapshot())
+    return clientLog.subscribe(() => setAppLogs(clientLog.snapshot()))
   }, [])
 
   useEffect(() => {
@@ -245,12 +269,21 @@ export function StatusPage() {
     setIce(RUNNING("收集候选地址…"))
     setCandidates([])
 
+    const lines: string[] = []
+    const add = (message: string): void => {
+      lines.push(new Date().toLocaleTimeString() + "  " + message)
+      setProbeLogs(lines.slice())
+    }
+    add("开始检测，页面 " + location.origin)
+
     const target = resolveBackend()
     if (!target) {
+      add("服务端地址无法解析")
       setApi({ state: "fail", detail: "服务端地址不合法" })
       setCollab({ state: "fail", detail: "无法确定服务端" })
       setSignaling({ state: "fail", detail: "无法确定服务端" })
     } else {
+      add("服务端 " + target.origin + "（" + (SOURCE_TEXT[target.source] ?? target.source) + "）")
       const [apiResult, collabResult, signalingResult] = await Promise.all([
         probeApi(target.origin),
         probeWebSocket(target.wsOrigin + "/collab", false),
@@ -260,12 +293,27 @@ export function StatusPage() {
       setApi(apiResult)
       setCollab(collabResult)
       setSignaling(signalingResult)
+      add("API /api/health: " + stateText(apiResult.state) + " · " + apiResult.detail +
+        (apiResult.ms === undefined ? "" : " · " + apiResult.ms + " ms") +
+        (apiResult.error ? " · " + apiResult.error : ""))
+      add("协同 /collab: " + stateText(collabResult.state) + " · " + collabResult.detail +
+        (collabResult.ms === undefined ? "" : " · " + collabResult.ms + " ms") +
+        (collabResult.error ? " · " + collabResult.error : ""))
+      add("信令 /signaling: " + stateText(signalingResult.state) + " · " + signalingResult.detail +
+        (signalingResult.ms === undefined ? "" : " · " + signalingResult.ms + " ms") +
+        (signalingResult.error ? " · " + signalingResult.error : ""))
     }
 
     const iceResult = await probeIce()
     if (!alive()) return
     setIce(iceResult.result)
     setCandidates(iceResult.candidates)
+    const iceSummary = summarizeCandidates(iceResult.candidates)
+    add("ICE 候选: " + stateText(iceResult.result.state) + " · " + iceResult.result.detail +
+      " · host " + iceSummary.host + " / srflx " + iceSummary.srflx +
+      " / relay " + iceSummary.relay + " / mDNS " + iceSummary.mdns +
+      (iceResult.result.error ? " · " + iceResult.result.error : ""))
+    add("检测完成")
     setRunning(false)
   }, [])
 
@@ -353,6 +401,16 @@ export function StatusPage() {
     "ICE 候选: " + stateText(ice.state) + " - " + ice.detail,
     "  总数 " + summary.total + "，host " + summary.host + "，srflx " + summary.srflx + "，relay " + summary.relay + "，mDNS " + summary.mdns,
     "  可用局域网地址: " + (summary.lan.length ? summary.lan.join(", ") : "无"),
+    "",
+    "检测日志:",
+    ...probeLogs,
+    "",
+    "最近客户端日志:",
+    ...appLogs.slice(-30).map((entry) =>
+      new Date(entry.ts).toLocaleTimeString() + " " + entry.level.toUpperCase() +
+      " [" + entry.scope + "] " + entry.message +
+      (entry.detail ? " · " + entry.detail : "")
+    ),
     "",
     "UA: " + navigator.userAgent,
   ].join("\n")
@@ -476,6 +534,22 @@ export function StatusPage() {
           </p>
         </section>
       </div>
+
+      <details className="status-report">
+        <summary>检测日志（{probeLogs.length} 条）</summary>
+        <pre className="status-log">{probeLogs.join(String.fromCharCode(10)) || "尚未检测"}</pre>
+      </details>
+
+      <details className="status-report">
+        <summary>最近客户端日志（{appLogs.length} 条）</summary>
+        <pre className="status-log">
+          {appLogs.slice(-60).map((entry) =>
+            new Date(entry.ts).toLocaleTimeString() + " " + entry.level.toUpperCase() +
+            " [" + entry.scope + "] " + entry.message +
+            (entry.detail ? " · " + entry.detail : "")
+          ).join(String.fromCharCode(10)) || "暂无"}
+        </pre>
+      </details>
 
       <details className="status-report">
         <summary>诊断报告（可手动复制）</summary>

@@ -14,6 +14,9 @@
  * 在可用性与安全性之间更平衡，且不会出现「忘了配就误以为有保护」。
  */
 import { timingSafeEqual } from '@colanwrite/shared/roomAuth'
+import { logger } from './logger.ts'
+
+const log = logger.child('admin')
 
 const TOKEN_BYTES = 24
 
@@ -29,6 +32,10 @@ let cached: string | null = null
 export function adminToken(): string {
   if (cached) return cached
   const fromEnv = process.env['ADMIN_TOKEN']
+  if (fromEnv && fromEnv.length < 8) {
+    // 显式配置却太短时给出原因，避免用户以为自定义令牌已生效
+    log.warn('token-too-short', { length: fromEnv.length, fallback: 'random' })
+  }
   cached = fromEnv && fromEnv.length >= 8 ? fromEnv : randomToken()
   return cached
 }
@@ -68,7 +75,7 @@ export function printAdminTokenOnce(): void {
   if (printed) return
   printed = true
   const t = adminToken()
-  const src = adminTokenFromEnv() ? '来自环境变量 ADMIN_TOKEN' : '系统随机生成，重启后会变化'
+  const src = adminTokenFromEnv() ? '来自启动配置（ADMIN_TOKEN 或 --admin-token）' : '系统随机生成，重启后会变化'
   console.log('')
   console.log('=== 管理面板 ===')
   console.log('  地址: /admin')

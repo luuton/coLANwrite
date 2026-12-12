@@ -9,6 +9,11 @@ import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
 import { handleLanAddresses } from './lan-addresses.ts'
 import { RoomPersistenceError } from './room-store.ts'
+import { logger } from './logger.ts'
+import { requestIp } from './request.ts'
+
+const log = logger.child('api')
+const audit = logger.child('audit')
 
 /**
  * 统计各房间磁盘占用（字节）。
@@ -21,7 +26,8 @@ function diskUsageByRoom(): Map<string, number> {
   let files: string[]
   try {
     files = readdirSync(DATA_DIR)
-  } catch {
+  } catch (error) {
+    log.warn('disk-scan-failed', { error })
     return out
   }
   for (const f of files) {
@@ -29,8 +35,9 @@ function diskUsageByRoom(): Map<string, number> {
     const code = decodeURIComponent(f.slice(0, -5))
     try {
       out.set(code, statSync(join(DATA_DIR, f)).size)
-    } catch {
-      // 文件在遍历中被删除等情况，忽略
+    } catch (error) {
+      // 文件在遍历中被删除等情况，记录 debug 便于排查磁盘统计异常
+      log.debug('disk-stat-failed', { file: f, error })
     }
   }
   return out
@@ -51,7 +58,9 @@ function removeRoomFile(code: string): boolean {
   try {
     unlinkSync(file)
     return true
-  } catch {
+  } catch (error) {
+    // 删除记录成功但文件残留，会让短码复用时恢复旧正文，必须留下告警
+    log.warn('room-file-remove-failed', { room: code, error })
     return false
   }
 }
@@ -91,6 +100,17 @@ async function readBody(req: IncomingMessage, limit = 1 << 20): Promise<string> 
   })
 }
 
+/** 请求体异常：只记录原因与来源，不记录原始内容 */
+function logBadBody(req: IncomingMessage, pathname: string, error: unknown): void {
+  const tooLarge = error instanceof Error && error.message === 'payload too large'
+  log.warn('bad-request', {
+    ip: requestIp(req),
+    method: req.method,
+    path: pathname,
+    reason: tooLarge ? 'payload-too-large' : 'invalid-json',
+  })
+}
+
 /**
  * 房间相关 API。
  * 返回 true 表示已处理，false 表示不是本模块负责的路径。
@@ -109,11 +129,22 @@ export async function handleApi(
   try {
     return await handleRoomApi(req, res, pathname, countOf, disconnectRoom)
   } catch (error) {
-    if (!(error instanceof RoomPersistenceError)) throw error
-    // 本地保留系统错误码和操作名，响应仍只给可重试提示，不泄漏文件路径。
-    console.error('[rooms] 持久化失败', error.message)
-    // 摘要与归属只在磁盘落盘成功后才算提交成功，客户端可安全重试。
-    json(res, 503, { error: '房间信息暂时无法保存，请稍后重试' })
+    const fields = {
+      method: req.method,
+      path: pathname,
+      ip: requestIp(req),
+      error,
+    }
+    if (error instanceof RoomPersistenceError) {
+      // 本地保留系统错误码和操作名，响应仍只给可重试提示，不泄漏文件路径。
+      log.error('persist-failed', fields)
+      if (!res.headersSent) json(res, 503, { error: '房间信息暂时无法保存，请稍后重试' })
+      return true
+    }
+    // 未预期异常不能把请求挂在半空，也不能让异常逃逸成 unhandledRejection。
+    log.error('unhandled', fields)
+    if (!res.headersSent) json(res, 500, { error: '服务器内部错误' })
+    else res.end()
     return true
   }
 }
@@ -161,7 +192,8 @@ async function handleRoomApi(
           password = body.password
         }
       }
-    } catch {
+    } catch (error) {
+      logBadBody(req, pathname, error)
       json(res, 400, { error: '请求格式不正确' })
       return true
     }
@@ -172,7 +204,17 @@ async function handleRoomApi(
     const ownerHash = await hashPassword(ownerToken, 'owner')
 
     const room = registry.allocate(title, hash, ownerHash)
-    if (!room) { json(res, 503, { error: '房间数量已达上限' }); return true }
+    if (!room) {
+      log.warn('room-limit', { ip: requestIp(req) })
+      json(res, 503, { error: '房间数量已达上限' })
+      return true
+    }
+
+    audit.info('room-created', {
+      room: room.code,
+      ip: requestIp(req),
+      hasPassword: hash !== null,
+    })
 
     json(res, 201, {
       code: room.code,
@@ -209,7 +251,8 @@ async function handleRoomApi(
         const body = JSON.parse(raw) as { ownerToken?: unknown }
         if (typeof body.ownerToken === 'string') token = body.ownerToken
       }
-    } catch {
+    } catch (error) {
+      logBadBody(req, pathname, error)
       json(res, 400, { error: '请求格式不正确' })
       return true
     }
@@ -217,6 +260,7 @@ async function handleRoomApi(
     // 恒定时间比较摘要，避免时序侧信道
     const provided = await hashPassword(token, 'owner')
     if (!timingSafeEqual(provided, room.ownerHash)) {
+      log.warn('owner-auth-failed', { room: code, action: 'close', ip: requestIp(req) })
       json(res, 403, { error: '只有创建者可以关闭该房间' })
       return true
     }
@@ -224,6 +268,12 @@ async function handleRoomApi(
     registry.close(room.name)
     // 仅标记不够：已连接的用户仍能继续编辑，必须主动断开
     const kicked = disconnectRoom?.(room.name) ?? 0
+    audit.info('room-closed', {
+      room: room.code,
+      actor: 'owner',
+      kicked,
+      ip: requestIp(req),
+    })
     json(res, 200, { ok: true, code: room.code, closedAt: room.closedAt, kicked })
     return true
   }
@@ -231,6 +281,11 @@ async function handleRoomApi(
 /** 管理接口统一鉴权：失败直接 401 返回 */
   const requireAdmin = (): boolean => {
     if (verifyAdmin(req.headers as Record<string, string | string[] | undefined>)) return true
+    log.warn('admin-auth-failed', {
+      ip: requestIp(req),
+      method: req.method,
+      path: pathname,
+    })
     json(res, 401, { error: '需要管理令牌（Authorization: Bearer <token>）' })
     return false
   }
@@ -258,19 +313,22 @@ async function handleRoomApi(
         if (typeof body.ownerToken === 'string') token = body.ownerToken
         if (typeof body.title === 'string') title = body.title.trim()
       }
-    } catch {
+    } catch (error) {
+      logBadBody(req, pathname, error)
       json(res, 400, { error: '请求格式不正确' })
       return true
     }
 
     const provided = await hashPassword(token, 'owner')
     if (!timingSafeEqual(provided, room.ownerHash)) {
+      log.warn('owner-auth-failed', { room: code, action: 'title', ip: requestIp(req) })
       json(res, 403, { error: '只有创建者可以修改该房间' })
       return true
     }
     if (!title) { json(res, 400, { error: '标题不能为空' }); return true }
 
     registry.setTitle(room.name, title)
+    audit.info('room-renamed', { room: code, actor: 'owner', ip: requestIp(req) })
     json(res, 200, { ok: true, code: room.code, title: registry.get(code)?.title })
     return true
   }
@@ -291,13 +349,15 @@ async function handleRoomApi(
         const body = JSON.parse(raw) as { title?: unknown }
         if (typeof body.title === 'string') title = body.title.trim()
       }
-    } catch {
+    } catch (error) {
+      logBadBody(req, pathname, error)
       json(res, 400, { error: '请求格式不正确' })
       return true
     }
     if (!title) { json(res, 400, { error: '标题不能为空' }); return true }
 
     registry.setTitle(room.name, title)
+    audit.info('room-renamed', { room: code, actor: 'admin', ip: requestIp(req) })
     json(res, 200, { ok: true, code: room.code, title: registry.get(code)?.title })
     return true
   }
@@ -344,6 +404,12 @@ async function handleRoomApi(
 
     registry.close(room.name)
     const kicked = disconnectRoom?.(room.name) ?? 0
+    audit.info('room-closed', {
+      room: room.code,
+      actor: 'admin',
+      kicked,
+      ip: requestIp(req),
+    })
     json(res, 200, { ok: true, code: room.code, closedAt: room.closedAt, kicked })
     return true
   }
@@ -359,6 +425,12 @@ async function handleRoomApi(
     registry.remove(room.name)
     // 同步清理磁盘文档，避免残留占用空间与短码复用时的旧内容复活
     const fileRemoved = removeRoomFile(room.code)
+    audit.info('room-removed', {
+      room: code,
+      actor: 'admin',
+      fileRemoved,
+      ip: requestIp(req),
+    })
     json(res, 200, { ok: true, code, fileRemoved })
     return true
   }
@@ -399,6 +471,7 @@ async function handleRoomApi(
     return true
   }
 
+  log.debug('not-found', { method: req.method, path: pathname, ip: requestIp(req) })
   json(res, 404, { error: 'not found' })
   return true
 }

@@ -81,7 +81,7 @@ export class WsProvider extends BaseProvider {
           this.synced = false
           this.phase = 'auth-failed'
           this.emitStatus()
-          try { this.provider.configuration.websocketProvider.disconnect() } catch { /* ignore */ }
+          try { this.provider.configuration.websocketProvider.disconnect() } catch (error) { console.debug('[provider] 关闭底层连接失败', error) }
         })
       },
     })
@@ -120,7 +120,8 @@ export class WsProvider extends BaseProvider {
    */
   reconnect(): void {
     if (this.isDestroyed()) return
-    try { this.provider.destroy() } catch { /* 已断开时可能抛错，忽略 */ }
+    console.debug('[provider] 重建 ws provider')
+    try { this.provider.destroy() } catch (error) { console.debug('[provider] destroy 失败', error) }
     this.synced = false
     this.kicked = false
     this.phase = 'connecting'
@@ -130,7 +131,7 @@ export class WsProvider extends BaseProvider {
 
   protected doDestroy(): void {
     this.detachNetworkListeners()
-    try { this.provider.destroy() } catch { /* ignore */ }
+    try { this.provider.destroy() } catch (error) { console.debug('[provider] 关闭底层连接失败', error) }
   }
 
   /** 测试与诊断用：暴露底层实例只读引用 */

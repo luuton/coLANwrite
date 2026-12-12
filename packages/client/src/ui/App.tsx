@@ -19,6 +19,7 @@ import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
 import { Guide } from './Guide.tsx'
+import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
@@ -51,7 +52,7 @@ function readInitialRoom(): RoomTarget | null {
   // 表现为「能进入但房间不出现在列表、人数也不更新」。
   // 这里直接拒绝，让用户回到首页重新输入，而不是进入一个半残状态。
   if (!isValidShortCode(raw)) {
-    console.warn('[room] URL 中的短码不合法，已忽略:', raw)
+    clientLog.warn('invalid-short-code', raw)
     return null
   }
   return { code: raw, active: false, requiresPassword: params.get('protected') === '1' }

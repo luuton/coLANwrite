@@ -334,3 +334,31 @@ npm run test:rooms  # 构建后可选，使用两个独立浏览器进程做本�
 [MIT](./LICENSE) © coLANwrite contributors
 
 可自由使用、修改、再分发，包括商业用途；再分发时请保留版权与许可声明。
+
+### 日志
+
+服务端日志默认写 stdout，错误写 stderr，交给 systemd/journald 或重定向文件即可。
+
+```bash
+LOG_LEVEL=debug npm run dev:full      # error | warn | info | debug（默认 info）
+LOG_FORMAT=json npm run dev:full      # text | json（默认 text）
+```
+
+- `app.audit`：建房、关房、改名、删除（含操作者 admin/owner）
+- `app.auth`：鉴权通过、口令错误、房间关闭/不存在、限流封禁
+- `app.api` / `app.http`：管理令牌失败、创建者凭证失败、非法请求、静态资源异常
+- 日志不会记录口令、令牌、正文或请求体内容
+
+公网部署仍建议保留 Nginx access log；应用层日志未做文件轮转，建议交给 journald 或外部日志系统。
+
+### 自定义管理令牌
+
+`/admin` 的管理令牌默认随机生成并打印在启动日志里。长期使用时可以固定下来：
+
+```bash
+ADMIN_TOKEN=my-long-admin-token npm run dev:full
+npm run dev:full -- --admin-token=my-long-admin-token
+```
+
+Windows 双击 `start.cmd` 时会提示输入管理令牌；直接回车则自动生成。
+令牌至少 8 个字符，过短会退回随机令牌并打印警告。不要把令牌提交到仓库。

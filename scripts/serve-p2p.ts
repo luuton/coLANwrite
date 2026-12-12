@@ -10,6 +10,7 @@ import { startStack } from '../packages/server/src/stack.ts'
 import { checkCertCoverage, localIPv4 } from '../packages/server/src/tls.ts'
 import { existsSync } from 'node:fs'
 import { DIST, guardOrExit } from './startup-guard.ts'
+import { logger } from '../packages/server/src/logger.ts'
 
 const PORT = Number(process.env['PORT'] ?? 8443)
 
@@ -51,3 +52,15 @@ const shutdown = async (): Promise<void> => {
 }
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
+
+const fatal = logger.child('process')
+process.on('uncaughtException', (error) => {
+  fatal.error('uncaught-exception', { error })
+  process.exit(1)
+})
+process.on('unhandledRejection', (reason) => {
+  fatal.error('unhandled-rejection', {
+    error: reason instanceof Error ? reason : String(reason),
+  })
+  process.exit(1)
+})
