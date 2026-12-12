@@ -14,6 +14,7 @@
     "cert": "node --experimental-strip-types scripts/gen-cert.ts",
     "dev:p2p": "node --experimental-strip-types scripts/serve-p2p.ts",
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
+    "dev:backend": "node --experimental-strip-types scripts/serve-full.ts --no-static",
     "discover": "node --experimental-strip-types scripts/discover.ts",
     "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
     "test:editor": "node --experimental-strip-types scripts/check-editor.ts",

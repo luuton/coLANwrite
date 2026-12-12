@@ -19,3 +19,6 @@ packages/server/data/
 
 # 本地运行日志
 logs-live*.txt
+
+# Docker 本地环境变量（含管理令牌）
+.env

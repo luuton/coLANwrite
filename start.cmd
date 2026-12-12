@@ -40,12 +40,17 @@ if /i not "%~1"=="p2p" (
 echo Starting server...
 
 echo.
-if /i "%~1"=="p2p" (
-  echo   Mode: A - P2P ^(signaling only, server can retire^)
-  call npm run dev:p2p
+if /i "%~1"=="backend" (
+  echo   Mode: B - Backend only ^(API + collab + signaling, no static page^)
+  call npm run dev:backend
 ) else (
-  echo   Mode: B - Full server ^(recommended^)
-  call npm run dev:full
+  if /i "%~1"=="p2p" (
+    echo   Mode: A - P2P ^(signaling only, server can retire^)
+    call npm run dev:p2p
+  ) else (
+    echo   Mode: B - Full server ^(recommended^)
+    call npm run dev:full
+  )
 )
 if errorlevel 1 goto fail
 exit /b 0

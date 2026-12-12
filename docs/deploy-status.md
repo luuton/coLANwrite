@@ -128,3 +128,20 @@ systemctl restart colanwrite && systemctl reload nginx
 - 房间口令通过 WebSocket token 传输，依赖 TLS 保护。自签名证书下用户会看到警告，
   需先接受才能建立连接。
 - 无限流回退机制：口令错误次数不计数，强口令仍是必要的。
+
+## 九、最近一次后端部署（2026-12-13）
+
+| 项 | 结果 |
+| --- | --- |
+| 代码 | 本地工作树通过 tar 覆盖 `/opt/colanwrite`，保留 `certs/` 与 `data/` |
+| 依赖 | 未在服务器重装，仅补了缺失的 `uqr` |
+| 服务 | `colanwrite.service` 已 enable + start，`/etc/colanwrite.env` 保存持久管理令牌（600） |
+| Nginx | `nginx` 已 enable + start，443/8443 → 127.0.0.1:8843 |
+| 外部验证 | 443/8443 `/api/health` 200、页面 200、管理令牌校验 200 |
+| 信令 | wss `/signaling` ping/pong 正常 |
+| 协同 | 外部浏览器建房、显示「已同步」、写入成功；测试房间已删除 |
+| 资源 | Node RSS 约 75 MB |
+
+注意：这次直接用本地工作树覆盖，服务器仓库仍停在旧提交且有本地修改。
+后续更新建议先在本地提交并推送，再在服务器用 `git fetch` + `git reset --hard`（先备份 `data/` 与 `certs/`），
+或在服务器 `git stash` 后 pull。不要直接 `git pull` 覆盖未知本地改动。

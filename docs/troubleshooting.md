@@ -1,0 +1,77 @@
+# 故障排查
+
+## 先看这三个地方
+
+1. 浏览器打开 `/status` 连接诊断，自动检测环境、API、协同、信令与 ICE 候选
+2. 主机打开 `https://localhost:8443/api/health`，应返回 `{"ok":true,...}`
+3. 服务端终端或日志文件，按 `app.auth` / `app.api` / `app.http` 查看原因
+
+## 更新后打不开，或能进编辑器但一直离线
+
+1. 先保留未同步的文字，不要清空站点数据。停止旧实例（Ctrl+C，或 Windows 双击 `start.cmd`）。
+2. 依次执行 `npm ci`、`npm run build:client`、`npm run dev:full`。仅开前端开发服务器无法提供协作服务。
+3. 主机先访问 `/api/health`；其他设备再访问 `https://<主机局域网IP>:8443/api/health`。
+   本机通、其他设备超时需要检查地址、端口、防火墙与 Wi-Fi 是否允许设备互访。
+4. 接口可达但仍不同步：检查「服务端」是否指向当前主机，开发者工具里 `/collab` 的 WebSocket 是否连通。
+   浏览器可以从缓存加载编辑器，未同步的内容只有本机可见。
+
+## 常见启动错误
+
+| 现象 | 原因 | 解决 |
+| --- | --- | --- |
+| `EADDRINUSE ... 8443` | 旧进程未退出 | `npm run stop`，或 `PORT=8444 npm run dev:full` |
+| `未找到证书` | 首次运行或换网络后 IP 变化 | `npm run cert` |
+| 页面 404 / 空白 | 前端未构建 | `npm run build:client` |
+| 证书警告 | 自签名证书未被信任 | 导入证书，见下节 |
+| 方案 A 下服务器模式显示已离线 | 方案 A 只有信令，没有协同服务 | 用 P2P 模式，或改用 `dev:full` |
+| P2P 一直同步中 | 对端未进入同一房间，或被 mDNS 混淆 | 确认短码一致；见下节 |
+
+## 跨设备 P2P 连不上
+
+症状：手机和电脑都能进房间、都显示在线人数，但内容不同步。
+
+原因：Chrome/Edge 把 WebRTC 本地 IP 替换成随机 `.local` 主机名（mDNS 混淆）。
+同机测试可解析，跨设备经常失败。
+
+确认：打开 `/status`，如果候选地址是 `xxxx.local` 而不是 `192.168.x.x`，就是这个问题。
+
+解决（任选其一）：
+
+```bash
+npm run open:p2p    # 用带正确参数的浏览器启动，仅影响本次会话
+```
+
+或手动启动浏览器：
+
+```text
+msedge.exe --disable-features=WebRtcHideLocalIpsWithMdns
+```
+
+或改用服务器模式（推荐跨设备使用）。
+
+手机浏览器通常不能加启动参数。跨设备演示时让电脑端带参数启动，手机正常访问即可。
+
+## 导入证书
+
+不导入也能用（手动点过警告页），但每次重启浏览器都会再提示，且无法注册 Service Worker。
+
+```bash
+# Windows（当前用户，无需管理员）
+certutil -user -addstore Root "packages/server/certs/cert.pem"
+
+# macOS
+sudo security add-trusted-cert -d -r trustRoot \
+  -k /Library/Keychains/System.keychain packages/server/certs/cert.pem
+```
+
+导入后重启浏览器。证书文件在 `packages/server/certs/`，私钥不要外发。
+
+## 安全问题
+
+公网部署至少要做：
+
+1. 房间设置口令（否则知道短码即可读写）
+2. 前面套 Nginx 限流
+3. 限制 `/admin` 只允许内网访问
+
+审计结论见 [security-audit.md](./security-audit.md)，反向代理配置见 [deploy-nginx.md](./deploy-nginx.md)。

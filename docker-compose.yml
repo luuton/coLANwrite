@@ -1,0 +1,32 @@
+services:
+  colanwrite:
+    build: .
+    image: colanwrite:latest
+    container_name: colanwrite
+    restart: unless-stopped
+    ports:
+      # 只绑回环，由宿主机 Nginx 终止 TLS / 对外
+      - "127.0.0.1:8843:8443"
+    environment:
+      PORT: "8443"
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?请在 .env 中设置 ADMIN_TOKEN}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      # 桥接网络无法把 UDP 广播送到局域网，默认关闭
+      COLANWRITE_DISCOVERY: "0"
+    volumes:
+      - ./packages/server/certs:/app/packages/server/certs:ro
+      - colanwrite-data:/app/packages/server/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('https').get({host:'127.0.0.1',port:process.env.PORT||8443,path:'/api/health',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  colanwrite-data:
