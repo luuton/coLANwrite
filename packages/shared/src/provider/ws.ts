@@ -21,6 +21,8 @@ export class WsProvider extends BaseProvider {
   private provider: HocuspocusProvider
   private readonly doc: Y.Doc
   private readonly opts: CreateProviderOptions
+  /** 服务端主动踢出后忽略后续状态事件，避免覆盖 auth-failed 提示 */
+  private kicked = false
 
   constructor(doc: Y.Doc, opts: CreateProviderOptions) {
     super()
@@ -48,7 +50,7 @@ export class WsProvider extends BaseProvider {
         this.setAccess(scope === 'readonly' ? 'readonly' : 'read-write')
       },
       onStatus: ({ status }) => {
-        if (this.isDestroyed()) return
+        if (this.isDestroyed() || this.kicked) return
         if (status === 'connected') {
           this.setPhase('connected')
         } else if (status === 'connecting') {
@@ -66,6 +68,21 @@ export class WsProvider extends BaseProvider {
       onAuthenticationFailed: () => {
         // 与离线区分：重连解决不了口令错误，界面应直接提示原因
         this.setPhase('auth-failed')
+      },
+      onClose: () => {
+        if (this.isDestroyed()) return
+        // 服务端主动踢出（管理员关闭房间等）只发送 CLOSE 协议消息，
+        // 底层 WebSocket 不会断开，onStatus 不会触发，界面会一直停在"已连接/已同步"。
+        // 用微任务等同步的 status 事件先处理：网络断线时 phase 已被改成重连/离线，
+        // 只有仍处于 connected 才能判定为服务端踢出。
+        queueMicrotask(() => {
+          if (this.isDestroyed() || this.kicked || this.phase !== 'connected') return
+          this.kicked = true
+          this.synced = false
+          this.phase = 'auth-failed'
+          this.emitStatus()
+          try { this.provider.configuration.websocketProvider.disconnect() } catch { /* ignore */ }
+        })
       },
     })
 
@@ -105,6 +122,7 @@ export class WsProvider extends BaseProvider {
     if (this.isDestroyed()) return
     try { this.provider.destroy() } catch { /* 已断开时可能抛错，忽略 */ }
     this.synced = false
+    this.kicked = false
     this.phase = 'connecting'
     this.provider = this.build()
     this.emitStatus()

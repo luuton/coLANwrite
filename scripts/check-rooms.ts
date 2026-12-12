@@ -17,7 +17,9 @@ const ready = (page: Page) => page.locator('.sync-chip.is-synced').waitFor({ tim
 
 async function launch(url: string, name: string): Promise<Page> {
   const executablePath = process.env['BROWSER_PATH']
-  const browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'msedge' })
+  // 开发证书是自签名的，Playwright 的独立配置不继承系统信任链，测试里显式忽略。
+  const options = { args: ['--ignore-certificate-errors'] }
+  const browser = await chromium.launch(executablePath ? { executablePath, ...options } : { channel: 'msedge', ...options })
   browsers.push(browser)
   const page = await browser.newPage()
   page.setDefaultTimeout(8000)
@@ -115,6 +117,33 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   await button(b, '返回房间列表').click()
   await b.getByLabel('房间短码').waitFor()
   console.log('通过：关闭房间后，旧链接提示已关闭并可返回大厅')
+
+  // 服务端踢出回归：Hocuspocus 只发 CLOSE 协议消息、不断开 WebSocket，
+  // 客户端必须自己识别并切到"已关闭"，不能继续显示"已连接/已同步"。
+  await button(a, '新建房间').click()
+  await ready(a)
+  const kickRoom = await a.locator('.room-code').innerText()
+  await b.goto(url + '?room=' + kickRoom)
+  await ready(b)
+  const kicked = await a.evaluate(async ({ room, key }) => {
+    const list = JSON.parse(localStorage.getItem(key) ?? '[]') as Array<{ code: string; token: string }>
+    const token = list.find((r) => r.code === room)?.token ?? ''
+    const res = await fetch('/api/rooms/' + room + '/close', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ownerToken: token }),
+    })
+    return { status: res.status, body: await res.json() as { kicked?: number } }
+  }, { room: kickRoom, key: 'colanwrite:ownedRooms' })
+  assert.equal(kicked.status, 200)
+  assert.ok((kicked.body.kicked ?? 0) >= 1)
+  await a.getByText('该房间已关闭').waitFor()
+  await b.getByText('该房间已关闭').waitFor()
+  assert.equal(await a.locator(editor).count(), 0)
+  await button(a, '返回房间列表').click()
+  await button(b, '返回房间列表').click()
+  await a.getByLabel('房间短码').waitFor()
+  console.log('通过：在线成员被服务端踢出后立即显示已关闭')
   // 口令本身也可以以观察者标记开头。
   const password = 'ro:' + crypto.randomUUID().slice(0, 16)
   await a.getByLabel('房间口令').fill(password)
