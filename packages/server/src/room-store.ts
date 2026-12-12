@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -16,6 +17,33 @@ import { isValidShortCode } from '@colanwrite/shared/protocol'
 import type { RoomRecord } from './room.ts'
 
 export type StoredRoom = Omit<RoomRecord, 'users'>
+
+const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80] as const
+const waitState = new Int32Array(new SharedArrayBuffer(4))
+
+/** Windows 的目标文件可能被其他进程短暂占用，只重试原子替换这一步。 */
+function replaceFileSync(source: string, target: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(source, target)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code
+      const delay = RENAME_RETRY_DELAYS_MS[attempt]
+      if (process.platform !== 'win32' || delay === undefined ||
+          (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error
+      // 目录占位等明确的结构错误无需等待，检查失败也保留原 rename 错误。
+      try {
+        if (statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw error
+      } catch {
+        throw error
+      }
+      // save 与 RoomRegistry 的内存回滚保持同步，重试最多额外等待 150ms。
+      // 其他进程可在等待期间释放句柄，不依赖当前事件循环的定时器。
+      Atomics.wait(waitState, 0, 0, delay)
+    }
+  }
+}
 
 /** 持久化失败时不能降级成空注册表，否则原有口令与归属会丢失。 */
 export class RoomPersistenceError extends Error {
@@ -77,7 +105,6 @@ export class FileRoomStore {
   }
 
   load(): StoredRoom[] {
-    if (!existsSync(this.filePath)) return []
     try {
       const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown>
       if (!data || data.version !== 1 || !Array.isArray(data.rooms) || data.rooms.length > 500) {
@@ -89,6 +116,9 @@ export class FileRoomStore {
       }
       return rooms
     } catch (cause) {
+      // existsSync 也会在访问失败时返回 false。只把真正不存在当成空表，
+      // 避免启用持久化时将一次读权限故障误判为全新数据目录。
+      if ((cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return []
       throw new RoomPersistenceError('无法读取房间注册表；请保留原文件并检查数据目录', { cause })
     }
   }
@@ -96,24 +126,34 @@ export class FileRoomStore {
   save(rooms: Iterable<RoomRecord>): void {
     const tempPath = `${this.filePath}.${randomUUID()}.tmp`
     let fd: number | undefined
+    let ownsTemp = false
     try {
       // 显式选字段，在线人数和未来新增的连接状态不得被写入文件。
       const entries: StoredRoom[] = [...rooms].map(({ users: _users, ...room }) => parseRoom(room))
       mkdirSync(dirname(this.filePath), { recursive: true })
       fd = openSync(tempPath, 'wx', 0o600)
+      ownsTemp = true
       writeFileSync(fd, JSON.stringify({ version: 1, rooms: entries }) + '\n', 'utf8')
       fsyncSync(fd)
       closeSync(fd)
       fd = undefined
       // 同目录替换：写完并刷盘后才覆盖旧版本，失败时保留原注册表。
-      renameSync(tempPath, this.filePath)
+      replaceFileSync(tempPath, this.filePath)
+      ownsTemp = false
     } catch (cause) {
-      throw new RoomPersistenceError('无法保存房间注册表；请检查数据目录是否可写', { cause })
+      const native = cause as NodeJS.ErrnoException | undefined
+      const detail = [native?.code, native?.syscall].filter(Boolean).join(' / ')
+      throw new RoomPersistenceError(
+        `无法保存房间注册表${detail ? `（${detail}）` : ''}；请检查数据目录是否可写或文件是否被占用`,
+        { cause },
+      )
     } finally {
       if (fd !== undefined) {
         try { closeSync(fd) } catch { /* 保留原来的持久化错误 */ }
       }
-      try { unlinkSync(tempPath) } catch { /* 成功替换后临时文件已不存在 */ }
+      if (ownsTemp) {
+        try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误，不删除旧注册表 */ }
+      }
     }
   }
 

@@ -110,6 +110,8 @@ export async function handleApi(
     return await handleRoomApi(req, res, pathname, countOf, disconnectRoom)
   } catch (error) {
     if (!(error instanceof RoomPersistenceError)) throw error
+    // 本地保留系统错误码和操作名，响应仍只给可重试提示，不泄漏文件路径。
+    console.error('[rooms] 持久化失败', error.message)
     // 摘要与归属只在磁盘落盘成功后才算提交成功，客户端可安全重试。
     json(res, 503, { error: '房间信息暂时无法保存，请稍后重试' })
     return true
