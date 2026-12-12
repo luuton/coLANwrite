@@ -16,6 +16,8 @@ import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
+import { BrandMark } from './BrandMark.tsx'
+import { REPO_URL } from './SiteFooter.tsx'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -177,7 +179,10 @@ export function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="app-header-left">
-          <h1 className="app-title">coLANwrite</h1>
+          <h1 className="app-title">
+            <BrandMark size={22} />
+            <span>coLANwrite</span>
+          </h1>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
             requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
@@ -191,6 +196,10 @@ export function App() {
             aria-invalid={nameEmpty ? 'true' : 'false'}
             title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
           />
+          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
+            title="GitHub 开源仓库">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
         </div>
       </header>
 
@@ -220,6 +229,12 @@ export function App() {
               <li>P2P 演示请等状态显示"已同步"后再关闭服务器。</li>
               <li>超过 13 人建议切回服务器模式。</li>
               <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
+              <li>
+                <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
+                  GitHub 项目主页
+                </a>
+                <span className="help-version">v{__APP_VERSION__}</span>
+              </li>
             </ul>
           </section>
         </aside>

@@ -9,6 +9,8 @@ import { normalizeShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
+import { BrandMark } from './BrandMark.tsx'
+import { SiteFooter } from './SiteFooter.tsx'
 import { resolveBackend } from '@colanwrite/shared'
 
 interface LobbyProps {
@@ -197,7 +199,12 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
   if (invite) {
     return (
       <div className="lobby">
-        <header className="lobby-header"><h1>coLANwrite</h1></header>
+        <header className="lobby-header">
+          <div className="lobby-brand">
+            <BrandMark size={30} />
+            <h1>coLANwrite</h1>
+          </div>
+        </header>
         <section className="lobby-card">
           <h2>加入房间 <code className="room-code">{code}</code>
             {observeOnly && <span className="readonly-chip">观察者</span>}
@@ -214,6 +221,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
             )}
           </div>
         </section>
+        <SiteFooter />
       </div>
     )
   }
@@ -221,10 +229,19 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
   return (
     <div className="lobby">
       <header className="lobby-header">
-        <h1>coLANwrite</h1>
+        <div className="lobby-brand">
+          <BrandMark size={38} />
+          <h1>coLANwrite</h1>
+        </div>
         <p className="lobby-tagline">
           局域网内实时协作，不依赖公网，数据留在你自己的设备上
         </p>
+        <ul className="lobby-badges" aria-label="核心特性">
+          <li>无需公网</li>
+          <li>CRDT 实时合并</li>
+          <li>离线可用</li>
+          <li>开源</li>
+        </ul>
       </header>
 
       <section className="lobby-card">
@@ -359,6 +376,8 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
           </ul>
         )}
       </section>
+
+      <SiteFooter />
     </div>
   )
 }

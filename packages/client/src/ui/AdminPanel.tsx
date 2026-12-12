@@ -5,6 +5,7 @@ import {
   type AdminRoom, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
 import { useDialog } from './Dialog.tsx'
+import { REPO_URL } from './SiteFooter.tsx'
 
 /**
  * 后端管理面板（/admin）。
@@ -182,6 +183,11 @@ export function AdminPanel() {
       <header className="admin-header">
         <h1>后端管理</h1>
         <div className="admin-actions">
+          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
+            title="GitHub 开源仓库">
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+          <span className="admin-version">v{__APP_VERSION__}</span>
           <label className="admin-auto">
             <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
             自动刷新
