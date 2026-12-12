@@ -18,7 +18,9 @@ const ready = (page: Page) => page.locator('.sync-chip.is-synced').waitFor({ tim
 
 async function launch(url: string, name: string): Promise<Page> {
   const executablePath = process.env['BROWSER_PATH']
-  const browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'msedge' })
+  // 开发证书是自签名的，Playwright 的独立配置不继承系统信任链，测试里显式忽略。
+  const options = { args: ['--ignore-certificate-errors'] }
+  const browser = await chromium.launch(executablePath ? { executablePath, ...options } : { channel: 'msedge', ...options })
   browsers.push(browser)
   const page = await browser.newPage()
   page.on('pageerror', error => pageErrors.push(error.message))
