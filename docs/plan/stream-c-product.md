@@ -172,3 +172,4 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-13 · wula-Jin · F17 文档导出 P1：Markdown（手写 JSON 映射，纯函数）、HTML（内联样式骨架）、打印 PDF（隐藏 iframe）。入口在右侧栏 ExportPanel，未改 A 线的 Toolbar。新增 8 条单测，浏览器实测标题/列表/表格/自动链接导出正确 · feature
 - 2026-12-13 · wula-Jin · F17 验收补齐：Playwright 实测 4632 字（80 段）导出 Markdown 43 ms、HTML 28 ms 且导出后编辑器仍可输入；观察者导出内容与编辑者一致，编辑者侧流量/历史/正文均无变化，确认导出为纯读快照不产生 CRDT update · test
 - 2026-12-13 · wula-Jin · 版本恢复 UI：HistoryPanel 增加「恢复到此版本」，覆盖式操作走二次确认（危险样式），只读/观察者禁用，停在最新帧禁用；App 在回放退出后再应用恢复，避免在只读态写文档。Playwright 实测：三段文档恢复到第 4 帧，第三段消失且另一客户端同步一致。 · feature
+- 2026-12-13 · wula-Jin · 大纲导航与章节锚点：侧栏列出 H1–H3 并缩进，点击滚动+光标定位，每项可复制 `#h=<标题>` 直达链接。纯 C 线（`ui/outline.ts` + `ui/OutlinePanel.tsx`），未改 A 线。锚点用标题文本而非节点 ID，改名后旧链接失效（已在文档写明）。两个坑：带锚点打开时内容分批同步，需跳转后复查重试；未信任证书的 https 非安全上下文，`navigator.clipboard` 不可用，改用 execCommand 兜底。Playwright 实测跳转/复制/新页直达/观察者可用，203 测试全绿。 · feature
