@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
+import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
 
 interface EditorPaneProps {
   editor: Editor | null
@@ -23,6 +25,24 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
     },
   })
 
+  // 图片被拦时在底栏提示一次，避免用户以为"粘贴没反应"
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    const onBlocked = (event: Event): void => {
+      const detail = (event as CustomEvent<ImageBlockedDetail>).detail
+      setNotice(detail?.reason === 'file'
+        ? '已忽略图片文件：只支持图片链接'
+        : '已忽略内嵌图片：只支持图片链接')
+    }
+    document.addEventListener(IMAGE_BLOCKED_EVENT, onBlocked)
+    return () => document.removeEventListener(IMAGE_BLOCKED_EVENT, onBlocked)
+  }, [])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
   return (
     <div className="editor-pane">
       <Toolbar editor={editor} disabled={!editable} />
@@ -35,7 +55,9 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
         <EditorContent editor={editor} />
       </div>
       <div className="editor-footer">
-        <span className="editor-count" aria-live="polite">{characters} 字</span>
+        {notice
+          ? <span className="editor-notice" role="status">{notice}</span>
+          : <span className="editor-count" aria-live="polite">{characters} 字</span>}
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">

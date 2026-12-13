@@ -1,4 +1,5 @@
 import type { JSONContent } from '@tiptap/core'
+import { normalizeImageUrl } from '../../editor/image.ts'
 
 /**
  * ProseMirror JSON → Markdown。
@@ -194,6 +195,15 @@ function blockToMarkdown(node: JSONContent): string {
     case 'table':
       return tableToMarkdown(node)
 
+    case 'image': {
+      // 只导出外链图片；非法或内嵌地址直接跳过，避免产出打不开的链接
+      const src = typeof node.attrs?.['src'] === 'string' ? node.attrs['src'] : ''
+      const alt = typeof node.attrs?.['alt'] === 'string' ? node.attrs['alt'] : ''
+      const safe = normalizeImageUrl(src)
+      if (!safe) return ''
+      return `![${escapeAltText(alt)}](${safe})`
+    }
+
     default: {
       if (node.content && node.content.some((child) => child.type !== 'text')) {
         return node.content.map(blockToMarkdown).filter((block) => block.length > 0).join(BLOCK_SEPARATOR)
@@ -217,4 +227,10 @@ export function toMarkdown(doc: JSONContent, options: MarkdownOptions = {}): str
   const head = title ? `# ${escapeText(title)}` : ''
   const text = [head, body].filter((part) => part.length > 0).join(BLOCK_SEPARATOR)
   return text.length === 0 ? '' : `${text}\n`
+}
+
+
+/** 图片替代文字里需要转义方括号与反斜杠，否则会截断 Markdown 链接语法 */
+function escapeAltText(text: string): string {
+  return text.replace(/([\\\[\]])/g, '\\$1')
 }

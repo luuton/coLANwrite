@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
+import { altFromUrl, normalizeImageUrl } from './image.ts'
 
 /** 高亮可选颜色。取值偏柔和，避免正文里出现刺眼的荧光色。 */
 const HIGHLIGHT_COLORS = [
@@ -99,6 +100,15 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     if (!editor.isDestroyed) editor.commands.focus()
   }
 
+  const openImage = async () => {
+    if (blocked || !editor.isEditable) return
+    await dialog.custom({
+      title: '插入图片',
+      render: ({ close }) => <ImageForm editor={editor} close={close} />,
+    })
+    if (!editor.isDestroyed) editor.commands.focus()
+  }
+
   const buttons: ToolButton[] = [
     { label: 'B', title: '加粗 (Ctrl+B)', isActive: () => editor.isActive('bold'), run: () => editor.chain().focus().toggleBold().run() },
     { label: 'I', title: '斜体 (Ctrl+I)', isActive: () => editor.isActive('italic'), run: () => editor.chain().focus().toggleItalic().run() },
@@ -115,6 +125,7 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     { label: '</>', title: '代码块', isActive: () => editor.isActive('codeBlock'), run: () => editor.chain().focus().toggleCodeBlock().run() },
     { label: '—', title: '分隔线', isActive: () => false, run: () => editor.chain().focus().setHorizontalRule().run() },
     { label: '链接', title: '设置链接', isActive: () => editor.isActive('link'), run: () => { void openLink() } },
+    { label: '图片', title: '插入图片链接', isActive: () => false, run: () => { void openImage() } },
     { label: '表格', title: '插入表格', isActive: () => false, enabled: () => !state?.table, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   ]
 
@@ -286,6 +297,56 @@ function LinkForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => 
         {hasLink && <button type="button" className="btn-ghost" onClick={() => apply(true)}>移除链接</button>}
         <button type="button" className="btn-ghost" onClick={() => close()}>取消</button>
         <button type="submit" className="btn-primary">保存链接</button>
+      </div>
+    </form>
+  )
+}
+
+
+function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => void }) {
+  const [address, setAddress] = useState('')
+  const [alt, setAlt] = useState('')
+  const [error, setError] = useState('')
+  const [broken, setBroken] = useState(false)
+  const src = normalizeImageUrl(address)
+
+  const apply = () => {
+    const url = normalizeImageUrl(address)
+    if (!url) {
+      setError('请输入以 http:// 或 https:// 开头的图片地址')
+      return
+    }
+    if (editor.isDestroyed || !editor.isEditable) {
+      setError('当前为只读模式，无法插入图片')
+      return
+    }
+    editor.chain().focus().setImage({ src: url, alt: alt.trim() || altFromUrl(url) }).run()
+    close(true)
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); apply() }}>
+      <label className="link-field">图片地址
+        <input className="dialog-input" aria-label="图片地址" placeholder="https://example.com/chart.png"
+          value={address} autoFocus
+          onChange={(e) => { setAddress(e.target.value); setError(''); setBroken(false) }}
+          aria-invalid={!!error} aria-describedby="editor-image-hint" />
+      </label>
+      <label className="link-field">替代文字（可留空）
+        <input className="dialog-input" aria-label="替代文字" placeholder="例如：采样曲线"
+          value={alt} onChange={(e) => setAlt(e.target.value)} />
+      </label>
+      <p id="editor-image-hint" className="dialog-desc">
+        只支持图片链接。图片不会上传到服务器，也不支持粘贴内嵌图片——那样会让文档体积暴涨。
+      </p>
+      {src && !broken && (
+        <img className="image-preview" src={src} alt="预览" onError={() => setBroken(true)} />
+      )}
+      {src && broken && <p className="field-error" role="alert">图片无法加载，请检查地址是否正确</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="btn-ghost" onClick={() => close()}>取消</button>
+        <button type="submit" className="btn-primary">插入图片</button>
       </div>
     </form>
   )

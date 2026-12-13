@@ -1,6 +1,7 @@
 import type { Extensions } from '@tiptap/core'
 import CharacterCount from '@tiptap/extension-character-count'
 import Highlight from '@tiptap/extension-highlight'
+import Image from '@tiptap/extension-image'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import StarterKit from '@tiptap/starter-kit'
@@ -44,6 +45,8 @@ export function createEditorExtensions(): Extensions {
     // 下划线不用单独装：StarterKit v3 默认注册 Underline（options.underline !== false），
     // 再引一次会触发 "Duplicate extension names" 警告。
     Highlight.configure({ multicolor: true }),
+    // 只允许外链：allowBase64 关掉，避免 <img src="data:..."> 被解析进文档
+    Image.configure({ inline: false, allowBase64: false }),
     CharacterCount,
   ]
 }

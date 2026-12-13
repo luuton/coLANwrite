@@ -5,6 +5,7 @@ import Collaboration from '@tiptap/extension-collaboration'
 import CollaborationCaret from '@tiptap/extension-collaboration-caret'
 import type { CollabProvider, PeerInfo } from '@colanwrite/shared'
 import { createEditorExtensions } from './extensions.ts'
+import { reportBlockedImage, stripInlineImages } from './image.ts'
 
 export interface UseEditorOptions {
   doc: Y.Doc | null
@@ -50,6 +51,23 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
         attributes: {
           class: 'colanwrite-editor',
           spellcheck: 'false',
+        },
+        // 从网页复制图片会带上 base64 的 <img>，这里剥掉，只留外链图片
+        transformPastedHTML: stripInlineImages,
+        // 直接粘贴/拖入图片文件同样拒绝：本应用不托管图片
+        handlePaste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'))
+          if (files.length === 0) return false
+          event.preventDefault()
+          reportBlockedImage(files.length, 'file')
+          return true
+        },
+        handleDrop: (_view, event) => {
+          const files = Array.from((event as DragEvent).dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'))
+          if (files.length === 0) return false
+          event.preventDefault()
+          reportBlockedImage(files.length, 'file')
+          return true
         },
       },
     },
