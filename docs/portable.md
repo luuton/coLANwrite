@@ -57,6 +57,50 @@ release/coLANwrite-portable-win-x64.zip
 - 自签名证书仍需要客户端信任；正式部署建议用受信任证书
 - 便携版默认是完整服务（页面 + 协同 + 信令 + API），不是仅信令模式
 
+## GitHub Actions 自动发行
+
+工作流：`.github/workflows/release.yml`（Windows runner）
+
+触发方式：
+
+1. 推送 tag：
+
+```bash
+# 先同步 package.json 的 version
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+2. 手动运行 workflow，可填写 `release_tag`：
+   - 留空：只产出 Actions artifact
+   - 填写：构建后上传到对应 GitHub Release
+
+工作流会：
+
+- `npm ci`、typecheck、构建前端
+- 运行 `scripts/package-portable.ps1`
+- 生成 `SHA256SUMS.txt`
+- 上传 artifact（保留 90 天左右，取决于仓库设置）
+- 在 tag 触发时创建或更新 GitHub Release，附上 zip 与校验和
+
+### GitHub Releases 与 GitHub Pages
+
+- **GitHub Releases**：放二进制文件（便携版 zip），有版本、下载计数、校验和。这是正确位置。
+- **GitHub Pages**：只能托管静态网页，不能运行 Node 协同服务；本项目前端还需要后端，因此不适合承载便携版。
+  如需展示页，可以另外做一个只链接 Releases 的静态页。
+
+### 版本约定
+
+- tag 建议与 `package.json` 的 `version` 一致，例如 `v0.2.0` ↔ `0.2.0`
+- Release 说明由 GitHub 自动生成（`--generate-notes`）
+- 同名 Release 重复上传使用 `--clobber` 覆盖附件
+
+### 未包含
+
+- Windows 代码签名（会触发 SmartScreen）
+- 自动更新
+- 校验和之外的供应链签名
+
 ## 不包含
 
 - 自动更新
