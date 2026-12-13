@@ -824,6 +824,16 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   border: 1px solid var(--border);
 }
 
+/* 恢复是覆盖式操作，给一点视觉区分，避免和翻页按钮混在一起 */
+.history-actions .history-restore:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.history-actions .history-restore:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
 /* ========== 服务端地址 ========== */
 .backend-panel {
   background: var(--surface);

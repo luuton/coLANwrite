@@ -149,3 +149,4 @@ npm run build:client
 - 2026-12-12 · LH · 新增 `npm run test:rooms`。两独立 Edge 进程验证公开房与口令房的离线续写、重连合并、远程光标、切换 P2P、停服后继续互编及缓存刷新。尚待跨设备验证。
 - 2026-12-12 · LH · 整合 `36007d5`。将只读标记一并交给 TipTap 光标扩展，防止它覆盖用户状态后，其他客户端的在线列表丢失观察者标识。
 - 2026-12-12 · LH · [契约变更] WS 保留观察者的 `ro:` 约定，编辑者口令以 `ro:` 或 `rw:` 开头时额外加一层 `rw:`。手动重连后重新绑定在线状态与光标。P2P 使用 `/signaling?announceFirst=1`，仅在有实际同步通道时显示就绪。
+- 2026-12-13 · wula-Jin · [跨线改动] 新增 `collab/historyRestore.ts`：从 HistoryRecorder 取指定帧的 ProseMirror JSON（`yXmlFragmentToProsemirrorJSON`），供「版本恢复」使用。未改 `types.ts` 与 `createProvider`，不涉及契约。client 显式声明 `@tiptap/y-tiptap@3.3.1`（原为传递依赖）。 · feature

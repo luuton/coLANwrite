@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { HistoryRecorder, HistoryFrame } from '@colanwrite/shared'
+import { useDialog } from './Dialog.tsx'
 
 interface HistoryPanelProps {
   history: HistoryRecorder | null
   historySize: number
   /** 当前编辑器是否可写；回放时建议只读，避免边回放边写入 */
   onReplayModeChange?: (active: boolean) => void
+  /** 请求恢复到某一帧；由外部负责真正写入文档 */
+  onRestore?: (seq: number) => void
+  /** 是否允许恢复：观察者或只读模式下为 false */
+  canRestore?: boolean
 }
 
 /**
@@ -14,11 +19,13 @@ interface HistoryPanelProps {
  * 工作原理：把记录下来的增量依次应用到一份空白文档，得到任意时刻的快照。
  * 全程只读——回放不会改动真实文档，也不会把回放过程记进历史。
  */
-export function HistoryPanel({ history, historySize, onReplayModeChange }: HistoryPanelProps) {
+export function HistoryPanel({ history, historySize, onReplayModeChange, onRestore, canRestore = false }: HistoryPanelProps) {
+  const dialog = useDialog()
   const [frames, setFrames] = useState<HistoryFrame[]>([])
   const [index, setIndex] = useState(0)
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [restoring, setRestoring] = useState(false)
 
   // 重新计算帧序列：仅在打开面板或历史条目数变化时做
   useEffect(() => {
@@ -47,6 +54,28 @@ export function HistoryPanel({ history, historySize, onReplayModeChange }: Histo
   const current = frames[index] ?? null
 
   const toggle = useCallback(() => setOpen((v) => !v), [])
+
+  // 覆盖式操作：先二次确认，再交给外部写入。
+  // 关掉回放面板是必须的——回放期间编辑器是只读的，恢复需要一个可写的编辑器。
+  const restore = useCallback(async () => {
+    const frame = frames[index]
+    if (!frame || !onRestore) return
+    const ok = await dialog.confirm({
+      title: `恢复到第 ${index + 1} 步？`,
+      description: '当前正文会被这一步的内容覆盖。被覆盖的文字仍留在协作历史里，'
+        + '其他人依旧能回放看到；恢复本身也会记录为一次修改，因此还能再恢复回去。',
+      confirmText: '覆盖并恢复',
+      danger: true,
+    })
+    if (!ok) return
+    setRestoring(true)
+    try {
+      onRestore(frame.seq)
+      setOpen(false)
+    } finally {
+      setRestoring(false)
+    }
+  }, [dialog, frames, index, onRestore])
 
   const stats = useMemo(() => {
     if (frames.length === 0) return null
@@ -119,12 +148,23 @@ export function HistoryPanel({ history, historySize, onReplayModeChange }: Histo
             >
               回到最新
             </button>
+            <button
+              type="button"
+              className="btn-ghost history-restore"
+              onClick={() => { void restore() }}
+              disabled={!canRestore || restoring || !current || index >= frames.length - 1}
+              title={canRestore
+                ? '用这一步的内容覆盖当前文档'
+                : '只读模式下不能恢复'}
+            >
+              {restoring ? '恢复中…' : '恢复到此版本'}
+            </button>
           </div>
 
           {stats && (
             <p className="metric-note">
               累计 {stats.count} 次修改、{stats.total} B，平均 {stats.avg} B/次。
-              回放为只读，不会改动当前文档。
+              回放本身只读；恢复会把该步内容写回文档，并记为新的一次修改。
             </p>
           )}
         </>

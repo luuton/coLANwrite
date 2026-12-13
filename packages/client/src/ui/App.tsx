@@ -4,6 +4,7 @@ import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
+import { snapshotJsonAt } from '../collab/historyRestore.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
 import { Lobby } from './Lobby.tsx'
 import { EditorPane } from './EditorPane.tsx'
@@ -97,6 +98,8 @@ export function App() {
 
   // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
   const [replaying, setReplaying] = useState(false)
+  // 待应用的恢复请求。回放期间编辑器只读，必须等面板退出后再写。
+  const [pendingRestore, setPendingRestore] = useState<number | null>(null)
 
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
@@ -104,6 +107,17 @@ export function App() {
     user: self,
     editable: !replaying && !isReadOnly,
   })
+
+  // 恢复到某版本：等回放面板退出、编辑器重新可写之后再写入。
+  // 直接在回放态下写会被只读拦掉，所以这里靠 replaying 变化来触发。
+  useEffect(() => {
+    if (pendingRestore === null || replaying) return
+    if (!editor || editor.isDestroyed) return
+    const json = collab.history ? snapshotJsonAt(collab.history, pendingRestore) : null
+    setPendingRestore(null)
+    if (!json) return
+    editor.commands.setContent(json)
+  }, [pendingRestore, replaying, editor, collab.history])
 
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
@@ -132,6 +146,7 @@ export function App() {
     setTarget(null)
     setObserveOnly(false)
     setReplaying(false)
+    setPendingRestore(null)
   }, [])
 
   const reenterP2pPassword = (): void => {
@@ -255,6 +270,8 @@ export function App() {
             history={collab.history}
             historySize={collab.historySize}
             onReplayModeChange={setReplaying}
+            onRestore={setPendingRestore}
+            canRestore={!isReadOnly}
           />
           <ExportPanel editor={editor} room={target.code} />
           <PwaPanel />

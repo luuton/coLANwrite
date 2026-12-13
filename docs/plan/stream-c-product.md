@@ -171,3 +171,4 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-13 · 计划：文档导出（MD/HTML/PDF）排入下一批，先做当前文档只读快照 · plan
 - 2026-12-13 · wula-Jin · F17 文档导出 P1：Markdown（手写 JSON 映射，纯函数）、HTML（内联样式骨架）、打印 PDF（隐藏 iframe）。入口在右侧栏 ExportPanel，未改 A 线的 Toolbar。新增 8 条单测，浏览器实测标题/列表/表格/自动链接导出正确 · feature
 - 2026-12-13 · wula-Jin · F17 验收补齐：Playwright 实测 4632 字（80 段）导出 Markdown 43 ms、HTML 28 ms 且导出后编辑器仍可输入；观察者导出内容与编辑者一致，编辑者侧流量/历史/正文均无变化，确认导出为纯读快照不产生 CRDT update · test
+- 2026-12-13 · wula-Jin · 版本恢复 UI：HistoryPanel 增加「恢复到此版本」，覆盖式操作走二次确认（危险样式），只读/观察者禁用，停在最新帧禁用；App 在回放退出后再应用恢复，避免在只读态写文档。Playwright 实测：三段文档恢复到第 4 帧，第三段消失且另一客户端同步一致。 · feature
