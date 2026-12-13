@@ -1,6 +1,6 @@
 {
   "name": "colanwrite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "局域网 P2P 多人在线协作文档编辑器",
   "type": "module",
