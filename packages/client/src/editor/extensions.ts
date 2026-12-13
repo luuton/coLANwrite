@@ -1,4 +1,6 @@
 import type { Extensions } from '@tiptap/core'
+import CharacterCount from '@tiptap/extension-character-count'
+import Highlight from '@tiptap/extension-highlight'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { TableKit } from '@tiptap/extension-table'
 import StarterKit from '@tiptap/starter-kit'
@@ -39,5 +41,9 @@ export function createEditorExtensions(): Extensions {
       nested: true,
       a11y: { checkboxLabel: (node) => '任务状态 ' + (node.textContent || '未命名任务') },
     }),
+    // 下划线不用单独装：StarterKit v3 默认注册 Underline（options.underline !== false），
+    // 再引一次会触发 "Duplicate extension names" 警告。
+    Highlight.configure({ multicolor: true }),
+    CharacterCount,
   ]
 }

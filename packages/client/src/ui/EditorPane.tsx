@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/react'
-import { EditorContent } from '@tiptap/react'
+import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
 
 interface EditorPaneProps {
@@ -8,7 +8,21 @@ interface EditorPaneProps {
   loading: boolean
 }
 
+interface CharacterCounter {
+  characters: () => number
+}
+
 export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
+  // 字数由 CharacterCount 扩展在每次事务后重新计算，这里只读它的结果。
+  // storage 的类型没有并入 TipTap 的声明，只能按结构断言。
+  const characters = useEditorState({
+    editor,
+    selector: ({ editor: current }) => {
+      const counter = current?.storage['characterCount'] as CharacterCounter | undefined
+      return counter ? counter.characters() : 0
+    },
+  })
+
   return (
     <div className="editor-pane">
       <Toolbar editor={editor} disabled={!editable} />
@@ -19,6 +33,9 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
           </div>
         )}
         <EditorContent editor={editor} />
+      </div>
+      <div className="editor-footer">
+        <span className="editor-count" aria-live="polite">{characters} 字</span>
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">

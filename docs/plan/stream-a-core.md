@@ -150,3 +150,5 @@ npm run build:client
 - 2026-12-12 · LH · 整合 `36007d5`。将只读标记一并交给 TipTap 光标扩展，防止它覆盖用户状态后，其他客户端的在线列表丢失观察者标识。
 - 2026-12-12 · LH · [契约变更] WS 保留观察者的 `ro:` 约定，编辑者口令以 `ro:` 或 `rw:` 开头时额外加一层 `rw:`。手动重连后重新绑定在线状态与光标。P2P 使用 `/signaling?announceFirst=1`，仅在有实际同步通道时显示就绪。
 - 2026-12-13 · wula-Jin · [跨线改动] 新增 `collab/historyRestore.ts`：从 HistoryRecorder 取指定帧的 ProseMirror JSON（`yXmlFragmentToProsemirrorJSON`），供「版本恢复」使用。未改 `types.ts` 与 `createProvider`，不涉及契约。client 显式声明 `@tiptap/y-tiptap@3.3.1`（原为传递依赖）。 · feature
+- 2026-12-13 · wula-Jin · [跨线改动] 编辑器扩展追加下划线（StarterKit v3 默认注册，未单独引包）、高亮（`extension-highlight`）、字数统计（`extension-character-count`）；工具栏新增 U 与「高亮」按钮，选中状态并入 useEditorState 选择器。字数显示属界面层，落在 `ui/EditorPane.tsx`。新增依赖两个包，`package-lock.json` 另有 npm 11 删除 `libc` 字段的无关变更。 · feature
+- 2026-12-13 · wula-Jin · [跨线改动] 高亮改为多色：`Highlight.configure({ multicolor: true })`，工具栏加「开关 + ▾ 调色板」（6 色 + 清除），当前色由 `getAttributes('highlight').color` 推导。修正一个交互坑：空选区下 `unsetHighlight` 只作用于后续输入，清除时必须先 `extendMarkRange`。 · feature

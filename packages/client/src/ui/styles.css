@@ -2005,3 +2005,71 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--text-faint);
   overflow-wrap: anywhere;
 }
+
+/* ========== 字数与行内标记 ========== */
+.editor-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 3px 16px 5px;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  background: var(--surface);
+}
+
+.editor-count { font-variant-numeric: tabular-nums; }
+
+/* 高亮默认是浏览器给的亮黄，压成柔和一点，避免抢正文注意力 */
+.colanwrite-editor mark {
+  background: #fde68a;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+.colanwrite-editor u { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ========== 高亮调色板 ========== */
+.highlight-tools { position: relative; display: inline-flex; align-items: center; gap: 1px; }
+
+.tool-btn-caret {
+  padding: 2px 3px;
+  font-size: 0.625rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.highlight-palette {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  padding: 7px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.swatch:hover { transform: scale(1.12); }
+.swatch.is-active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--primary); }
+
+.swatch-clear {
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

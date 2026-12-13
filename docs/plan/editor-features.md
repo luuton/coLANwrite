@@ -42,6 +42,16 @@
 
 第二阶段完成表格、链接和任务列表，验证入口为 `npm run test:editor`。参与者需要使用包含同一编辑器扩展的版本。
 
+**2026-12-13 追加**：下划线、高亮、字数统计已完成。其中下划线不需单独装包——
+StarterKit v3 默认注册 `Underline`（`options.underline !== false`），再引一次会触发
+"Duplicate extension names" 警告；高亮与字数统计分别引入 `@tiptap/extension-highlight`、
+`@tiptap/extension-character-count`。字数显示在编辑器右下角，随事务实时更新。
+
+高亮按 `multicolor: true` 配置，工具栏做成「开关 + 小箭头」组合：开关按当前颜色打标，
+箭头展开 6 色板（黄/绿/蓝/紫/粉/橙）与清除。颜色随节点属性同步，因此多人协作时
+各自的颜色不会互相覆盖。**清除时机注意**：光标没有选区时 `unsetHighlight` 只影响
+后续输入，必须先 `extendMarkRange('highlight')` 才能清掉整段。
+
 ### 验收要点（表格）
 
 - [x] 两端同时插入表格，结构一致，不出现半行
