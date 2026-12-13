@@ -19,3 +19,26 @@ packages/server/data/
 
 # 本地运行日志
 logs-live*.txt
+
+# Docker 本地环境变量（含管理令牌）
+.env
+
+# 便携版构建产物（体积大，不入库）
+release/
+.tmp-portable-test/
+
+# Android 构建产物与本地配置
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/build-debug*.log
+
+# Android 签名与安装包（绝不入库）
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# IDE 配置
+.idea/

@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode } from '@colanwrite/shared'
-import { isValidShortCode } from '@colanwrite/shared'
+import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
+import { snapshotJsonAt } from '../collab/historyRestore.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
 import { Lobby } from './Lobby.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { PresencePanel } from './PresencePanel.tsx'
+import { OutlinePanel } from './OutlinePanel.tsx'
 import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
+import { ExportPanel } from './ExportPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
@@ -21,6 +24,7 @@ import { REPO_URL } from './SiteFooter.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
+import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -82,6 +86,11 @@ export function App() {
     enabled: !!target?.active,
   })
 
+  // 后端能力声明：仅信令后端不允许切到服务器模式
+  const capabilityOrigin = collab.backend?.origin ?? resolveBackend()?.origin ?? null
+  const capabilities = useBackendCapabilities(capabilityOrigin)
+  const canUseServerMode = collabEnabled(capabilities.info)
+
   const isReadOnly = observeOnly || collab.access === 'readonly'
   const self = useMemo(
     () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: isReadOnly }),
@@ -90,6 +99,8 @@ export function App() {
 
   // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
   const [replaying, setReplaying] = useState(false)
+  // 待应用的恢复请求。回放期间编辑器只读，必须等面板退出后再写。
+  const [pendingRestore, setPendingRestore] = useState<number | null>(null)
 
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
@@ -97,6 +108,17 @@ export function App() {
     user: self,
     editable: !replaying && !isReadOnly,
   })
+
+  // 恢复到某版本：等回放面板退出、编辑器重新可写之后再写入。
+  // 直接在回放态下写会被只读拦掉，所以这里靠 replaying 变化来触发。
+  useEffect(() => {
+    if (pendingRestore === null || replaying) return
+    if (!editor || editor.isDestroyed) return
+    const json = collab.history ? snapshotJsonAt(collab.history, pendingRestore) : null
+    setPendingRestore(null)
+    if (!json) return
+    editor.commands.setContent(json)
+  }, [pendingRestore, replaying, editor, collab.history])
 
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
@@ -125,6 +147,7 @@ export function App() {
     setTarget(null)
     setObserveOnly(false)
     setReplaying(false)
+    setPendingRestore(null)
   }, [])
 
   const reenterP2pPassword = (): void => {
@@ -134,12 +157,19 @@ export function App() {
   }
 
   const changeMode = (next: CollabMode): void => {
+    // 后端没有协同服务时，服务器模式不可用
+    if (next === 'ws' && !canUseServerMode) return
     // 离线打开服务器模式的缓存后，不能用空口令把已有文档发布到 P2P。
     if (next === 'p2p' && target?.active && !target.password && wasRoomProtected(target.code)) {
       reenterP2pPassword()
     }
     setMode(next)
   }
+
+  // 连接仅信令后端时，自动从服务器模式落到 P2P，避免一直停在无法协同的状态
+  useEffect(() => {
+    if (capabilities.info && !canUseServerMode && mode === 'ws') setMode('p2p')
+  }, [capabilities.info, canUseServerMode, mode])
 
   // 包括离线打开文档后恢复联网、服务端要求重新提供口令的情况。
   useEffect(() => {
@@ -206,7 +236,8 @@ export function App() {
             requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
-          <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode} />
+          <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
+            serverDisabled={!canUseServerMode} serverDisabledReason="当前后端仅提供 P2P 信令，不支持服务器模式" />
           <input
             className="name-input"
             value={userName}
@@ -230,6 +261,7 @@ export function App() {
         <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
         <aside className="app-sidebar">
           <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} selfReadOnly={isReadOnly} />
+          <OutlinePanel editor={editor} synced={collab.status.synced} />
           <BackendPanel backend={collab.backend} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}
@@ -240,7 +272,10 @@ export function App() {
             history={collab.history}
             historySize={collab.historySize}
             onReplayModeChange={setReplaying}
+            onRestore={setPendingRestore}
+            canRestore={!isReadOnly}
           />
+          <ExportPanel editor={editor} room={target.code} />
           <PwaPanel />
           <section className="help-panel">
             <header className="panel-header"><h2>提示</h2></header>

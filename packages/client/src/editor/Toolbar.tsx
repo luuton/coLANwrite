@@ -1,7 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
+
+/** 高亮可选颜色。取值偏柔和，避免正文里出现刺眼的荧光色。 */
+const HIGHLIGHT_COLORS = [
+  { name: '黄色', value: '#fde68a' },
+  { name: '绿色', value: '#bbf7d0' },
+  { name: '蓝色', value: '#bfdbfe' },
+  { name: '紫色', value: '#e9d5ff' },
+  { name: '粉色', value: '#fecdd3' },
+  { name: '橙色', value: '#fed7aa' },
+] as const
 
 interface ToolbarProps {
   editor: Editor | null
@@ -25,7 +35,9 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     editor,
     selector: ({ editor: current }) => current ? {
       bold: current.isActive('bold'), italic: current.isActive('italic'),
-      strike: current.isActive('strike'), heading: current.getAttributes('heading').level,
+      strike: current.isActive('strike'), underline: current.isActive('underline'),
+      highlight: current.isActive('highlight'),
+      heading: current.getAttributes('heading').level,
       bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'),
       quote: current.isActive('blockquote'), code: current.isActive('codeBlock'),
       table: current.isActive('table'), task: current.isActive('taskList'),
@@ -33,8 +45,51 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
       undo: current.can().undo?.() ?? false, redo: current.can().redo?.() ?? false,
     } : null,
   })
+  // 高亮：按钮开关 + 旁边的小箭头展开调色板。
+  // 记住上次选的颜色，这样连续标记同一处不必每次重开调色板。
+  // 这些 hooks 必须在下面的 early return 之前调用，否则 editor 从 null 变非 null 时会崩。
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [defaultColor, setDefaultColor] = useState<string>(HIGHLIGHT_COLORS[0].value)
+  const pickerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!pickerOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (!pickerRef.current?.contains(event.target as Node)) setPickerOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [pickerOpen])
+
   if (!editor) return null
   const blocked = disabled || editor.isDestroyed
+
+  // 光标在已有高亮里时，以其颜色为准，避免"点了却换成别的色"
+  const markColor = editor.getAttributes('highlight')['color'] as string | undefined
+  const activeColor = markColor ?? defaultColor
+
+  /** 取消高亮。光标没有选区时先扩展到整段，否则 unsetHighlight 只影响"接下来输入的字"。 */
+  const clearHighlight = (): void => {
+    if (blocked || !editor.isEditable) return
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && editor.isActive('highlight')) chain.extendMarkRange('highlight')
+    chain.unsetHighlight().run()
+    setPickerOpen(false)
+  }
+
+  const applyHighlight = (color?: string): void => {
+    if (blocked || !editor.isEditable) return
+    if (color) {
+      setDefaultColor(color)
+      editor.chain().focus().setHighlight({ color }).run()
+      setPickerOpen(false)
+      return
+    }
+    // 无参数时按开关处理：已高亮则取消（含光标落在高亮里的情况），否则用当前颜色标记
+    if (editor.isActive('highlight')) clearHighlight()
+    else editor.chain().focus().setHighlight({ color: activeColor }).run()
+  }
+
   const openLink = async () => {
     if (blocked || !editor.isEditable) return
     await dialog.custom({
@@ -48,6 +103,8 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     { label: 'B', title: '加粗 (Ctrl+B)', isActive: () => editor.isActive('bold'), run: () => editor.chain().focus().toggleBold().run() },
     { label: 'I', title: '斜体 (Ctrl+I)', isActive: () => editor.isActive('italic'), run: () => editor.chain().focus().toggleItalic().run() },
     { label: 'S', title: '删除线', isActive: () => editor.isActive('strike'), run: () => editor.chain().focus().toggleStrike().run() },
+    { label: 'U', title: '下划线 (Ctrl+U)', isActive: () => state?.underline ?? false, run: () => editor.chain().focus().toggleUnderline().run() },
+    { label: '高亮', title: '高亮标记', isActive: () => state?.highlight ?? false, run: () => applyHighlight() },
     { label: 'H1', title: '一级标题', isActive: () => editor.isActive('heading', { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
     { label: 'H2', title: '二级标题', isActive: () => editor.isActive('heading', { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
     { label: 'H3', title: '三级标题', isActive: () => editor.isActive('heading', { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
@@ -63,22 +120,81 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
 
   return (
     <div className="toolbar" role="toolbar" aria-label="编辑工具栏">
-      {buttons.map((b) => (
-        <button
-          key={b.label}
-          type="button"
-          title={b.title}
-          aria-label={b.title}
-          aria-pressed={b.isActive()}
-          className={b.isActive() ? 'tool-btn is-active' : 'tool-btn'}
-          disabled={blocked || (b.enabled ? !b.enabled() : false)}
-          // 用 onMouseDown + preventDefault，避免点击按钮时编辑器失焦导致选区丢失
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => { if (!blocked && editor.isEditable) b.run() }}
-        >
-          {b.label}
-        </button>
-      ))}
+      {buttons.map((b) => {
+        if (b.label !== '高亮') {
+          return (
+            <button
+              key={b.label}
+              type="button"
+              title={b.title}
+              aria-label={b.title}
+              aria-pressed={b.isActive()}
+              className={b.isActive() ? 'tool-btn is-active' : 'tool-btn'}
+              disabled={blocked || (b.enabled ? !b.enabled() : false)}
+              // 用 onMouseDown + preventDefault，避免点击按钮时编辑器失焦导致选区丢失
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { if (!blocked && editor.isEditable) b.run() }}
+            >
+              {b.label}
+            </button>
+          )
+        }
+        // 高亮做成「开关 + 小箭头」的组合控件，调色板浮在按钮下方
+        return (
+          <div key="highlight" className="highlight-tools" ref={pickerRef}>
+            <button
+              type="button"
+              title={b.title}
+              aria-label={b.title}
+              aria-pressed={b.isActive()}
+              className={b.isActive() ? 'tool-btn is-active' : 'tool-btn'}
+              disabled={blocked}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => b.run()}
+            >
+              {b.label}
+            </button>
+            <button
+              type="button"
+              className="tool-btn tool-btn-caret"
+              title="选择高亮颜色"
+              aria-label="选择高亮颜色"
+              aria-expanded={pickerOpen}
+              disabled={blocked}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setPickerOpen((v) => !v)}
+            >
+              ▾
+            </button>
+            {pickerOpen && (
+              <div className="highlight-palette" role="group" aria-label="高亮颜色">
+                {HIGHLIGHT_COLORS.map((c) => (
+                  <button
+                    key={c.value}
+                    type="button"
+                    className={markColor === c.value ? 'swatch is-active' : 'swatch'}
+                    style={{ background: c.value }}
+                    title={c.name}
+                    aria-label={c.name + '高亮'}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => applyHighlight(c.value)}
+                  />
+                ))}
+                <button
+                  type="button"
+                  className="swatch swatch-clear"
+                  title="清除高亮"
+                  aria-label="清除高亮"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={clearHighlight}
+                >
+                  ×
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      })}
       <span className="toolbar-sep" />
       <button
         type="button"

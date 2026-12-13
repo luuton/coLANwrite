@@ -4,6 +4,7 @@
  * 服务器只做"介绍人"，可随时退场，已建立的连接继续工作。
  *
  *   npm run dev:p2p
+ *   npm run dev:signal        # 只提供 /signaling，不提供页面与 API
  *   PORT=8443 npm run dev:p2p
  */
 import { startStack } from '../packages/server/src/stack.ts'
@@ -13,11 +14,14 @@ import { DIST, guardOrExit } from './startup-guard.ts'
 import { logger } from '../packages/server/src/logger.ts'
 
 const PORT = Number(process.env['PORT'] ?? 8443)
+const ARGV = process.argv.slice(2)
+// 仅信令：不提供静态页、房间 API 与协同服务，只保留 /signaling
+const signalingOnly = ARGV.includes('--signaling-only') || ARGV.includes('--no-static')
 
 // 先做环境自检：端口占用、证书缺失、未构建，都给出可操作提示
-await guardOrExit({ port: PORT, needCert: true, needBuild: true, label: 'p2p' })
+await guardOrExit({ port: PORT, needCert: true, needBuild: !signalingOnly, label: signalingOnly ? 'signal' : 'p2p' })
 
-const staticDir = existsSync(DIST) ? DIST : null
+const staticDir = signalingOnly ? null : (existsSync(DIST) ? DIST : null)
 
 const cov = checkCertCoverage()
 if (!cov.ok) {
@@ -30,12 +34,17 @@ const stack = await startStack({
   staticDir,
   collab: false,      // 关键：不启动协同服务
   signaling: true,    // P2P 必需
+  api: !signalingOnly,
   tls: true,
 })
 
-console.log('\n=== 方案 A：P2P 小规模 ===')
-console.log('服务器只做信令介绍，数据在浏览器之间直连。\n')
-for (const url of stack.urls) console.log('  页面:', url)
+console.log(signalingOnly
+  ? '\n=== 方案 A：仅 P2P 信令 ==='
+  : '\n=== 方案 A：P2P 小规模 ===')
+console.log(signalingOnly
+  ? '只提供 /signaling 握手；没有页面、房间 API 与协同服务。\n'
+  : '服务器只做信令介绍，数据在浏览器之间直连。\n')
+if (!signalingOnly) for (const url of stack.urls) console.log('  页面:', url)
 for (const ip of localIPv4()) {
   console.log(`  信令: wss://${ip}:${PORT}/signaling`)
 }

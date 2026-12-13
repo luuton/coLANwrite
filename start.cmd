@@ -3,6 +3,10 @@ setlocal
 
 cd /d "%~dp0"
 
+call "%~dp0ensure-node.cmd"
+if errorlevel 2 goto nonpm
+if errorlevel 1 goto nonode
+
 echo ==========================================
 echo   coLANwrite launcher
 echo ==========================================
@@ -40,15 +44,32 @@ if /i not "%~1"=="p2p" (
 echo Starting server...
 
 echo.
-if /i "%~1"=="p2p" (
-  echo   Mode: A - P2P ^(signaling only, server can retire^)
-  call npm run dev:p2p
+if /i "%~1"=="backend" (
+  echo   Mode: B - Backend only ^(API + collab + signaling, no static page^)
+  call npm run dev:backend
 ) else (
-  echo   Mode: B - Full server ^(recommended^)
-  call npm run dev:full
+  if /i "%~1"=="p2p" (
+    echo   Mode: A - P2P ^(signaling only, server can retire^)
+    call npm run dev:p2p
+  ) else (
+    echo   Mode: B - Full server ^(recommended^)
+    call npm run dev:full
+  )
 )
 if errorlevel 1 goto fail
 exit /b 0
+
+:nonode
+echo.
+echo [ERROR] Node.js not found.
+echo   Install Node.js 22 LTS from https://nodejs.org/ then reopen this window.
+goto fail
+
+:nonpm
+echo.
+echo [ERROR] Node.js found, but npm is missing.
+echo   Reinstall Node.js 22 LTS (npm is included), or fix PATH.
+goto fail
 
 :fail
 echo.

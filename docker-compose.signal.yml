@@ -1,0 +1,26 @@
+# 仅 P2P 信令：只提供 /signaling，不提供页面、房间 API 与协同服务
+services:
+  colanwrite-signal:
+    build: .
+    image: colanwrite:latest
+    container_name: colanwrite-signal
+    restart: unless-stopped
+    command: ["node", "--experimental-strip-types", "scripts/serve-p2p.ts", "--signaling-only"]
+    ports:
+      - "127.0.0.1:8843:8443"
+    environment:
+      PORT: "8443"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      COLANWRITE_DISCOVERY: "0"
+    volumes:
+      - ./packages/server/certs:/app/packages/server/certs:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const net=require('net');const s=net.connect(8443,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

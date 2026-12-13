@@ -191,7 +191,7 @@ npm run build:client
 | WebDAV 云备份 | 未开始 |
 | 在线收集表 | 未开始 |
 | 选课配额裁决 | 未开始（设计见 project.md §4.5） |
-| 版本恢复 | 已有回放预览，尚不能恢复 |
+| 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |
 | 局域网跨设备验收 | 命令行接收与二维码已完成，仍需使用同网段真机复测 |
 
 ---

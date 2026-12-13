@@ -4,6 +4,9 @@ interface ModeSwitchProps {
   mode: CollabMode
   peerCount: number
   onChange: (mode: CollabMode) => void
+  /** 后端没有协同服务时，不允许切到服务器模式 */
+  serverDisabled?: boolean
+  serverDisabledReason?: string
 }
 
 /**
@@ -12,7 +15,7 @@ interface ModeSwitchProps {
  * 切换会重建 provider（复用同一个房间名），本地内容不丢：
  * Yjs 文档在 IndexedDB 里，重连后会自动合并（文档 §5.3 实测）。
  */
-export function ModeSwitch({ mode, peerCount, onChange }: ModeSwitchProps) {
+export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, serverDisabledReason }: ModeSwitchProps) {
   const p2pRisky = peerCount >= 13
 
   return (
@@ -20,8 +23,9 @@ export function ModeSwitch({ mode, peerCount, onChange }: ModeSwitchProps) {
       <button
         type="button"
         className={mode === 'ws' ? 'mode-btn is-active' : 'mode-btn'}
-        onClick={() => onChange('ws')}
-        title="经服务器中转，适合较大规模"
+        onClick={() => { if (!serverDisabled) onChange('ws') }}
+        disabled={serverDisabled}
+        title={serverDisabled ? (serverDisabledReason ?? '当前后端不提供服务器模式') : '经服务器中转，适合较大规模'}
       >
         服务器模式
       </button>

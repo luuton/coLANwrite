@@ -153,6 +153,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 /* ========== 通用面板 ========== */
 .presence-panel,
 .traffic-panel,
+.export-panel,
 .help-panel,
 .lobby-card {
   background: var(--surface);
@@ -821,6 +822,16 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   font-size: 0.6875rem;
   padding: 3px 8px;
   border: 1px solid var(--border);
+}
+
+/* 恢复是覆盖式操作，给一点视觉区分，避免和翻页按钮混在一起 */
+.history-actions .history-restore:not(:disabled) {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.history-actions .history-restore:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
 }
 
 /* ========== 服务端地址 ========== */
@@ -1816,4 +1827,249 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   margin-top: 13px;
   font-size: 0.75rem;
   color: var(--text-faint);
+}
+
+/* 跨源后端：手动打开一次以接受证书 */
+.backend-open-btn {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 0.75rem;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+}
+.backend-open-btn:hover { background: var(--bg); border-color: var(--primary); color: var(--primary); }
+
+/*
+}
+
+=== 导出面板 ========== */
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-actions button {
+  flex: 1 1 auto;
+  font-size: 0.75rem;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+.export-note {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--success);
+  overflow-wrap: anywhere;
+}
+
+.export-hint {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  line-height: 1.5;
+}
+
+/* 服务能力声明 chips */
+.capability-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.cap-chip {
+  font-size: 0.6875rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text-faint);
+}
+.cap-chip.is-on {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.cap-chip.is-off {
+  border-color: var(--border);
+  background: #f8fafc;
+  color: var(--text-faint);
+}
+
+/* ========== 大纲导航 ========== */
+.outline-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px;
+  box-shadow: var(--shadow-sm);
+}
+
+.outline-count {
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.outline-empty {
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.outline-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
+}
+
+.outline-item.is-l1 { padding-left: 0; }
+.outline-item.is-l2 { padding-left: 12px; }
+.outline-item.is-l3 { padding-left: 24px; }
+
+.outline-item:hover { background: var(--bg); }
+
+/* 目标项只铺一层底色：不画边框、不画竖条。
+   行内还有 # 按钮，多一层装饰就会互相遮挡（描边被盖、竖条像括号）。 */
+.outline-item.is-target,
+.outline-item.is-target:hover { background: var(--primary-soft); }
+
+.outline-jump {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  /* 按钮自身永远透明，底色只由整行承担，避免嵌套出两层矩形 */
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.outline-jump:hover { background: transparent; }
+.outline-jump:focus { outline: none; }
+.outline-jump:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+
+.outline-text {
+  display: block;
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-item.is-l1 .outline-text { font-weight: 600; }
+.outline-item.is-l3 .outline-text { color: var(--text-muted); }
+
+/* 目标项的文字统一变主色，H3 的灰色也要被覆盖，所以这条放在最后 */
+.outline-item.is-target .outline-text { color: var(--primary); }
+
+.outline-anchor {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 5px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  border-radius: var(--radius-sm);
+  /* 常驻但很淡：避免悬停时突然冒出、遮住目标项的高亮 */
+  opacity: 0.3;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.outline-item:hover .outline-anchor { opacity: 1; }
+/* 悬停底色透明，不再盖住左侧竖条与淡底 */
+.outline-anchor:hover { background: transparent; color: var(--primary); }
+.outline-anchor:focus { outline: none; }
+.outline-anchor:focus-visible { opacity: 1; outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.outline-note {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+/* ========== 字数与行内标记 ========== */
+.editor-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 3px 16px 5px;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  background: var(--surface);
+}
+
+.editor-count { font-variant-numeric: tabular-nums; }
+
+/* 高亮默认是浏览器给的亮黄，压成柔和一点，避免抢正文注意力 */
+.colanwrite-editor mark {
+  background: #fde68a;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+.colanwrite-editor u { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ========== 高亮调色板 ========== */
+.highlight-tools { position: relative; display: inline-flex; align-items: center; gap: 1px; }
+
+.tool-btn-caret {
+  padding: 2px 3px;
+  font-size: 0.625rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.highlight-palette {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  padding: 7px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+}
+
+.swatch:hover { transform: scale(1.12); }
+.swatch.is-active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--primary); }
+
+.swatch-clear {
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
