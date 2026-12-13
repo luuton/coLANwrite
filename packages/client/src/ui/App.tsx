@@ -10,6 +10,7 @@ import { Lobby } from './Lobby.tsx'
 import { EditorPane } from './EditorPane.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { PresencePanel } from './PresencePanel.tsx'
+import { OutlinePanel } from './OutlinePanel.tsx'
 import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
@@ -260,6 +261,7 @@ export function App() {
         <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
         <aside className="app-sidebar">
           <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} selfReadOnly={isReadOnly} />
+          <OutlinePanel editor={editor} synced={collab.status.synced} />
           <BackendPanel backend={collab.backend} />
           <TrafficPanel
             lastUpdateBytes={collab.lastUpdateBytes}

@@ -1899,3 +1899,109 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   background: #f8fafc;
   color: var(--text-faint);
 }
+
+/* ========== 大纲导航 ========== */
+.outline-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px;
+  box-shadow: var(--shadow-sm);
+}
+
+.outline-count {
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.outline-empty {
+  margin: 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.outline-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
+}
+
+.outline-item.is-l1 { padding-left: 0; }
+.outline-item.is-l2 { padding-left: 12px; }
+.outline-item.is-l3 { padding-left: 24px; }
+
+.outline-item:hover { background: var(--bg); }
+
+/* 目标项只铺一层底色：不画边框、不画竖条。
+   行内还有 # 按钮，多一层装饰就会互相遮挡（描边被盖、竖条像括号）。 */
+.outline-item.is-target,
+.outline-item.is-target:hover { background: var(--primary-soft); }
+
+.outline-jump {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  /* 按钮自身永远透明，底色只由整行承担，避免嵌套出两层矩形 */
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.outline-jump:hover { background: transparent; }
+.outline-jump:focus { outline: none; }
+.outline-jump:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+
+.outline-text {
+  display: block;
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-item.is-l1 .outline-text { font-weight: 600; }
+.outline-item.is-l3 .outline-text { color: var(--text-muted); }
+
+/* 目标项的文字统一变主色，H3 的灰色也要被覆盖，所以这条放在最后 */
+.outline-item.is-target .outline-text { color: var(--primary); }
+
+.outline-anchor {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 5px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  border-radius: var(--radius-sm);
+  /* 常驻但很淡：避免悬停时突然冒出、遮住目标项的高亮 */
+  opacity: 0.3;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.outline-item:hover .outline-anchor { opacity: 1; }
+/* 悬停底色透明，不再盖住左侧竖条与淡底 */
+.outline-anchor:hover { background: transparent; color: var(--primary); }
+.outline-anchor:focus { outline: none; }
+.outline-anchor:focus-visible { opacity: 1; outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.outline-note {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
