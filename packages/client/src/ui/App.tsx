@@ -14,6 +14,7 @@ import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { HistoryPanel } from './HistoryPanel.tsx'
+import { ExportPanel } from './ExportPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
@@ -241,6 +242,7 @@ export function App() {
             historySize={collab.historySize}
             onReplayModeChange={setReplaying}
           />
+          <ExportPanel editor={editor} room={target.code} />
           <PwaPanel />
           <section className="help-panel">
             <header className="panel-header"><h2>提示</h2></header>

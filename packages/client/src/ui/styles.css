@@ -153,6 +153,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 /* ========== 通用面板 ========== */
 .presence-panel,
 .traffic-panel,
+.export-panel,
 .help-panel,
 .lobby-card {
   background: var(--surface);
@@ -1831,3 +1832,31 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   text-align: center;
 }
 .backend-open-btn:hover { background: var(--bg); border-color: var(--primary); color: var(--primary); }
+
+/* ========== 导出面板 ========== */
+.export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.export-actions button {
+  flex: 1 1 auto;
+  font-size: 0.75rem;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+.export-note {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--success);
+  overflow-wrap: anywhere;
+}
+
+.export-hint {
+  margin: 8px 0 0;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+  line-height: 1.5;
+}
