@@ -7,11 +7,9 @@ echo   coLANwrite backend only
 echo ==========================================
 echo.
 
-where node >nul 2>&1
-if errorlevel 1 (
-  echo [ERROR] Node.js not found. Install Node.js 22.6 or newer.
-  goto fail
-)
+call "%~dp0ensure-node.cmd"
+if errorlevel 2 goto nonpm
+if errorlevel 1 goto nonode
 
 if not exist "node_modules" (
   echo Installing dependencies...
@@ -45,6 +43,14 @@ echo.
 call node --experimental-strip-types scripts/serve-full.ts --no-static
 if errorlevel 1 goto fail
 exit /b 0
+
+:nonode
+echo [ERROR] Node.js not found. Install Node.js 22.6 or newer.
+goto fail
+
+:nonpm
+echo [ERROR] Node.js found, but npm is missing. Reinstall Node.js or fix PATH.
+goto fail
 
 :fail
 echo.

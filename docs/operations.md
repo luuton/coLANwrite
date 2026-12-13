@@ -6,7 +6,7 @@
 
 | 脚本 | 平台 | 作用 |
 | --- | --- | --- |
-| `start.cmd` | Windows | 检查依赖/证书/构建，启动完整服务 |
+| `start.cmd` | Windows | 检查依赖/证书/构建；缺 Node 时可下载便携版，然后启动完整服务 |
 | `start.cmd p2p` | Windows | 以方案 A（P2P，仅信令）启动 |
 | `start.sh` | Linux/macOS | 同上；支持 `--no-build`、`--admin-token=值` |
 | `start.sh p2p` | Linux/macOS | P2P 模式 |
@@ -114,6 +114,7 @@ curl -sk https://<主机>:8443/api/info
 - `/api/health` 与 `/api/info` 始终可用
 - 房间 API 只在 `rooms: true` 时提供
 - 不会返回房间、在线人数、令牌、口令或磁盘路径
+- 前端 `/status` 会展示这些能力；当 `collab: false` 时，编辑页自动使用 P2P 并禁用服务器模式切换
 
 ## 日志
 

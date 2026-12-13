@@ -4,6 +4,7 @@ import {
   type ResolvedBackend,
 } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
+import { useBackendCapabilities, MODE_LABEL } from '../hooks/useBackendCapabilities.ts'
 
 interface BackendPanelProps {
   backend: ResolvedBackend | null
@@ -35,6 +36,7 @@ function openBackendForTrust(origin: string): void {
 export function BackendPanel({ backend }: BackendPanelProps) {
   const dialog = useDialog()
   const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:'
+  const capabilities = useBackendCapabilities(backend?.origin ?? null)
 
   const openSettings = async (): Promise<void> => {
     await dialog.custom({
@@ -66,15 +68,21 @@ export function BackendPanel({ backend }: BackendPanelProps) {
         {backend ? backend.origin : '未解析到服务端地址'}
       </p>
       {backend && <p className="metric-note">{SOURCE_TEXT[backend.source]}</p>}
-      {backend && backend.origin !== location.origin && (
-        <button
-          type="button"
-          className="backend-open-btn"
-          onClick={() => openBackendForTrust(backend.origin)}
-        >
-          打开服务器地址（信任证书）
-        </button>
+      {capabilities.info && (
+        <p className="metric-note">
+          后端：{MODE_LABEL[capabilities.info.mode] ?? capabilities.info.mode}
+          {' · '}协同 {capabilities.info.capabilities.collab === false ? '未提供' : '可用'}
+        </p>
       )}
+      <button
+        type="button"
+        className="backend-open-btn"
+        onClick={() => { if (backend) openBackendForTrust(backend.origin) }}
+        disabled={!backend || backend.origin === location.origin}
+        title={!backend ? '尚未解析到服务端地址' : '在新窗口打开后端，处理证书信任'}
+      >
+        打开服务器地址（信任证书）
+      </button>
     </section>
   )
 }
@@ -143,21 +151,19 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
         填写主机与端口即可。保存后会更新链接中的服务端地址。「恢复同源」会使用当前页面所在的地址。
       </p>
 
-      {preview && preview !== location.origin && (
-        <>
-          <button
-            type="button"
-            className="btn-secondary backend-open-btn"
-            onClick={() => openBackendForTrust(preview)}
-          >
-            打开服务器地址（检查证书）
-          </button>
-          <p className="metric-note">
-            浏览器不会为后台请求弹出证书警告。若服务器使用自签名证书，先在上面新窗口中继续访问，
-            再回来保存。部分浏览器仍会拒绝后台请求，最可靠的是给后端配受信任证书。
-          </p>
-        </>
-      )}
+      <button
+        type="button"
+        className="btn-secondary backend-open-btn"
+        onClick={() => { if (preview) openBackendForTrust(preview) }}
+        disabled={!preview || preview === location.origin}
+        title={preview ? '在新窗口打开后端，处理证书信任' : '先填写合法的服务端地址'}
+      >
+        打开服务器地址（检查证书）
+      </button>
+      <p className="metric-note">
+        浏览器不会为后台请求弹出证书警告。若服务器使用自签名证书，先在上面新窗口中继续访问，
+        再回来保存。部分浏览器仍会拒绝后台请求，最可靠的是给后端配受信任证书。
+      </p>
 
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={reset}>

@@ -22,3 +22,7 @@ logs-live*.txt
 
 # Docker 本地环境变量（含管理令牌）
 .env
+
+# 便携版构建产物（体积大，不入库）
+release/
+.tmp-portable-test/

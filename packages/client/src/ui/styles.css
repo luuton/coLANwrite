@@ -1833,7 +1833,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 .backend-open-btn:hover { background: var(--bg); border-color: var(--primary); color: var(--primary); }
 
-/* ========== 导出面板 ========== */
+/*
+}
+
+=== 导出面板 ========== */
 .export-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1859,4 +1862,30 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   font-size: 0.6875rem;
   color: var(--text-faint);
   line-height: 1.5;
+}
+
+/* 服务能力声明 chips */
+.capability-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.cap-chip {
+  font-size: 0.6875rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  color: var(--text-faint);
+}
+.cap-chip.is-on {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #15803d;
+}
+.cap-chip.is-off {
+  border-color: var(--border);
+  background: #f8fafc;
+  color: var(--text-faint);
 }

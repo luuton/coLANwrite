@@ -4,6 +4,7 @@ import { BrandMark } from "./BrandMark.tsx"
 import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
 import { classifyCandidate, summarizeCandidates, type CandidateInfo } from "../diagnostics.ts"
 import { clientLog, type ClientLogEntry } from "../log.ts"
+import { fetchServiceInfo, collabEnabled, signalingEnabled, type ServiceInfo, MODE_LABEL } from "../hooks/useBackendCapabilities.ts"
 
 type ProbeState = "idle" | "running" | "ok" | "warn" | "fail" | "info"
 
@@ -32,6 +33,48 @@ function stateText(state: ProbeState): string {
     case "running": return "检测中"
     case "info": return "信息"
     default: return "待检测"
+  }
+}
+
+interface InfoProbe {
+  result: ProbeResult
+  info: ServiceInfo | null
+}
+
+async function probeInfo(origin: string): Promise<InfoProbe> {
+  const start = performance.now()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 4000)
+  try {
+    const res = await fetch(origin + "/api/info", { cache: "no-store", signal: controller.signal })
+    const ms = Math.round(performance.now() - start)
+    if (!res.ok) {
+      return { result: { state: "warn", detail: "旧服务端没有能力声明", ms }, info: null }
+    }
+    const info = await res.json().catch(() => null) as ServiceInfo | null
+    if (!info || info.service !== "colanwrite" || typeof info.capabilities !== "object") {
+      return { result: { state: "warn", detail: "能力声明格式不正确", ms }, info: null }
+    }
+    return {
+      result: {
+        state: "ok",
+        detail: (MODE_LABEL[info.mode] ?? info.mode) + " · v" + info.version,
+        ms,
+      },
+      info,
+    }
+  } catch (error) {
+    return {
+      result: {
+        state: "warn",
+        detail: "无法读取能力声明",
+        ms: Math.round(performance.now() - start),
+        error: error instanceof Error ? error.message : String(error),
+      },
+      info: null,
+    }
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -218,6 +261,7 @@ export function StatusPage() {
   const [feedback, setFeedback] = useState("")
   const [probeLogs, setProbeLogs] = useState<string[]>([])
   const [appLogs, setAppLogs] = useState<ClientLogEntry[]>(() => clientLog.snapshot())
+  const [serviceInfo, setServiceInfo] = useState<ServiceInfo | null>(null)
   const runId = useRef(0)
 
   const backend = resolveBackend()
@@ -268,6 +312,7 @@ export function StatusPage() {
     setSignaling(RUNNING("检测中…"))
     setIce(RUNNING("收集候选地址…"))
     setCandidates([])
+    setServiceInfo(null)
 
     const lines: string[] = []
     const add = (message: string): void => {
@@ -284,10 +329,21 @@ export function StatusPage() {
       setSignaling({ state: "fail", detail: "无法确定服务端" })
     } else {
       add("服务端 " + target.origin + "（" + (SOURCE_TEXT[target.source] ?? target.source) + "）")
+      const infoProbe = await probeInfo(target.origin)
+      if (!alive()) return
+      setServiceInfo(infoProbe.info)
+      add("能力声明: " + infoProbe.result.detail +
+        (infoProbe.result.error ? " · " + infoProbe.result.error : ""))
+      const collabAllowed = collabEnabled(infoProbe.info)
+      const signalingAllowed = signalingEnabled(infoProbe.info)
       const [apiResult, collabResult, signalingResult] = await Promise.all([
         probeApi(target.origin),
-        probeWebSocket(target.wsOrigin + "/collab", false),
-        probeWebSocket(target.wsOrigin + "/signaling", true),
+        collabAllowed
+          ? probeWebSocket(target.wsOrigin + "/collab", false)
+          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前后端不提供协同服务（仅信令）" }),
+        signalingAllowed
+          ? probeWebSocket(target.wsOrigin + "/signaling", true)
+          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前后端不提供信令" }),
       ])
       if (!alive()) return
       setApi(apiResult)
@@ -393,6 +449,12 @@ export function StatusPage() {
     "后端: " + (backend ? backend.origin + "（来源：" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" : "无法解析"),
     "模式: " + (mode === "p2p" ? "P2P 直连" : "服务器模式") + (room ? "，房间 " + room : ""),
     "",
+    "服务能力: " + (serviceInfo
+      ? serviceInfo.service + " v" + serviceInfo.version + " · " + serviceInfo.mode +
+        " · collab=" + String(serviceInfo.capabilities.collab) +
+        " signaling=" + String(serviceInfo.capabilities.signaling) +
+        " rooms=" + String(serviceInfo.capabilities.rooms)
+      : "未获取"),
     "安全上下文: " + stateText(secure.state) + " - " + secure.detail,
     "WebRTC: " + stateText(rtc.state) + " - " + rtc.detail,
     "Service Worker: " + stateText(sw.state) + " - " + sw.detail,
@@ -466,6 +528,36 @@ export function StatusPage() {
       </div>
 
       <div className="status-grid">
+        <section className="status-card">
+          <header className="panel-header"><h2>服务能力</h2></header>
+          {serviceInfo ? (
+            <>
+              <dl className="probe-list">
+                <ProbeRow label="服务" result={{ state: "info", detail: serviceInfo.service + " · v" + serviceInfo.version }} />
+                <ProbeRow label="运行模式" result={{ state: "info", detail: MODE_LABEL[serviceInfo.mode] ?? serviceInfo.mode }} />
+              </dl>
+              <div className="capability-chips">
+                {([
+                  ["静态页", serviceInfo.capabilities.static],
+                  ["协同", serviceInfo.capabilities.collab],
+                  ["信令", serviceInfo.capabilities.signaling],
+                  ["房间 API", serviceInfo.capabilities.rooms],
+                  ["口令", serviceInfo.capabilities.roomPassword],
+                  ["观察者", serviceInfo.capabilities.readonly],
+                  ["持久化", serviceInfo.capabilities.persistence],
+                ] as const).map(([label, enabled]) => (
+                  <span key={label} className={"cap-chip " + (enabled ? "is-on" : "is-off")}>
+                    {label}{enabled ? " ✓" : " —"}
+                  </span>
+                ))}
+              </div>
+              <p className="status-meta">能力来自 <code>/api/info</code></p>
+            </>
+          ) : (
+            <p className="status-meta">未获取到能力声明（旧服务端或 /api/info 不可达），按完整能力处理。</p>
+          )}
+        </section>
+
         <section className="status-card">
           <header className="panel-header"><h2>页面与环境</h2></header>
           <dl className="probe-list">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode } from '@colanwrite/shared'
-import { isValidShortCode } from '@colanwrite/shared'
+import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
@@ -22,6 +22,7 @@ import { REPO_URL } from './SiteFooter.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
+import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 
 const MODE_KEY = 'colanwrite:mode'
 
@@ -83,6 +84,11 @@ export function App() {
     enabled: !!target?.active,
   })
 
+  // 后端能力声明：仅信令后端不允许切到服务器模式
+  const capabilityOrigin = collab.backend?.origin ?? resolveBackend()?.origin ?? null
+  const capabilities = useBackendCapabilities(capabilityOrigin)
+  const canUseServerMode = collabEnabled(capabilities.info)
+
   const isReadOnly = observeOnly || collab.access === 'readonly'
   const self = useMemo(
     () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: isReadOnly }),
@@ -135,12 +141,19 @@ export function App() {
   }
 
   const changeMode = (next: CollabMode): void => {
+    // 后端没有协同服务时，服务器模式不可用
+    if (next === 'ws' && !canUseServerMode) return
     // 离线打开服务器模式的缓存后，不能用空口令把已有文档发布到 P2P。
     if (next === 'p2p' && target?.active && !target.password && wasRoomProtected(target.code)) {
       reenterP2pPassword()
     }
     setMode(next)
   }
+
+  // 连接仅信令后端时，自动从服务器模式落到 P2P，避免一直停在无法协同的状态
+  useEffect(() => {
+    if (capabilities.info && !canUseServerMode && mode === 'ws') setMode('p2p')
+  }, [capabilities.info, canUseServerMode, mode])
 
   // 包括离线打开文档后恢复联网、服务端要求重新提供口令的情况。
   useEffect(() => {
@@ -207,7 +220,8 @@ export function App() {
             requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
-          <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode} />
+          <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
+            serverDisabled={!canUseServerMode} serverDisabledReason="当前后端仅提供 P2P 信令，不支持服务器模式" />
           <input
             className="name-input"
             value={userName}

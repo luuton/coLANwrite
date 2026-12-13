@@ -19,12 +19,41 @@
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
+| 首次双击提示 `npm.cmd` 不存在 | Node/npm 未在 PATH，或 npm 只有 shim | 安装 Node.js 22 LTS 后重开窗口；`where npm` 应能找到 |
 | `EADDRINUSE ... 8443` | 旧进程未退出 | `npm run stop`，或 `PORT=8444 npm run dev:full` |
 | `未找到证书` | 首次运行或换网络后 IP 变化 | `npm run cert` |
 | 页面 404 / 空白 | 前端未构建 | `npm run build:client` |
 | 证书警告 | 自签名证书未被信任 | 导入证书，见下节 |
 | 方案 A 下服务器模式显示已离线 | 方案 A 只有信令，没有协同服务 | 用 P2P 模式，或改用 `dev:full` |
 | P2P 一直同步中 | 对端未进入同一房间，或被 mDNS 混淆 | 确认短码一致；见下节 |
+
+## 双击脚本提示 npm.cmd 或 npm 不存在
+
+`rebuild.cmd` 以前硬编码 `call npm.cmd`。如果 npm 是 Volta 等提供的 `npm.exe` shim，
+或者 Node 不在双击窗口的 PATH 中（nvm/fnm、安装后未重启 Explorer），就会报这个错。
+
+当前脚本已经改为：
+
+- 用 `call npm`，由 PATHEXT 自动选择 `.cmd` / `.exe`
+- 启动前执行 `ensure-node.cmd`，自动补常见 Node 安装目录
+- 新电脑没有 Node 时，会询问是否下载**便携版 Node 22 LTS** 到 `%LOCALAPPDATA%\coLANwrite
+ode`，无需管理员权限（约 30 MB 下载）
+- 拒绝下载或下载失败时，明确提示手动安装
+- 区分「缺 Node」与「缺 npm」，给出具体处理建议
+
+新电脑推荐流程：
+
+1. 双击 `start.cmd`
+2. 出现下载提示时选择 `Y`
+3. 安装完成后会自动继续安装依赖、生成证书、构建前端
+4. 如果网络无法访问 nodejs.org，可手动安装 Node.js 22 LTS 后重开窗口
+
+仍失败时：
+
+1. 安装 Node.js 22 LTS（自带 npm），关闭并重新打开资源管理器或重启
+2. 在 cmd 中执行 `where node` 和 `where npm`，两者都应返回路径
+3. nvm-windows：先 `nvm use 22`，确认 `%NVM_SYMLINK%` 指向当前版本
+4. 只在 Git Bash 中安装的 Node 对 cmd 不可见；请安装 Windows 版 Node，或在 Git Bash 里用 `./start.sh`
 
 ## 跨设备 P2P 连不上
 

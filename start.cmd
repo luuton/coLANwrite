@@ -3,6 +3,10 @@ setlocal
 
 cd /d "%~dp0"
 
+call "%~dp0ensure-node.cmd"
+if errorlevel 2 goto nonpm
+if errorlevel 1 goto nonode
+
 echo ==========================================
 echo   coLANwrite launcher
 echo ==========================================
@@ -54,6 +58,18 @@ if /i "%~1"=="backend" (
 )
 if errorlevel 1 goto fail
 exit /b 0
+
+:nonode
+echo.
+echo [ERROR] Node.js not found.
+echo   Install Node.js 22 LTS from https://nodejs.org/ then reopen this window.
+goto fail
+
+:nonpm
+echo.
+echo [ERROR] Node.js found, but npm is missing.
+echo   Reinstall Node.js 22 LTS (npm is included), or fix PATH.
+goto fail
 
 :fail
 echo.

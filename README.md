@@ -22,7 +22,11 @@ npm run build:client
 npm run dev:full        # 方案 B：单端口承载页面 + /collab + /signaling + /api
 ```
 
-Windows 可以直接双击 `start.cmd`；Linux/macOS 用：
+Windows 可以直接双击 `start.cmd`。首次运行若未检测到 Node.js，会询问是否下载便携版
+Node 22 LTS 到 `%LOCALAPPDATA%\coLANwrite
+ode`，无需管理员权限（约 30 MB）。
+
+Linux/macOS 用：
 
 ```bash
 chmod +x start.sh stop.sh rebuild.sh start-backend.sh
@@ -138,6 +142,7 @@ PUBLIC_HOST=<公网IP或域名> npm run cert
 | 纯 P2P 信令后端 | [deploy-p2p-relay.md](./docs/deploy-p2p-relay.md) |
 | 反向代理与限流 | [deploy-nginx.md](./docs/deploy-nginx.md) |
 | Docker / Compose | [deploy-docker.md](./docs/deploy-docker.md) |
+| Windows 便携版 | [portable.md](./docs/portable.md) |
 | 配置速查 / 部署现状 | [cloudflare-config.md](./docs/cloudflare-config.md) / [deploy-status.md](./docs/deploy-status.md) |
 
 Cloudflare 构建参数：Build command `npm run build:client`，输出目录 `packages/client/dist`，
