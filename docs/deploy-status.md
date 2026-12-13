@@ -145,3 +145,47 @@ systemctl restart colanwrite && systemctl reload nginx
 注意：这次直接用本地工作树覆盖，服务器仓库仍停在旧提交且有本地修改。
 后续更新建议先在本地提交并推送，再在服务器用 `git fetch` + `git reset --hard`（先备份 `data/` 与 `certs/`），
 或在服务器 `git stash` 后 pull。不要直接 `git pull` 覆盖未知本地改动。
+
+## 十、后端迁移到 Docker / Dockge（2026-12-13）
+
+| 项 | 结果 |
+| --- | --- |
+| 运行方式 | `colanwrite` 容器，Dockge 栈 `/opt/stacks/colanwrite` |
+| 模式 | 仅 P2P 信令：`serve-p2p.ts --signaling-only` |
+| 端口 | `127.0.0.1:8843 -> 8443`，Nginx 配置不变 |
+| 数据 | 数据卷保留；仅信令模式不再读写房间正文 |
+| 证书 | 原 Cloudflare Origin 证书只读挂载 |
+| 令牌 | 栈目录 `colanwrite.env`（600） |
+| 验证 | 容器 healthy；`/signaling` ping/pong 正常；`/api/info` 200；房间 API 404 |
+| systemd | 已 stop + disable，保留作为回滚路径 |
+| 管理页 | 已移除；仅信令模式没有房间 API |
+
+注意：Dockge 栈与 systemd 服务不能同时启动；回滚时先 `docker compose down`，再启用 systemd。
+
+## 十一、后端证书切换为 Let's Encrypt（2026-12-13）
+
+| 项 | 结果 |
+| --- | --- |
+| 证书来源 | DPanel 内置 acme.sh，Cloudflare DNS-01 |
+| 覆盖域名 | 后端子域（单域名，非通配符） |
+| 签发机构 | Let's Encrypt |
+| 有效期 | 约 90 天，到期自动续期 |
+| Nginx | 直接引用 DPanel 的 `fullchain.cer` 与私钥 |
+| 续期 reload | 宿主机 `/usr/local/bin/colanwrite-cert-reload.sh` + `/etc/cron.d/colanwrite-cert` |
+| 后端容器 | 内部 TLS 仍用原 Origin CA 证书，Nginx `proxy_ssl_verify off` |
+
+**重要**：后端子域必须使用 **DNS only（灰云）**。实测橙色云代理会返回 Cloudflare 525，
+而灰云 + Let's Encrypt 证书在浏览器中可正常通过严格 TLS 校验，前端 `fetch` 与 `wss` 均可用。
+
+如果坚持橙色云，需要单独排查 Cloudflare 到源站的握手路径（大陆源站常见），
+此时源站证书与端口反而不再是主要问题。
+
+## 十二、Tailscale 管理入口（已移除）
+
+后端切换为仅 P2P 信令后，房间 API 与 `/admin` 不再存在，因此：
+
+- 已执行 `tailscale serve --http=8088 off`
+- 已删除 Nginx `127.0.0.1:8088` 管理页 server 块
+- Tailscale 主页面移除了 coLANwrite 卡片
+
+服务器管理仍可用 Dockge（`:5001`）与 DPanel（`:8807`）。

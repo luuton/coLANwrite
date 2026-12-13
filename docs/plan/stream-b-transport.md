@@ -34,7 +34,7 @@
 | 方法 | 路径 | 返回 |
 | --- | --- | --- |
 | GET | `/api/health` | `{ ok: true, ts }` |
-| GET | `/api/info`（计划） | 服务身份、协议版本、能力与端点；无需鉴权 |
+| GET | `/api/info` | 服务身份、协议版本、能力与端点；无需鉴权 |
 | GET | `/api/lan-addresses` | 本机同源访问，返回非回环 IPv4 列表和证书未覆盖的地址 |
 | GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
 | POST | `/api/rooms` | `{ code, name, title }`（201） |
@@ -100,11 +100,11 @@ interface RoomSummary {
 - [x] **UDP 通告的客户端接收**：`npm run discover` 被动接收通告，启动终端打印大厅二维码
 - [ ] 同一局域网两台设备验证通告、扫码、短码兜底和 P2P 退场
 - [ ] **多实例部署**：目前仅支持单进程独占房间登记与文档目录
-- [ ] **服务能力声明（F16）**：`GET /api/info` + 可选 `/.well-known/colanwrite.json`，UDP 通告附加版本与能力
+- [x] **服务能力声明（F16）**：`GET /api/info` 与 `/api/health` 在所有模式可用；UDP 通告扩展仍待做
 - [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
 - [x] 优雅退出（等待 `onStoreDocument` 落盘，回收空闲连接）
 
-### 服务能力声明（计划）
+### 服务能力声明（已实现）
 
 目标：服务端能明确说明"提供什么"，而不是靠客户端猜。用于前端能力降级、部署检查、
 Docker / 监控探针，以及第三方工具发现。
@@ -218,3 +218,4 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - 2026-12-12 · LH · 沿用 `36007d5` 的 `connectionConfig.readOnly` 鉴权方式。新增 WS 集成测试，验证观察者写入被拒绝后仍能接收编辑者的修改。
 - 2026-12-12 · LH · [契约变更] WS 使用共享的口令前缀转义规则。`/signaling?announceFirst=1` 让发出首条公告的订阅者开始接收广播，防止同时入房时双方都发起 WebRTC 协商。未带此参数的普通订阅行为不变。
 - 2026-12-13 · 计划：新增 `GET /api/info` 服务能力声明，UDP 通告附加版本与能力 · plan
+- 2026-12-13 · 实现 `GET /api/info` 与多模式能力字段（full/backend/p2p/signaling）；`/api/info`、`/api/health` 在仅信令模式也保留 · feature

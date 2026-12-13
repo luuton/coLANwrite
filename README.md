@@ -25,7 +25,7 @@ npm run dev:full        # 方案 B：单端口承载页面 + /collab + /signalin
 Windows 可以直接双击 `start.cmd`；Linux/macOS 用：
 
 ```bash
-chmod +x start.sh stop.sh rebuild.sh
+chmod +x start.sh stop.sh rebuild.sh start-backend.sh
 ./start.sh
 ```
 
@@ -35,6 +35,8 @@ chmod +x start.sh stop.sh rebuild.sh
 
 ```bash
 npm run dev:backend
+./start-backend.sh      # Linux/macOS
+start-backend.cmd       # Windows
 ```
 
 前端用 `?server=https://<主机IP>:8443` 或大厅「服务端」面板指向它。
@@ -73,7 +75,8 @@ macOS 与详细步骤见 [docs/troubleshooting.md](./docs/troubleshooting.md#导
 | --- | --- |
 | `start.cmd` / `start.cmd p2p` | Windows 一键启动完整服务 / P2P |
 | `start.sh` / `start.sh p2p` | Linux/macOS 一键启动（支持 `--no-build`、`--backend`） |
-| `npm run dev:backend` | 只启动后端，不提供静态页 |
+| `start-backend.sh` / `start-backend.cmd` | 只启动后端，不提供静态页 |
+| `npm run dev:backend` | 只启动后端（不构建前端） |
 | `stop.cmd` / `./stop.sh` | 停止服务并清理端口 |
 | `rebuild.cmd` / `./rebuild.sh` | 重新构建前端 |
 | `npm run stop` | 停止占用 8443 的服务 |

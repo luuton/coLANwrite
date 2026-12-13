@@ -39,12 +39,38 @@ export interface StackOptions {
   collab?: boolean
   /** 是否启用信令（P2P 需要） */
   signaling?: boolean
+  /** 是否启用房间 API；仅 P2P 信令模式可关闭 */
+  api?: boolean
   /** 是否使用 TLS。无证书时可临时关闭用于本机调试 */
   tls?: boolean
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
 const SHUTDOWN_GRACE_MS = 1_000
+
+/** 读取根 package.json 的版本；失败时返回 0.0.0，绝不阻塞服务启动 */
+let cachedVersion = ''
+function serviceVersion(): string {
+  if (cachedVersion) return cachedVersion
+  try {
+    const raw = readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')
+    cachedVersion = String((JSON.parse(raw) as { version?: unknown }).version ?? '0.0.0')
+  } catch {
+    cachedVersion = '0.0.0'
+  }
+  return cachedVersion
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
+    'Access-Control-Allow-Origin': '*',
+    'Cache-Control': 'no-store',
+  })
+  res.end(payload)
+}
 
 function isReserved(pathname: string): boolean {
   return RESERVED.some((p) => pathname === p || pathname.startsWith(p))
@@ -103,7 +129,43 @@ export async function startStack(opts: StackOptions = {}) {
   const useTls = opts.tls ?? true
   const wantCollab = opts.collab ?? true
   const wantSignaling = opts.signaling ?? true
+  const wantApi = opts.api ?? true
   const staticDir = opts.staticDir === undefined ? null : opts.staticDir
+  const mode = wantCollab
+    ? (staticDir ? 'full' : 'backend')
+    : (wantSignaling ? (staticDir ? 'p2p' : 'signaling') : 'api')
+
+  // 服务能力声明：无需鉴权，只描述公开能力，不包含房间、用户、令牌或路径
+  const info = {
+    service: 'colanwrite',
+    protocol: 1,
+    version: serviceVersion(),
+    mode,
+    capabilities: {
+      static: staticDir !== null,
+      collab: wantCollab,
+      signaling: wantSignaling,
+      rooms: wantApi,
+      roomPassword: wantCollab && wantApi,
+      readonly: wantCollab,
+      persistence: wantCollab,
+      export: ['md', 'html', 'pdf'],
+    },
+    endpoints: {
+      info: '/api/info',
+      health: '/api/health',
+      api: wantApi ? '/api' : null,
+      collab: wantCollab ? '/collab' : null,
+      signaling: wantSignaling ? '/signaling' : null,
+    },
+    auth: {
+      roomPassword: wantCollab && wantApi,
+      admin: wantApi,
+    },
+    limits: {
+      maxBodyBytes: 1 << 20,
+    },
+  }
 
   const collab = wantCollab
     ? await createCollaboration({
@@ -134,7 +196,21 @@ export async function startStack(opts: StackOptions = {}) {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'local'}`)
       const pathname = url.pathname
 
-      if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
+      // 能力声明与健康检查在任何模式下都可用；房间 API 仍受 wantApi 控制
+      if (pathname === '/api/info' && req.method === 'GET') {
+        sendJson(res, 200, info)
+        return
+      }
+      if (pathname === '/api/health' && req.method === 'GET') {
+        sendJson(res, 200, { ok: true, ts: Date.now() })
+        return
+      }
+      if (wantApi) {
+        if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
+      } else if (pathname.startsWith('/api/')) {
+        sendJson(res, 404, { error: 'API disabled in signaling-only mode' })
+        return
+      }
 
       if (collab && (pathname === '/collab' || pathname.startsWith('/collab/'))) {
         await collab.requestHandler(req, res)

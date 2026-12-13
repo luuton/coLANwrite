@@ -1091,8 +1091,9 @@ new WebrtcProvider(room, doc, {
   - 多实例部署时内存态会失效，必须换 Redis 原子操作或数据库行锁。
   - 客户端乐观展示必须可回滚，否则失败提示与界面不一致。
 
-#### F16 服务能力声明
+#### F16 服务能力声明（已实现）
 
+- **状态**：`GET /api/info` 与 `/api/health` 已实现；full / backend / p2p / signaling 四种模式返回一致结构。
 - **做什么**：让服务端明确声明"我是谁、提供哪些能力、协议版本是多少"，供前端、部署检查与第三方工具发现。
 - **在哪做**：`packages/server/src/http-api.ts`，可选 `/.well-known/colanwrite.json` 别名。
 - **怎么做**：

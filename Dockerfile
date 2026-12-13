@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # 多阶段构建：前端在构建阶段编译，运行镜像只保留生产依赖。
 FROM node:22-alpine AS build
 WORKDIR /app
@@ -37,7 +36,7 @@ USER node
 
 EXPOSE 8443
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "require('https').get({host:'127.0.0.1',port:process.env.PORT||8443,path:'/api/health',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "const net=require('net');const s=net.connect(process.env.PORT||8443,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"
 
 CMD ["node", "--experimental-strip-types", "scripts/serve-full.ts"]

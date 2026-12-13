@@ -79,6 +79,10 @@ volumes:
 换网络或公网 IP 后，在宿主机重新执行 `npm run cert`，再 `docker compose restart`。
 私钥不要打进镜像，也不要提交仓库。
 
+如果后端域名使用 DPanel / acme.sh 签发的 Let's Encrypt 证书，可以让 Nginx 直接引用
+证书目录，并配置宿主机定时任务：证书变化后执行 `nginx -t && systemctl reload nginx`。
+后端容器可以继续使用内部 Origin 证书，Nginx 对上游关闭校验即可。
+
 ## 局域网发现
 
 Docker 默认桥接网络无法把 UDP 广播送到局域网，因此 compose 中：
@@ -107,6 +111,21 @@ services:
 
 前端用 `?server=https://<主机IP>:8843` 指向后端（或经 Nginx 的 443）。
 
+## 仅 P2P 信令
+
+如果只需要 P2P 握手，不需要服务器模式、房间 API 和静态页，用仓库里的
+`docker-compose.signal.yml`：
+
+```bash
+docker compose -f docker-compose.signal.yml up -d --build
+```
+
+- 只提供 `/signaling`
+- `/api/*` 返回 404
+- 健康检查使用 TCP 连接，不再请求 `/api/health`
+- 前端 P2P 模式在本地生成房间短码，不依赖房间 API
+- 证书仍需挂载；私钥不要让容器以外的人读取
+
 ## ARM / 树莓派
 
 镜像基于 `node:22-alpine`，依赖为纯 JS，可原生构建：
@@ -127,3 +146,40 @@ docker buildx build --platform linux/arm64 -t colanwrite:arm64 .
 - 容器以 `node` 用户运行；命名卷会自动继承镜像内目录权限
 - 使用绑定挂载数据目录时，需要保证 UID 1000 可写
 - 日志走 stdout：`docker compose logs -f`；也可设置 `LOG_FORMAT=json`
+
+## 接入 Dockge
+
+Dockge 默认从 `/opt/stacks/<名称>/compose.yaml` 读取栈。把本项目的 compose 放到该目录即可自动出现在 Dockge 面板。
+
+只跑后端的栈示例：
+
+```yaml
+services:
+  colanwrite:
+    image: colanwrite:latest
+    build:
+      context: /opt/colanwrite
+      dockerfile: Dockerfile
+    container_name: colanwrite
+    restart: unless-stopped
+    command: ["node", "--experimental-strip-types", "scripts/serve-full.ts", "--no-static"]
+    ports:
+      - "127.0.0.1:8843:8443"
+    env_file:
+      - ./colanwrite.env
+    environment:
+      PORT: "8443"
+      COLANWRITE_DISCOVERY: "0"
+    volumes:
+      - /opt/colanwrite/packages/server/certs:/app/packages/server/certs:ro
+      - /opt/colanwrite/packages/server/data:/app/packages/server/data
+```
+
+要点：
+
+- `colanwrite.env` 保存 `ADMIN_TOKEN` 与 `LOG_LEVEL`，权限 600，不要提交
+- 数据目录建议直接绑定原 `packages/server/data`，迁移时先 `chown -R 1000:1000`
+- 证书目录只读挂载；私钥权限需让容器内 UID 1000 可读（`root:1000 640`）
+- 只绑回环，由宿主机 Nginx 继续代理到 `127.0.0.1:8843`
+- 从 systemd 切换前先 `systemctl stop/disable colanwrite`，避免端口冲突
+- Dockge 刷新后可在列表看到 `colanwrite` 栈，可执行 start/stop/update

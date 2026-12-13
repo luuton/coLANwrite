@@ -13,6 +13,7 @@
   "scripts": {
     "cert": "node --experimental-strip-types scripts/gen-cert.ts",
     "dev:p2p": "node --experimental-strip-types scripts/serve-p2p.ts",
+    "dev:signal": "node --experimental-strip-types scripts/serve-p2p.ts --signaling-only",
     "dev:full": "node --experimental-strip-types scripts/serve-full.ts",
     "dev:backend": "node --experimental-strip-types scripts/serve-full.ts --no-static",
     "discover": "node --experimental-strip-types scripts/discover.ts",

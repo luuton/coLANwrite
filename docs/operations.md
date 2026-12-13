@@ -10,6 +10,7 @@
 | `start.cmd p2p` | Windows | 以方案 A（P2P，仅信令）启动 |
 | `start.sh` | Linux/macOS | 同上；支持 `--no-build`、`--admin-token=值` |
 | `start.sh p2p` | Linux/macOS | P2P 模式 |
+| `start-backend.sh` / `start-backend.cmd` | Linux / Windows | 只启动后端（API + 协同 + 信令） |
 | `stop.cmd` / `stop.sh` | Windows / Linux | 停止服务并清理端口 |
 | `rebuild.cmd` / `rebuild.sh` | Windows / Linux | 重新构建前端 |
 
@@ -28,11 +29,18 @@ chmod +x start.sh stop.sh rebuild.sh
 
 ```bash
 npm run dev:backend        # 不构建、不提供静态页
-./start.sh --backend       # Linux/macOS
-start.cmd backend          # Windows
+./start-backend.sh         # Linux/macOS
+start-backend.cmd          # Windows
+start.cmd backend          # 也等价
 ```
 
-此时访问 `/` 只会返回“静态目录未配置”，`/api`、`/collab`、`/signaling` 正常。
+如果只需要 P2P 握手（没有页面、房间 API 与协同服务）：
+
+```bash
+npm run dev:signal
+```
+
+此时只有 `/signaling` 可用，`/api/*` 返回 404。
 前端用 `?server=https://<主机IP>:8443` 或大厅「服务端」面板指向后端。
 后端仍使用 HTTPS，页面与后端都必须是 `https/wss`，否则会被混合内容规则拦截。
 
@@ -66,6 +74,47 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
 Windows 上文件被短暂占用时，注册表保存会重试原子替换（最多约 150ms）。
 持续失败会保留旧文件并回滚内存修改，接口返回 503；不要把失败的操作当成已保存。
 
+## 服务能力声明
+
+`GET /api/info` 无需鉴权，任何模式下可用：
+
+```bash
+curl -sk https://<主机>:8443/api/info
+```
+
+返回服务名、协议版本、版本号、运行模式、能力与端点：
+
+```json
+{
+  "service": "colanwrite",
+  "protocol": 1,
+  "version": "0.1.0",
+  "mode": "signaling",
+  "capabilities": {
+    "static": false,
+    "collab": false,
+    "signaling": true,
+    "rooms": false,
+    "roomPassword": false,
+    "readonly": false,
+    "persistence": false,
+    "export": ["md", "html", "pdf"]
+  },
+  "endpoints": {
+    "info": "/api/info",
+    "health": "/api/health",
+    "api": null,
+    "collab": null,
+    "signaling": "/signaling"
+  }
+}
+```
+
+- `mode`：`full` / `backend` / `p2p` / `signaling`
+- `/api/health` 与 `/api/info` 始终可用
+- 房间 API 只在 `rooms: true` 时提供
+- 不会返回房间、在线人数、令牌、口令或磁盘路径
+
 ## 日志
 
 默认写 stdout，错误写 stderr：
@@ -98,6 +147,11 @@ npm run dev:full -- --admin-token=my-long-admin-token
 - 启动参数不合法会直接退出
 - 环境变量过短会打印 `app.admin token-too-short` 并退回随机令牌
 - 不要把令牌提交到仓库
+
+## Tailscale 管理入口
+
+当前后端只提供 P2P 信令，没有房间 API 与 `/admin`，因此 Tailscale 的 `:8088` 管理入口已移除。
+服务器管理继续使用 Dockge（`:5001`）与 DPanel（`:8807`）。
 
 ## 局域网发现
 

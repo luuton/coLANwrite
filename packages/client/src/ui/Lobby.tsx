@@ -5,7 +5,7 @@ import {
   rememberRoomProtection, wasRoomProtected,
 } from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, randomShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
@@ -51,12 +51,19 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
   useEffect(() => { refreshOwned() }, [refreshOwned])
 
   const refresh = useCallback(async () => {
+    // P2P 模式不需要服务器房间列表，也不应因 API 不可用而阻塞入房
+    if (mode === 'p2p') {
+      setLoading(false)
+      setServerOk(null)
+      setRooms([])
+      return
+    }
     setLoading(true)
     const [ok, list] = await Promise.all([checkServer(), listRooms()])
     setServerOk(ok)
     setRooms(list)
     setLoading(false)
-  }, [])
+  }, [mode])
 
   useEffect(() => { if (!invite) void refresh() }, [invite, refresh])
 
@@ -117,6 +124,13 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
     setCreating(true)
     setError(null)
     try {
+      if (mode === 'p2p') {
+        // P2P 房间不需要服务端分配短码；本地生成后由信令发现对端
+        const code = randomShortCode()
+        if (password.trim()) rememberRoomProtection(code, true)
+        onEnterRoom(code, password.trim() || undefined, observeOnly)
+        return
+      }
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
@@ -135,6 +149,25 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
       setError('短码格式不正确')
       return
     }
+    if (mode === 'p2p') {
+      // P2P 没有服务端房间记录：口令是否已设置只能依赖邀请参数或本机记忆
+      const protectedP2p = invite?.requiresPassword || wasRoomProtected(normalized)
+      if (rejected) {
+        setCode(normalized)
+        setRoomNeedsPassword(true)
+        setError('无法加入，请检查口令')
+        return
+      }
+      if (protectedP2p && !secret.trim()) {
+        setCode(normalized)
+        setRoomNeedsPassword(true)
+        if (!invite) setError('该房间需要口令，请输入后点「加入」')
+        return
+      }
+      onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+      return
+    }
+
     const id = ++checkId.current
     setChecking(true)
     setError(null)
@@ -147,8 +180,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
       setError(access === 'closed' ? '该房间已关闭' : '该房间不存在，请确认短码')
       return
     }
-    const protectedP2p = mode === 'p2p' && (invite?.requiresPassword || wasRoomProtected(normalized))
-    if (rejected || ((access === 'protected' || protectedP2p) && !secret.trim())) {
+    if (rejected || (access === 'protected' && !secret.trim())) {
       setCode(normalized)
       setRoomNeedsPassword(true)
       if (rejected) setError('无法加入，请检查口令或稍后重试')
@@ -309,12 +341,14 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
           type="button"
           className="btn-secondary btn-block"
           onClick={() => void handleCreate()}
-          disabled={checking || creating || serverOk === false || nameInvalid}
+          disabled={checking || creating || (mode !== 'p2p' && serverOk === false) || nameInvalid}
         >
           {creating ? '正在创建…' : '新建房间'}
         </button>
         <p className="lobby-hint">
-          上方口令框同时用于加入与新建：留空则创建公开房间。
+          {mode === 'p2p'
+            ? 'P2P 模式会在本机生成房间短码，不需要服务器分配。'
+            : '上方口令框同时用于加入与新建：留空则创建公开房间。'}
         </p>
         {serverOk === false && (
           <p className="lobby-hint">
@@ -329,11 +363,15 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
       <section className="lobby-card">
         <header className="panel-header">
           <h2>活跃房间</h2>
-          <button type="button" className="btn-ghost" onClick={() => void refresh()}>
-            刷新
-          </button>
+          {mode !== 'p2p' && (
+            <button type="button" className="btn-ghost" onClick={() => void refresh()}>
+              刷新
+            </button>
+          )}
         </header>
-        {loading ? (
+        {mode === 'p2p' ? (
+          <p className="lobby-hint">P2P 模式不使用服务器房间列表，直接新建或输入短码。</p>
+        ) : loading ? (
           <p className="lobby-hint">正在加载…</p>
         ) : rooms.length === 0 ? (
           <p className="lobby-hint">

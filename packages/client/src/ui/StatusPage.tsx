@@ -370,6 +370,9 @@ export function StatusPage() {
   if (api.state === "ok" && collab.state === "fail") {
     tips.push("接口可达但协同通道失败：确认主机运行的是完整服务，而不是只提供静态页面。")
   }
+  if (api.state === "fail" && backend && backend.source !== "same-origin") {
+    tips.push("跨源后端若使用自签名证书，浏览器不会为后台请求弹证书页：先在「服务端」设置里打开一次后端地址并接受证书，或给后端配置受信任证书。")
+  }
   if (signaling.state === "fail") {
     tips.push("P2P 依赖信令服务；只使用服务器模式时可以忽略这一项。")
   }
