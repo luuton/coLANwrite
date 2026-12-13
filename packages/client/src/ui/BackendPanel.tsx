@@ -4,6 +4,7 @@ import {
   type ResolvedBackend,
 } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
+import { Capacitor } from '@capacitor/core'
 import { useBackendCapabilities, MODE_LABEL } from '../hooks/useBackendCapabilities.ts'
 
 interface BackendPanelProps {
@@ -73,6 +74,9 @@ export function BackendPanel({ backend }: BackendPanelProps) {
           后端：{MODE_LABEL[capabilities.info.mode] ?? capabilities.info.mode}
           {' · '}协同 {capabilities.info.capabilities.collab === false ? '未提供' : '可用'}
         </p>
+      )}
+      {Capacitor.isNativePlatform() && (
+        <p className="metric-note">Android App：先在这里填写后端地址，保存后会自动重载。</p>
       )}
       <button
         type="button"

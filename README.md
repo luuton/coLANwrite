@@ -143,6 +143,7 @@ PUBLIC_HOST=<公网IP或域名> npm run cert
 | 反向代理与限流 | [deploy-nginx.md](./docs/deploy-nginx.md) |
 | Docker / Compose | [deploy-docker.md](./docs/deploy-docker.md) |
 | Windows 便携版 | [portable.md](./docs/portable.md) |
+| Android App | [android.md](./docs/android.md) |
 | 配置速查 / 部署现状 | [cloudflare-config.md](./docs/cloudflare-config.md) / [deploy-status.md](./docs/deploy-status.md) |
 
 Cloudflare 构建参数：Build command `npm run build:client`，输出目录 `packages/client/dist`，

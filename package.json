@@ -28,9 +28,13 @@
     "open:p2p": "node --experimental-strip-types scripts/open-browser.ts",
     "open:ws": "MODE=ws node --experimental-strip-types scripts/open-browser.ts",
     "preview:client": "npm run preview -w @colanwrite/client",
-    "portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-portable.ps1"
+    "portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-portable.ps1",
+    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
     "@types/node": "^22.12.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

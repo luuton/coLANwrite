@@ -9,6 +9,7 @@
     "preview": "vite preview --host 0.0.0.0"
   },
   "dependencies": {
+    "@capacitor/core": "^9.2.0",
     "@colanwrite/shared": "*",
     "@hocuspocus/provider": "4.9.0",
     "@tiptap/core": "^3.35.0",

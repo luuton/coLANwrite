@@ -6,6 +6,7 @@
  * 且证书被浏览器信任，否则注册会抛 SecurityError（文档 §5.1 实测）。
  */
 import { registerSW } from 'virtual:pwa-register'
+import { Capacitor } from '@capacitor/core'
 import { clientLog } from '../log.ts'
 
 export type PwaStatus = 'unsupported' | 'insecure' | 'registered' | 'failed'
@@ -42,6 +43,12 @@ export function getPwaState(): PwaState {
 
 /** 在应用启动时调用一次 */
 export function initPwa(): void {
+  // Capacitor 原生壳内没有可用的 PWA Service Worker，避免注册失败刷日志
+  if (Capacitor.isNativePlatform()) {
+    state = { ...state, status: 'unsupported' }
+    emit()
+    return
+  }
   if (!window.isSecureContext) {
     state = { ...state, status: 'insecure' }
     emit()
