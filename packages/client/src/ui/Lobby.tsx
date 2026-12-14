@@ -11,12 +11,14 @@ import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { SiteFooter } from './SiteFooter.tsx'
+import { TemplatePicker } from './TemplatePicker.tsx'
+import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
 
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string, password?: string, readOnly?: boolean) => void
+  onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId) => void
   initialObserveOnly: boolean
   mode: CollabMode
   invite: { code: string; rejected?: boolean; requiresPassword?: boolean } | null
@@ -116,11 +118,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
     }
   }, [refresh, refreshOwned])
 
-  const handleCreate = async (): Promise<void> => {
-    if (nameInvalid) {
-      setError('名字不能为空，请先填写名字')
-      return
-    }
+  const createWithTemplate = useCallback(async (template: TemplateId): Promise<void> => {
     setCreating(true)
     setError(null)
     try {
@@ -128,18 +126,45 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         // P2P 房间不需要服务端分配短码；本地生成后由信令发现对端
         const code = randomShortCode()
         if (password.trim()) rememberRoomProtection(code, true)
-        onEnterRoom(code, password.trim() || undefined, observeOnly)
+        onEnterRoom(code, password.trim() || undefined, observeOnly, template)
         return
       }
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-      onEnterRoom(room.code, password.trim() || undefined, observeOnly)
+      onEnterRoom(room.code, password.trim() || undefined, observeOnly, template)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setCreating(false)
     }
+  }, [mode, observeOnly, onEnterRoom, password, userName])
+
+  const handleCreate = async (): Promise<void> => {
+    if (nameInvalid) {
+      setError('名字不能为空，请先填写名字')
+      return
+    }
+    // 观察者身份创建的房间里写不进内容，直接跳过模板选择
+    if (observeOnly) {
+      await createWithTemplate('blank')
+      return
+    }
+    // dialog.custom 只能回传「是否确认」，选中的模板先记在闭包里
+    const chosen = { id: 'blank' as TemplateId }
+    const ok = await dialog.custom({
+      title: '选择模板',
+      render: ({ close }) => (
+        <TemplatePicker
+          initial={chosen.id}
+          onChange={(id) => { chosen.id = id }}
+          onCancel={() => close(false)}
+          onConfirm={() => close(true)}
+        />
+      ),
+    })
+    if (!ok) return
+    await createWithTemplate(chosen.id)
   }
 
   // 邀请、刷新、短码和列表共用入房检查。只有服务端能最终判定口令是否正确。

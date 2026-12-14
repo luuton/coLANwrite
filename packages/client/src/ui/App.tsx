@@ -5,6 +5,7 @@ import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
 import { snapshotJsonAt } from '../collab/historyRestore.ts'
+import { getTemplate, isEmptyDoc, type TemplateId } from './templates.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
 import { Lobby } from './Lobby.tsx'
 import { EditorPane } from './EditorPane.tsx'
@@ -101,6 +102,10 @@ export function App() {
   const [replaying, setReplaying] = useState(false)
   // 待应用的恢复请求。回放期间编辑器只读，必须等面板退出后再写。
   const [pendingRestore, setPendingRestore] = useState<number | null>(null)
+  // 新建房间时选的模板：只存在内存里，不写 URL，所以刷新、邀请链接都不会重复注入
+  const [pendingTemplate, setPendingTemplate] = useState<TemplateId | null>(null)
+  // P2P 首次进房没有对端，status.synced 可能一直为 false，用计时兜底
+  const [p2pTemplateReady, setP2pTemplateReady] = useState(false)
 
   const { editor } = useCollaborativeEditor({
     doc: collab.doc,
@@ -120,6 +125,35 @@ export function App() {
     editor.commands.setContent(json)
   }, [pendingRestore, replaying, editor, collab.history])
 
+  // P2P 兜底：没有对端时 synced 不会变 true，给 1.5 秒后按「本地已就绪」处理
+  useEffect(() => {
+    if (mode !== 'p2p' || !pendingTemplate) return
+    const timer = window.setTimeout(() => setP2pTemplateReady(true), 1500)
+    return () => window.clearTimeout(timer)
+  }, [mode, pendingTemplate, room])
+
+  // 注入模板：本地缓存已加载 + 已同步（P2P 用兜底）+ 文档为空，三者同时满足才写，
+  // 已有内容的房间一律跳过，避免把模板塞进写过的文档。
+  useEffect(() => {
+    if (!pendingTemplate) return
+    if (!editor || editor.isDestroyed) return
+    if (isReadOnly) {
+      setPendingTemplate(null)
+      return
+    }
+    if (collab.persistence !== 'ready') return
+    const synced = collab.status.synced || (mode === 'p2p' && p2pTemplateReady)
+    if (!synced) return
+    const template = getTemplate(pendingTemplate)
+    setPendingTemplate(null)
+    if (!template?.content) return
+    if (!isEmptyDoc(editor.getJSON())) return
+    editor.commands.setContent(template.content)
+  }, [
+    pendingTemplate, editor, isReadOnly, collab.persistence,
+    collab.status.synced, mode, p2pTemplateReady,
+  ])
+
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
     const url = new URL(location.href)
@@ -136,11 +170,13 @@ export function App() {
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
   }, [room, mode, protectedP2p, observeOnly])
 
-  const enterRoom = useCallback((code: string, password?: string, readOnly = false) => {
+  const enterRoom = useCallback((code: string, password?: string, readOnly = false, template?: TemplateId) => {
     // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
     if (password) rememberRoomProtection(code, true)
     setObserveOnly(readOnly)
     setTarget({ code, active: true, password })
+    setPendingTemplate(template && template !== 'blank' ? template : null)
+    setP2pTemplateReady(false)
   }, [])
 
   const leaveRoom = useCallback(() => {
@@ -148,6 +184,8 @@ export function App() {
     setObserveOnly(false)
     setReplaying(false)
     setPendingRestore(null)
+    setPendingTemplate(null)
+    setP2pTemplateReady(false)
   }, [])
 
   const reenterP2pPassword = (): void => {
