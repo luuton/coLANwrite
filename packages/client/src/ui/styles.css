@@ -2153,3 +2153,98 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--text-faint);
   overflow-wrap: anywhere;
 }
+
+/* ========== 代码块语言与语法着色 ========== */
+.code-tools { display: inline-flex; align-items: center; gap: 4px; }
+
+.code-language {
+  font-size: 0.6875rem;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  max-width: 110px;
+}
+
+/*
+ * 深色代码块的着色。
+ *
+ * 两条经验：
+ * 1. 不要给 .hljs-params / .hljs-function 这类"容器类"单独设颜色——
+ *    它们常与 .hljs-number / .hljs-type 同时出现在一个 span 上
+ *    （如 class="hljs-params hljs-number"），写在后面的规则会把内部 token 拍平。
+ * 2. 关键字用饱和一些的紫（#c084fc），浅紫 #c4b5fd 在深底上容易看成白色。
+ */
+.colanwrite-editor pre code.hljs { color: #e2e8f0; background: none; }
+
+/* 注释 */
+.colanwrite-editor .hljs-comment,
+.colanwrite-editor .hljs-quote { color: #94a3b8; font-style: italic; }
+
+/* 字符串 */
+.colanwrite-editor .hljs-string,
+.colanwrite-editor .hljs-template-tag,
+.colanwrite-editor .hljs-template-variable,
+.colanwrite-editor .hljs-regexp,
+.colanwrite-editor .hljs-addition { color: #86efac; }
+
+/* 数字与符号常量 */
+.colanwrite-editor .hljs-number,
+.colanwrite-editor .hljs-symbol,
+.colanwrite-editor .hljs-bullet,
+.colanwrite-editor .hljs-variable,
+.colanwrite-editor .hljs-link { color: #fca5a5; }
+
+/* 关键字与字面量：加粗一档提升可辨识度 */
+.colanwrite-editor .hljs-keyword,
+.colanwrite-editor .hljs-selector-tag,
+.colanwrite-editor .hljs-literal,
+.colanwrite-editor .hljs-doctag { color: #c084fc; font-weight: 600; }
+
+/* 函数名、属性名、章节标题 */
+.colanwrite-editor .hljs-title,
+.colanwrite-editor .hljs-title.function_,
+.colanwrite-editor .hljs-property,
+.colanwrite-editor .hljs-section { color: #93c5fd; }
+
+/* 类型、类名、类定义 */
+.colanwrite-editor .hljs-type,
+.colanwrite-editor .hljs-title.class_,
+.colanwrite-editor .hljs-title.class_.inherited__,
+.colanwrite-editor .hljs-class .hljs-title { color: #fcd34d; }
+
+/* 内置对象、标签名、属性名 */
+.colanwrite-editor .hljs-built_in,
+.colanwrite-editor .hljs-builtin-name,
+.colanwrite-editor .hljs-attr,
+.colanwrite-editor .hljs-attribute { color: #67e8f9; }
+
+/* 预处理指令与文档标记 */
+.colanwrite-editor .hljs-meta,
+.colanwrite-editor .hljs-meta .hljs-keyword,
+.colanwrite-editor .hljs-meta-string { color: #fca5a5; }
+
+/* 预处理指令里的文件名/头文件（如 #include <msp430.h>）用字符串色区分 */
+.colanwrite-editor .hljs-meta .hljs-string,
+.colanwrite-editor .hljs-meta.hljs-string,
+.colanwrite-editor .hljs-meta-string { color: #86efac; }
+
+/* 标记语言：尖括号低调，标签名醒目 */
+.colanwrite-editor .hljs-tag { color: #94a3b8; }
+.colanwrite-editor .hljs-name,
+.colanwrite-editor .hljs-tag .hljs-name { color: #fca5a5; }
+.colanwrite-editor .hljs-selector-class,
+.colanwrite-editor .hljs-selector-id,
+.colanwrite-editor .hljs-selector-attr,
+.colanwrite-editor .hljs-selector-pseudo { color: #fcd34d; }
+
+/* Markdown 的行内代码与强调 */
+.colanwrite-editor .hljs-code { color: #86efac; }
+.colanwrite-editor .hljs-strong { font-weight: 700; }
+
+/* 运算符与标点：低对比，避免同一行里颜色过多 */
+.colanwrite-editor .hljs-operator,
+.colanwrite-editor .hljs-punctuation { color: #94a3b8; }
+
+.colanwrite-editor .hljs-emphasis { font-style: italic; }

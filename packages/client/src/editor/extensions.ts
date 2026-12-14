@@ -3,9 +3,11 @@ import CharacterCount from '@tiptap/extension-character-count'
 import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
+import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { TableKit } from '@tiptap/extension-table'
 import StarterKit from '@tiptap/starter-kit'
 import { normalizeEditorLink } from './link.ts'
+import { lowlight } from './codeLanguages.ts'
 
 // 原生任务项在只读时会回滚勾选。保留它的事件处理，并禁用新同步进来的复选框。
 const EditorTaskItem = TaskItem.extend({
@@ -28,6 +30,8 @@ export function createEditorExtensions(): Extensions {
     TableKit.configure({ table: { renderWrapper: true } }),
     StarterKit.configure({
       undoRedo: false,
+      // 代码块换成低亮版本；StarterKit 自带的那个必须先关掉，否则重复注册
+      codeBlock: false,
       link: {
         openOnClick: false,
         defaultProtocol: 'https',
@@ -44,6 +48,8 @@ export function createEditorExtensions(): Extensions {
     }),
     // 下划线不用单独装：StarterKit v3 默认注册 Underline（options.underline !== false），
     // 再引一次会触发 "Duplicate extension names" 警告。
+    // 高亮仅作视图装饰，文档仍存纯文本 + language 属性
+    CodeBlockLowlight.configure({ lowlight, defaultLanguage: null }),
     Highlight.configure({ multicolor: true }),
     // 只允许外链：allowBase64 关掉，避免 <img src="data:..."> 被解析进文档
     Image.configure({ inline: false, allowBase64: false }),

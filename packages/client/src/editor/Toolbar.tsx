@@ -3,6 +3,7 @@ import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
 import { altFromUrl, normalizeImageUrl } from './image.ts'
+import { CODE_LANGUAGES } from './codeLanguages.ts'
 
 /** 高亮可选颜色。取值偏柔和，避免正文里出现刺眼的荧光色。 */
 const HIGHLIGHT_COLORS = [
@@ -41,6 +42,7 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
       heading: current.getAttributes('heading').level,
       bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'),
       quote: current.isActive('blockquote'), code: current.isActive('codeBlock'),
+      codeLanguage: (current.getAttributes('codeBlock')['language'] as string | undefined) ?? '',
       table: current.isActive('table'), task: current.isActive('taskList'),
       link: current.isActive('link'), from: current.state.selection.from, to: current.state.selection.to,
       undo: current.can().undo?.() ?? false, redo: current.can().redo?.() ?? false,
@@ -246,6 +248,27 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
               disabled={blocked || !canRun()} onMouseDown={e => e.preventDefault()}
               onClick={() => { if (!blocked && editor.isEditable) run() }}>{label}</button>
           ))}
+        </div>
+      )}
+      {state?.code && (
+        <div className="code-tools" role="group" aria-label="代码块">
+          <span className="table-tools-label">语言</span>
+          <select
+            className="code-language"
+            aria-label="代码块语言"
+            value={state.codeLanguage}
+            disabled={blocked || !editor.isEditable}
+            onChange={(e) => {
+              if (blocked || !editor.isEditable) return
+              const language = e.target.value || null
+              editor.chain().focus().updateAttributes('codeBlock', { language }).run()
+            }}
+          >
+            <option value="">纯文本</option>
+            {CODE_LANGUAGES.map((language) => (
+              <option key={language.id} value={language.id}>{language.label}</option>
+            ))}
+          </select>
         </div>
       )}
       {state?.task && (

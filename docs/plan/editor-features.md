@@ -38,7 +38,7 @@
 | 对齐方式 | `extension-text-align` | 中（表格内必需） | 1 小时 | 表格 |
 | 空文档占位提示 | `extension-placeholder` | 低（体验） | 30 分钟 | 无 |
 | 字数统计 | `extension-character-count` | 低 | 30 分钟 | 无 |
-| 代码块语法高亮 | `extension-code-block-lowlight` | 中（技术笔记） | 3 小时 | 无 |
+| **代码块语法高亮** | `extension-code-block-lowlight` | 中（技术笔记） | 已完成 | 无 |
 
 第二阶段完成表格、链接和任务列表，验证入口为 `npm run test:editor`。参与者需要使用包含同一编辑器扩展的版本。
 
@@ -65,6 +65,44 @@ StarterKit v3 默认注册 `Underline`（`options.underline !== false`），再�
 - [x] 勾选状态跨端同步
 - [x] 嵌套任务列表正常
 - [x] 勾选不触发整段重传，1536 B 任务正文样例的勾选增量为 27 B
+
+### 代码块语法高亮（2026-12-13 已完成）
+
+`@tiptap/extension-code-block-lowlight` + `lowlight` 3 + `highlight.js` 11，
+按需引入 13 种语言（js/ts/py/java/c/cpp/sql/json/bash/yaml/html/css/md），不用 `common` 全量。
+
+**高亮是视图层装饰，文档只存纯文本 + `language` 属性**：
+- 同步体积与 CRDT 结构不变（不会因为着色变大，导出 HTML 也不含 `hljs-*` 的 span）
+- 导出 Markdown 直接复用 `language` 写成 ` ```lang `
+- 旧文档里的代码块没有 language，按纯文本显示，光标进去后可在工具栏指定
+
+**两个坑**：
+1. 必须先 `StarterKit.configure({ codeBlock: false })`，否则与 StarterKit 自带的代码块重复注册
+2. 低亮扩展在 language 为空时会调 `highlightAuto` **猜语言**，导致"纯文本"也被着色。
+   这里把 `highlightAuto` 换成返回空 hast Root 的实现，语义与界面一致；
+   单测锁住这一点（`highlightAuto` 不产生 token）
+
+工具栏在代码块内显示「语言」下拉；清空即回到纯文本。
+
+**配色两个坑（2026-12-14 实测修正）**：
+
+1. **不要给"容器类"设颜色**。低亮会输出 `class="hljs-params hljs-number"`、
+   `"hljs-function hljs-params hljs-type"` 这类组合；给 `.hljs-params` 设色且写在后面，
+   会把内部的数字/类型一起拍平成白色。现在只用叶子类着色。
+2. **关键字别用浅紫**。#c4b5fd 在深色底上容易被看成白色（用户的反馈正是"关键字像没上色"），
+   改为 #c084fc + 字重 600。
+3. 另外补齐了 XML 标签名/选择器/Markdown 行内代码/预处理指令中的头文件名等缺失规则。
+
+核查方式：把每种语言的 `span[class^="hljs-"]` 计算颜色导出来比对，
+落在基色 `#e2e8f0` 的语义类即"漏配"（参数名、函数容器属有意不设色）。
+
+**验收**：
+- [x] 未指定语言时零 token（不猜语言）
+- [x] 选 Python/C++ 后关键字、字符串、注释、数字各有独立颜色
+- [x] 切换语言只改 `language` 属性，代码文本不变
+- [x] 导出 Markdown 为 ` ```python `
+- [x] 对端同步后着色与语言一致
+- [x] 清空语言回到无着色（旧文档兼容）
 
 ---
 
