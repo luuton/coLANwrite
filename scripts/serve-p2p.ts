@@ -8,15 +8,19 @@
  *   PORT=8443 npm run dev:p2p
  */
 import { startStack } from '../packages/server/src/stack.ts'
-import { checkCertCoverage, localIPv4 } from '../packages/server/src/tls.ts'
+import { ensureTlsMaterial, checkCertCoverage, localIPv4Entries } from '../packages/server/src/tls.ts'
 import { existsSync } from 'node:fs'
-import { DIST, guardOrExit } from './startup-guard.ts'
+import { DIST, guardOrExit, reportCertPreparation } from './startup-guard.ts'
 import { logger } from '../packages/server/src/logger.ts'
 
 const PORT = Number(process.env['PORT'] ?? 8443)
 const ARGV = process.argv.slice(2)
 // 仅信令：不提供静态页、房间 API 与协同服务，只保留 /signaling
 const signalingOnly = ARGV.includes('--signaling-only') || ARGV.includes('--no-static')
+
+// 校园网等多网卡/DHCP 环境：启动时自动适配当前 IP，必要时用同一本地 CA 重签服务器证书。
+const autoCert = process.env['COLANWRITE_AUTO_CERT'] !== '0'
+if (autoCert) reportCertPreparation(await ensureTlsMaterial())
 
 // 先做环境自检：端口占用、证书缺失、未构建，都给出可操作提示
 await guardOrExit({ port: PORT, needCert: true, needBuild: !signalingOnly, label: signalingOnly ? 'signal' : 'p2p' })
@@ -25,8 +29,8 @@ const staticDir = signalingOnly ? null : (existsSync(DIST) ? DIST : null)
 
 const cov = checkCertCoverage()
 if (!cov.ok) {
-  console.warn('⚠️ 证书 SAN 未覆盖本机地址:', cov.missing.join(', '))
-  console.warn('   换过网络后请重新执行: npm run cert')
+  console.warn('⚠️ 证书未覆盖本机地址:', cov.missing.join(', '))
+  console.warn('   请确认证书目录可写，或手动执行: npm run cert')
 }
 
 const stack = await startStack({
@@ -36,6 +40,7 @@ const stack = await startStack({
   signaling: true,    // P2P 必需
   api: !signalingOnly,
   tls: true,
+  autoCert,
 })
 
 console.log(signalingOnly
@@ -44,9 +49,12 @@ console.log(signalingOnly
 console.log(signalingOnly
   ? '只提供 /signaling 握手；没有页面、房间 API 与协同服务。\n'
   : '服务器只做信令介绍，数据在浏览器之间直连。\n')
-if (!signalingOnly) for (const url of stack.urls) console.log('  页面:', url)
-for (const ip of localIPv4()) {
-  console.log(`  信令: wss://${ip}:${PORT}/signaling`)
+const lan = localIPv4Entries()
+const lanName = new Map(lan.map((entry) => [entry.address, entry.name]))
+const nameOfUrl = (url: string): string => `[${lanName.get(new URL(url).hostname) ?? '未知网卡'}]`
+if (!signalingOnly) for (const url of stack.urls) console.log('  页面:', nameOfUrl(url), url)
+for (const { address: ip, name } of lan) {
+  console.log(`  信令: [${name}] wss://${ip}:${PORT}/signaling`)
 }
 console.log('\n提示：')
 console.log('  · 协同发生在浏览器之间，服务器可以随时关闭')

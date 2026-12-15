@@ -105,8 +105,12 @@ setlocal
 set "ROOT=%~dp0"
 set "PATH=%ROOT%;%PATH%"
 set "COLANWRITE_DATA_DIR=%ROOT%data"
+set "COLANWRITE_CERT_DIR=%ROOT%certs"
 if not exist "%ROOT%data" mkdir "%ROOT%data"
 if not exist "%ROOT%config" mkdir "%ROOT%config"
+if not exist "%ROOT%certs" mkdir "%ROOT%certs"
+rem 升级便携版时保留根目录 certs\；若旧版只在上层 app 内有证书，复制过来避免 CA 变化
+if not exist "%ROOT%certs\ca.pem" if exist "%ROOT%app\packages\server\certs\ca.pem" copy /y "%ROOT%app\packages\server\certs\*.pem" "%ROOT%certs\" >nul
 if not defined PORT if exist "%ROOT%config\port.txt" set /p PORT=<"%ROOT%config\port.txt"
 if not defined PORT set "PORT=8443"
 if not exist "%ROOT%config\admin-token.txt" (
@@ -114,7 +118,10 @@ if not exist "%ROOT%config\admin-token.txt" (
 )
 set /p ADMIN_TOKEN=<"%ROOT%config\admin-token.txt"
 cd /d "%ROOT%app"
-if not exist "packages\server\certs\cert.pem" (
+set "NEEDCERT=0"
+if not exist "%ROOT%certs\cert.pem" set "NEEDCERT=1"
+if not exist "%ROOT%certs\key.pem" set "NEEDCERT=1"
+if "%NEEDCERT%"=="1" (
   echo Generating TLS certificate...
   "%ROOT%node.exe" --experimental-strip-types scripts\gen-cert.ts
   if errorlevel 1 goto fail
@@ -144,7 +151,12 @@ $trust = @'
 @echo off
 setlocal
 cd /d "%~dp0"
-certutil -user -addstore Root "app\packages\server\certs\cert.pem"
+if not exist "certs\ca.pem" (
+  echo Local CA not found. Run coLANwrite.cmd once first.
+  pause
+  exit /b 1
+)
+certutil -user -addstore Root "certs\ca.pem"
 pause
 '@
 [IO.File]::WriteAllText((Join-Path $stage "trust-cert.cmd"), ($trust -replace "`r?`n","`r`n"), [Text.Encoding]::ASCII)
@@ -154,9 +166,10 @@ $renew = @'
 setlocal
 set "ROOT=%~dp0"
 set "PATH=%ROOT%;%PATH%"
+set "COLANWRITE_CERT_DIR=%ROOT%certs"
+if not exist "%ROOT%certs" mkdir "%ROOT%certs"
 cd /d "%ROOT%app"
-del /q packages\server\certs\*.pem 2>nul
-"%ROOT%node.exe" --experimental-strip-types scripts\gen-cert.ts
+"%ROOT%node.exe" --experimental-strip-types scripts\gen-cert.ts %*
 pause
 '@
 [IO.File]::WriteAllText((Join-Path $stage "renew-cert.cmd"), ($renew -replace "`r?`n","`r`n"), [Text.Encoding]::ASCII)
@@ -166,12 +179,16 @@ coLANwrite portable (Windows $arch)
 ====================================
 
 1. Double-click coLANwrite.cmd
-2. First run generates a TLS certificate and opens the browser
-3. If the browser warns about the certificate, run trust-cert.cmd once
+2. First run generates a local CA (ca.pem) and a server certificate in certs\
+3. Run trust-cert.cmd once to trust the local CA
 4. Admin token: config\admin-token.txt
 5. Data: data\  (rooms.json / *.ydoc)
 6. Change port: create config\port.txt with a number, e.g. 8443
-7. IP changed: run renew-cert.cmd
+7. IP changed: certificates renew automatically (same CA, no re-trust needed)
+8. Optional: renew-cert.cmd forces a server cert reissue;
+   renew-cert.cmd --reset-ca resets the local CA (all devices must re-trust)
+9. Upgrading: replace app\ only; keep certs\, data\ and config\ so devices
+   do not need to trust a new CA
 
 No Node.js or npm installation is required. Node runtime is bundled.
 "@

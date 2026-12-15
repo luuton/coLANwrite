@@ -76,7 +76,9 @@ volumes:
   - ./packages/server/certs:/app/packages/server/certs:ro
 ```
 
-换网络或公网 IP 后，在宿主机重新执行 `npm run cert`，再 `docker compose restart`。
+换网络或公网 IP 后，在宿主机重新执行 `npm run cert`（保留本地 CA，只重签服务器证书），
+再 `docker compose restart`。便携版/本机启动会自动续签，但容器内证书目录只读，
+因此 compose 中设置了 `COLANWRITE_AUTO_CERT: "0"`，由宿主机负责证书更新。
 私钥不要打进镜像，也不要提交仓库。
 
 如果后端域名使用 DPanel / acme.sh 签发的 Let's Encrypt 证书，可以让 Nginx 直接引用

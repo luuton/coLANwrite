@@ -15,13 +15,16 @@ echo.
 call "%~dp0rebuild.cmd" --no-pause
 if errorlevel 1 goto fail
 
-if not exist "packages\server\certs\cert.pem" (
+set "NEEDCERT=0"
+if not exist "packages\server\certs\cert.pem" set "NEEDCERT=1"
+if not exist "packages\server\certs\key.pem" set "NEEDCERT=1"
+if "%NEEDCERT%"=="1" (
   echo Generating TLS certificate...
   call npm run cert
   if errorlevel 1 goto fail
   echo.
-  echo   To remove the browser warning, run once:
-  echo   certutil -user -addstore Root "packages\server\certs\cert.pem"
+  echo   To remove the browser warning, trust the local CA once:
+  echo   certutil -user -addstore Root "packages\server\certs\ca.pem"
 ) else (
   echo Certificate OK
 )

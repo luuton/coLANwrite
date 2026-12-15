@@ -17,7 +17,10 @@ if not exist "node_modules" (
   if errorlevel 1 goto fail
 )
 
-if not exist "packages\server\certs\cert.pem" (
+set "NEEDCERT=0"
+if not exist "packages\server\certs\cert.pem" set "NEEDCERT=1"
+if not exist "packages\server\certs\key.pem" set "NEEDCERT=1"
+if "%NEEDCERT%"=="1" (
   echo Generating TLS certificate...
   call npm run cert
   if errorlevel 1 goto fail

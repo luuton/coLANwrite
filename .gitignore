@@ -6,6 +6,7 @@ build/
 
 # 证书与私钥：绝不入库
 packages/server/certs/
+/certs/
 *.pem
 *.key
 *.crt

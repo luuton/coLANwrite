@@ -45,12 +45,15 @@ start-backend.cmd       # Windows
 
 前端用 `?server=https://<主机IP>:8443` 或大厅「服务端」面板指向它。
 
-首次使用需要让设备信任自签名证书（否则 Service Worker 无法注册）：
+首次使用需要让设备信任本地 CA（只需一次，之后换 IP 自动续签；否则 Service Worker 无法注册）：
 
 ```bash
 # Windows（当前用户，无需管理员）
-certutil -user -addstore Root "packages/server/certs/cert.pem"
+certutil -user -addstore Root "packages/server/certs/ca.pem"
 ```
+
+校园网等 DHCP 环境每次启动 IP 可能变化：服务会自动用同一个本地 CA 重签服务器证书
+（`cert.pem` 更新、`ca.pem` 不变），无需手动运行 `npm run cert`，已信任 `ca.pem` 的设备也无需重新导入。
 
 macOS 与详细步骤见 [docs/troubleshooting.md](./docs/troubleshooting.md#导入证书)。
 

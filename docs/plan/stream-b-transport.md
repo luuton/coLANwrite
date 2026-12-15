@@ -35,7 +35,7 @@
 | --- | --- | --- |
 | GET | `/api/health` | `{ ok: true, ts }` |
 | GET | `/api/info` | 服务身份、协议版本、能力与端点；无需鉴权 |
-| GET | `/api/lan-addresses` | 本机同源访问，返回非回环 IPv4 列表和证书未覆盖的地址 |
+| GET | `/api/lan-addresses` | 本机同源访问，返回非回环 IPv4 列表（`addresses`）、带网卡名的 `entries` 与证书未覆盖的地址 `missing` |
 | GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
 | POST | `/api/rooms` | `{ code, name, title }`（201） |
 | GET | `/api/rooms/:code` | `{ code, name, title, users }` |
@@ -71,7 +71,7 @@ interface RoomSummary {
 - [x] 服务端文档持久化（`onStoreDocument` / `onLoadDocument` 落盘）
 - [x] 房间注册表与短码分配（防碰撞、空闲回收）
 - [x] 实时在线人数（`connected` / `onDisconnect` 钩子上报连接数）
-- [x] 证书生成（SAN 自动覆盖本机全部 IPv4）与覆盖自检
+- [x] 证书生成与自动续签：本地 CA（`ca.pem`）长期保留，服务器证书 SAN 覆盖本机全部 IPv4、`localhost`、`127.0.0.1`、主机名与 `PUBLIC_HOST`；换 IP 时启动及运行期间（默认 15s 检查、异步生成密钥、热替换 TLS 上下文）自动用同一 CA 重签；外部证书不覆盖；支持 `COLANWRITE_CERT_DIR`
 - [x] 启动自检（端口占用 / 缺证书 / 缺构建，给可操作提示）
 - [x] `stop` 脚本（支持多端口）
 - [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
@@ -86,7 +86,7 @@ interface RoomSummary {
 | --- | --- |
 | API 允许跨源 | ✅ `Access-Control-Allow-Origin: *` 已配置 |
 | WebSocket 允许跨源 | ✅ WSS 不受 CORS 限制 |
-| 证书受浏览器信任 | ⚠️ 自签名仍需手动信任一次 |
+| 证书受浏览器信任 | ✅ 本地 CA 导入信任库一次后，换 IP 自动重签服务器证书（CA 不变）；外部证书由部署方维护 |
 
 **注意**：`Access-Control-Allow-Origin: *` 只适合无凭据的公开接口。
 以后接入鉴权（F12 只读观察者）时，必须改为按 Origin 白名单返回，
@@ -219,3 +219,5 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - 2026-12-12 · LH · [契约变更] WS 使用共享的口令前缀转义规则。`/signaling?announceFirst=1` 让发出首条公告的订阅者开始接收广播，防止同时入房时双方都发起 WebRTC 协商。未带此参数的普通订阅行为不变。
 - 2026-12-13 · 计划：新增 `GET /api/info` 服务能力声明，UDP 通告附加版本与能力 · plan
 - 2026-12-13 · 实现 `GET /api/info` 与多模式能力字段（full/backend/p2p/signaling）；`/api/info`、`/api/health` 在仅信令模式也保留 · feature
+- 2026-12-15 · [契约变更] 本地 CA + 自动续签：`ensureTlsMaterial` 首次创建 CA/服务器证书，启动或运行期间检测 SAN/有效期，换 IP 自动重签并热替换 TLS 上下文；外部证书不覆盖；启动检测 CA 信任状态并提示各平台导入命令；密钥改为异步生成，Windows 原子替换有限重试；便携版证书目录通过 `COLANWRITE_CERT_DIR` 独立为 `certs/`。`/api/lan-addresses` 新增 `entries: { address, name }[]`（保留 `addresses`）。新增测试覆盖外部证书、不可写目录、多网卡排序去重与热替换。 · feature
+- 2026-12-15 · 启动输出为每个 IP 增加网卡识别名（`[以太网]` / `[Radmin VPN]` / `[Tailscale]`），`localIPv4Entries()` 供启动脚本、`/api/lan-addresses` 与邀请弹窗共用。 · feature

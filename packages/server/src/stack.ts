@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createCollaboration } from './collab-factory.ts'
 import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
-import { loadTls, localIPv4 } from './tls.ts'
+import { CERT_DIR, ensureTlsMaterial, loadTls, localIPv4, localIPv4Entries } from './tls.ts'
 import { registry } from './room.ts'
 import { RoomPersistenceError } from './room-store.ts'
 import { printAdminTokenOnce } from './adminAuth.ts'
@@ -43,6 +43,12 @@ export interface StackOptions {
   api?: boolean
   /** 是否使用 TLS。无证书时可临时关闭用于本机调试 */
   tls?: boolean
+  /** 运行期间是否自动检测 IP 变化并续签服务器证书（默认开启） */
+  autoCert?: boolean
+  /** 证书自动检测间隔（毫秒），默认 15 秒；测试可调小 */
+  certCheckIntervalMs?: number
+  /** 证书目录，默认 packages/server/certs（便携版可用环境变量覆盖） */
+  certDir?: string
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
@@ -245,9 +251,65 @@ export async function startStack(opts: StackOptions = {}) {
   }
 
   let server: HttpsServer | HttpServer
+  let certTimer: NodeJS.Timeout | undefined
+  const certDir = opts.certDir ?? CERT_DIR
   if (useTls) {
-    const { key, cert } = loadTls()
+    const autoCert = opts.autoCert ?? true
+    // 直接调用 startStack 的库使用者也要能自动获得/续签证书
+    if (autoCert) {
+      const prepared = await ensureTlsMaterial({ dir: certDir })
+      if (!prepared.writable && !prepared.coverage.ok) {
+        log.warn('tls-prepare-failed', { reason: prepared.error })
+      } else if (prepared.caCreated || prepared.leafCreated) {
+        log.info('tls-prepared', {
+          reason: prepared.reason,
+          caCreated: prepared.caCreated,
+          addresses: localIPv4(),
+        })
+      }
+    }
+    const { key, cert } = loadTls(certDir)
     server = createServer({ key, cert }, requestListener)
+
+    // 校园网/DHCP 可能在运行中换 IP（休眠唤醒、切换 Wi-Fi）。
+    // 定期检查 SAN，必要时用同一本地 CA 重签并热替换 TLS 上下文，避免重启服务。
+    // 密钥在 libuv 线程池中异步生成，续签不会卡住请求处理。
+    if (autoCert) {
+      const intervalMs = opts.certCheckIntervalMs ?? 15_000
+      let checking = false
+      certTimer = setInterval(() => {
+        if (checking) return
+        checking = true
+        void (async () => {
+          try {
+            const result = await ensureTlsMaterial({ dir: certDir })
+            if (!result.writable) {
+              // 只读挂载等场景不可能自动更新证书，停止轮询避免重复报错
+              if (certTimer) clearInterval(certTimer)
+              certTimer = undefined
+              if (!result.coverage.ok) log.warn('tls-renew-skipped', { reason: result.error })
+              return
+            }
+            if (!result.leafCreated) return
+            const material = loadTls(certDir)
+            ;(server as HttpsServer).setSecureContext({ key: material.key, cert: material.cert })
+            const addresses = localIPv4()
+            log.info('tls-renewed', {
+              reason: result.reason,
+              caCreated: result.caCreated,
+              addresses,
+              interfaces: localIPv4Entries().map(({ address, name }) => `[${name}] ${address}`),
+              urls: addresses.map((ip) => `https://${ip}:${port}/`),
+            })
+          } catch (error) {
+            log.debug('tls-renew-check-failed', { error })
+          } finally {
+            checking = false
+          }
+        })()
+      }, intervalMs)
+      certTimer.unref?.()
+    }
   } else {
     server = createHttpServer(requestListener)
   }
@@ -302,6 +364,10 @@ export async function startStack(opts: StackOptions = {}) {
   let closing: Promise<void> | undefined
   const shutdown = async (): Promise<void> => {
     log.info('shutdown', { port })
+    if (certTimer) {
+      clearInterval(certTimer)
+      certTimer = undefined
+    }
     // 先停止监听，避免浏览器在关闭期间重连。超时只回收传输连接，
     // 不给文档落盘设超时，必须等 Hocuspocus 清空待写入队列。
     const stopped = new Promise<void>((resolve) => {

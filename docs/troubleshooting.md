@@ -21,9 +21,10 @@
 | --- | --- | --- |
 | 首次双击提示 `npm.cmd` 不存在 | Node/npm 未在 PATH，或 npm 只有 shim | 安装 Node.js 22 LTS 后重开窗口；`where npm` 应能找到 |
 | `EADDRINUSE ... 8443` | 旧进程未退出 | `npm run stop`，或 `PORT=8444 npm run dev:full` |
-| `未找到证书` | 首次运行或换网络后 IP 变化 | `npm run cert` |
+| `未找到证书` | 首次运行且证书目录不可写，自动生成失败 | 确认 `packages/server/certs/` 可写后运行 `npm run cert` |
+| 校园网每次启动 IP 不同 | DHCP 重新分配地址 | 无需操作：启动及运行期间自动用同一本地 CA 重签证书；首次信任 `ca.pem` 即可 |
 | 页面 404 / 空白 | 前端未构建 | `npm run build:client` |
-| 证书警告 | 自签名证书未被信任 | 导入证书，见下节 |
+| 证书警告 | 本地 CA 未被信任 | 导入 `ca.pem`，见下节 |
 | 方案 A 下服务器模式显示已离线 | 方案 A 只有信令，没有协同服务 | 用 P2P 模式，或改用 `dev:full` |
 | P2P 一直同步中 | 对端未进入同一房间，或被 mDNS 混淆 | 确认短码一致；见下节 |
 
@@ -84,16 +85,44 @@ msedge.exe --disable-features=WebRtcHideLocalIpsWithMdns
 
 不导入也能用（手动点过警告页），但每次重启浏览器都会再提示，且无法注册 Service Worker。
 
+首次运行服务会自动生成**本地 CA** `ca.pem` 和由它签发的服务器证书 `cert.pem`。
+只需信任 `ca.pem` 一次：
+
 ```bash
 # Windows（当前用户，无需管理员）
-certutil -user -addstore Root "packages/server/certs/cert.pem"
+certutil -user -addstore Root "packages/server/certs/ca.pem"
 
 # macOS
 sudo security add-trusted-cert -d -r trustRoot \
-  -k /Library/Keychains/System.keychain packages/server/certs/cert.pem
+  -k /Library/Keychains/System.keychain packages/server/certs/ca.pem
+
+# Debian / Ubuntu
+sudo cp packages/server/certs/ca.pem /usr/local/share/ca-certificates/colanwrite-ca.crt
+sudo update-ca-certificates
+
+# Fedora
+sudo trust anchor --store packages/server/certs/ca.pem
+
+# Linux 上的 Chrome / Chromium（使用 NSS 数据库）
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "coLANwrite Local CA" \
+  -i packages/server/certs/ca.pem
 ```
 
-导入后重启浏览器。证书文件在 `packages/server/certs/`，私钥不要外发。
+之后换网络/IP（校园网 DHCP、休眠唤醒、切换 Wi-Fi）时，服务会用同一张 CA 在 15 秒内自动重签
+`cert.pem` 并热替换 TLS 上下文，`ca.pem` 不变，因此**不需要重新导入或运行 `npm run cert`**。
+启动时也会检测当前用户的信任库：如果 `ca.pem` 尚未导入，会提示对应平台的导入命令。
+
+- 旧版本导入过 `cert.pem` 的，请改为导入 `ca.pem`（旧的 `cert.pem` 已升级为由本地 CA 签发）。
+  确认无误后可删除旧的自签名信任记录：
+  - Windows：`certutil -user -delstore Root "colanwrite.local"`（或按旧证书 SHA-1 指纹删除）
+  - macOS：在「钥匙串访问」中搜索 `colanwrite.local` 并删除
+- 补签失败或目录只读时，可手动执行 `npm run cert`（保留 CA）或 `npm run cert -- --reset-ca`
+  （重置 CA，所有设备需重新导入）。手动 `npm run cert` 会强制重签并覆盖 `cert.pem`，
+  外部证书（Let's Encrypt 等）部署不要执行。
+- `start.cmd` / `start.sh` 只在 `cert.pem` 或 `key.pem` 缺失时生成证书，不会覆盖外部证书
+  （如挂载的 Let's Encrypt）；外部证书由部署方自行轮换。
+- 证书文件在 `packages/server/certs/`（便携版在根目录 `certs/`，可用 `COLANWRITE_CERT_DIR`
+  覆盖），`ca-key.pem` 与 `key.pem` 私钥不要外发。
 
 ## 跨源后端不弹证书提示
 

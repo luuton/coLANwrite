@@ -12,6 +12,7 @@ services:
       COLANWRITE_MODE: "signal"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       COLANWRITE_DISCOVERY: "0"
+      COLANWRITE_AUTO_CERT: "0"
     volumes:
       - ./packages/server/certs:/app/packages/server/certs:ro
     healthcheck:
