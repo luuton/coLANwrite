@@ -26,6 +26,7 @@ logs-live*.txt
 # 便携版构建产物（体积大，不入库）
 release/
 .tmp-portable-test/
+docs/releases/
 
 # Android 构建产物与本地配置
 android/local.properties
