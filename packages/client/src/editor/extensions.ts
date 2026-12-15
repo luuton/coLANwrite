@@ -3,6 +3,9 @@ import CharacterCount from '@tiptap/extension-character-count'
 import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
+import Placeholder from '@tiptap/extension-placeholder'
+import TextAlign from '@tiptap/extension-text-align'
+import { Color, TextStyle } from '@tiptap/extension-text-style'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { TableKit } from '@tiptap/extension-table'
 import StarterKit from '@tiptap/starter-kit'
@@ -50,6 +53,13 @@ export function createEditorExtensions(): Extensions {
     // 再引一次会触发 "Duplicate extension names" 警告。
     // 高亮仅作视图装饰，文档仍存纯文本 + language 属性
     CodeBlockLowlight.configure({ lowlight, defaultLanguage: null }),
+    // 文字颜色挂在 textStyle 标记上，需要先注册它。
+    // 文字背景色已移除：它与高亮（<mark> 语义 + 6 色）功能完全重叠。
+    TextStyle,
+    Color,
+    // 只对块级文本节点生效；表格单元格里的段落同样适用
+    TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    Placeholder.configure({ placeholder: '开始输入，或从工具栏选择格式…' }),
     Highlight.configure({ multicolor: true }),
     // 只允许外链：allowBase64 关掉，避免 <img src="data:..."> 被解析进文档
     Image.configure({ inline: false, allowBase64: false }),

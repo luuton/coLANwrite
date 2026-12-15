@@ -34,11 +34,42 @@
 | **任务列表 / 勾选框** | `extension-task-list` + `extension-task-item` | 中高 | 2 小时 | 无 |
 | 下划线 | `extension-underline` | 中 | 1 小时 | 无 |
 | 高亮 | `extension-highlight` | 中 | 1 小时 | 无 |
-| 文字颜色 / 背景色 | `extension-text-style` | 中 | 2 小时 | 无 |
-| 对齐方式 | `extension-text-align` | 中（表格内必需） | 1 小时 | 表格 |
-| 空文档占位提示 | `extension-placeholder` | 低（体验） | 30 分钟 | 无 |
+| **文字颜色** | `extension-text-style`（TextStyle + Color） | 中 | 已完成 | 无 |
+| **对齐方式** | `extension-text-align` | 中（表格内必需） | 已完成 | 表格 |
+| **页面底色（本机偏好）** | 无（本地 CSS 变量） | 低（阅读体验） | 已完成 | 无 |
+| **空文档占位提示** | `extension-placeholder` | 低（体验） | 已完成 | 无 |
 | 字数统计 | `extension-character-count` | 低 | 30 分钟 | 无 |
 | **代码块语法高亮** | `extension-code-block-lowlight` | 中（技术笔记） | 已完成 | 无 |
+
+**2026-12-15 追加（P0 三项完成）**：
+
+- **占位提示**：`extension-placeholder`（实际是 `@tiptap/extensions` 的再导出），
+  文案「开始输入，或从工具栏选择格式…」。仅整篇为空时显示（`is-editor-empty` 首块），
+  有内容后立即消失，不打扰已有文档。
+- **对齐**：`extension-text-align`，只挂 `heading` / `paragraph`（单元格内段落同样生效）；
+  工具栏「左 / 中 / 右」三个按钮，未设置时视为左对齐。
+- **文字颜色 / 背景色**：`@tiptap/extension-text-style` 的 `TextStyle` + `Color` +
+  `BackgroundColor`（**必须先注册 TextStyle**，颜色类标记挂在它上面）。工具栏 A / ▤
+  各带一个 ▾ 色板，6 色 + 清除；文字色用深色系（红/橙/绿/蓝/紫/灰），
+  背景色刻意与高亮共用同一组柔和色，避免两套色板观感不一致。
+
+**2026-12-15 修正（用户实测反馈）**：
+
+- **表头默认对齐**：浏览器 UA 对 `<th>` 默认 `text-align: center`，我们只给 th 设了背景与字重，
+  于是「表格居中、工具栏亮左」。修复：`.colanwrite-editor th { text-align: left; }`
+  （导出 HTML 本来就是 `th, td { text-align: left }`，修完三端一致）；用户对某格点「中/右」
+  时 TextAlign 在内层 `<p>` 写内联样式，仍可单独覆盖。
+- **删除「文字背景色」**：它与高亮（`<mark>` 语义 + 6 色）完全重叠，属清单层面的重复。
+  移除 `BackgroundColor` 扩展、工具栏 `▤` 色板与相关样式；保留 `TextStyle + Color` 做文字颜色。
+- **页面底色（本地偏好）**：`.editor-scroll` 用 `--paper` 变量，四色：白 `#ffffff`（默认）、
+  暖白 `#faf6ee`、护眼绿 `#e6f4ea`、浅灰 `#f3f4f6`；存 `localStorage['colanwrite:pageTheme']`，
+  入口在工具栏最右「页面 ▾」。**不写入协同文档**——别人的底色仍是自己的；不参与导出/备份。
+  将来若要「随文档同步」，需新增文档级存储位（Y.Map meta 或 doc 属性）并处理旧文档缺省、
+  历史回放与导出 HTML 的底色，属于另一次改动。
+
+**已知边界**：Markdown 没有颜色/背景/下划线/高亮的通用语法，
+导出 Markdown 时这些纯样式标记会被丢弃（HTML / PDF 导出与屏幕一致）。
+属于格式本身的取舍，不是 bug。
 
 第二阶段完成表格、链接和任务列表，验证入口为 `npm run test:editor`。参与者需要使用包含同一编辑器扩展的版本。
 

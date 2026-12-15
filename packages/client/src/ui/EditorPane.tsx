@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
 import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
+import { loadPageTheme, pageThemeValue, savePageTheme, type PageThemeId } from './pageTheme.ts'
 
 interface EditorPaneProps {
   editor: Editor | null
@@ -25,6 +26,13 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
     },
   })
 
+  // 页面底色是本机偏好：只在本地保存，不写入协同文档
+  const [paper, setPaper] = useState<PageThemeId>(() => loadPageTheme())
+  const changePaper = (id: PageThemeId): void => {
+    setPaper(id)
+    savePageTheme(id)
+  }
+
   // 图片被拦时在底栏提示一次，避免用户以为"粘贴没反应"
   const [notice, setNotice] = useState<string | null>(null)
   useEffect(() => {
@@ -44,8 +52,8 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
   }, [notice])
 
   return (
-    <div className="editor-pane">
-      <Toolbar editor={editor} disabled={!editable} />
+    <div className="editor-pane" style={{ '--paper': pageThemeValue(paper) } as CSSProperties}>
+      <Toolbar editor={editor} disabled={!editable} paper={paper} onPaperChange={changePaper} />
       <div className="editor-scroll">
         {loading && (
           <div className="editor-loading" role="status">

@@ -178,3 +178,5 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-13 · wula-Jin · Markdown 导出补 image 映射（此前会被静默丢弃），非法地址跳过、alt 方括号转义；编辑器底栏新增「已忽略内嵌图片」提示；图片与弹窗预览样式。Playwright 实测插入/拒绝 data:/粘贴剥离/导出/对端同步均通过。 · feature
 - 2026-12-13 · wula-Jin · 文档模板（四张：空白/会议纪要/待办清单/项目周报）：新建房间弹窗选模板，注入靠内存态参数（不写 URL，刷新与邀请链接天然不重复）；三条前置条件——本地缓存就绪、已同步（P2P 用 1.5s 兜底）、文档为空；观察者跳过选择。新增 `ui/templates.ts`（模板 JSON + `isEmptyDoc` + 节点白名单）、`ui/TemplatePicker.tsx`。单测 7 条覆盖白名单/标题层级/任务项/空判定；Playwright 实测四卡片、注入结构、刷新与对端不重复、空白房间 0 字、取消不建房、P2P 兜底注入。 · feature
 - 2026-12-13 · wula-Jin · 深色代码块的语法着色样式（关键字/字符串/注释/数字/类型等 12 组 token，偏莫兰迪避免荧光）；「语言」下拉样式。Playwright 实测纯文本零 token、Python/C++ 着色、切语言文本不变、Markdown 导出带 ```python、对端一致、清空回纯文本。 · feature
+- 2026-12-15 · wula-Jin · 占位提示样式（`.is-editor-empty:first-child::before` 取 `data-placeholder`）、颜色菜单与色块样式（复用于文字色/背景色，右对齐避免溢出）；补充已知边界：Markdown 导出丢弃纯样式标记。 · feature
+- 2026-12-15 · wula-Jin · 修复表头默认对齐（`th{text-align:left}`）与工具栏判据一致；移除文字背景色；新增 `ui/pageTheme.ts`（四色、localStorage、非法值回落白）与 `EditorPane` 的 `--paper` 变量，仅作用于 `.editor-scroll`。单测 3 条；Playwright 实测表头默认左+工具栏亮左、单格居中不影响其他格、背景色按钮消失、护眼绿刷新保留且不随文档同步到另一设备、Markdown 无底色。 · fix

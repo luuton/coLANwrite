@@ -466,7 +466,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .link-field { display: block; font-size: 0.8125rem; }
 .link-field .dialog-input { margin-top: 8px; }
 
-.editor-scroll { flex: 1; overflow-y: auto; padding: 21px 34px; position: relative; }
+.editor-scroll { flex: 1; overflow-y: auto; padding: 21px 34px; position: relative; background: var(--paper, var(--surface)); }
 
 .editor-loading {
   position: absolute;
@@ -534,7 +534,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .colanwrite-editor table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0; }
 .colanwrite-editor td,
 .colanwrite-editor th { min-width: 85px; border: 1px solid var(--border-strong); padding: 8px; vertical-align: top; position: relative; overflow-wrap: anywhere; }
-.colanwrite-editor th { background: #f1f5f9; font-weight: 600; }
+.colanwrite-editor th { background: #f1f5f9; font-weight: 600; text-align: left; }
 .colanwrite-editor td > p,
 .colanwrite-editor th > p { margin: 0; min-height: 1.75em; }
 .colanwrite-editor .selectedCell::after { content: ''; position: absolute; inset: 0; background: #3b82f626; pointer-events: none; z-index: 1; }
@@ -2248,3 +2248,54 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .colanwrite-editor .hljs-punctuation { color: #94a3b8; }
 
 .colanwrite-editor .hljs-emphasis { font-style: italic; }
+
+/* ========== 占位提示、对齐与文字颜色 ========== */
+/* 仅当整篇文档为空时，在首个块上显示提示 */
+.colanwrite-editor .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.color-menu { position: relative; display: inline-flex; align-items: center; gap: 1px; }
+
+.color-menu-glyph {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  padding-bottom: 1px;
+  border-bottom: 2px solid currentColor;
+}
+
+/* 色板靠右对齐，避免工具栏右侧的菜单展开时超出容器 */
+.color-menu .highlight-palette { left: auto; right: 0; }
+
+
+/* ========== 页面底色（本机偏好） ========== */
+.page-theme-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  /* 推到工具栏最右：它是"看起来怎样"的设置，不和文字格式混在一起 */
+  margin-left: auto;
+}
+
+.page-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+}
+
+.page-theme-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+
+.page-theme-palette { left: auto; right: 0; }
