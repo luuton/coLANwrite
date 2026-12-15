@@ -151,12 +151,12 @@ systemctl restart colanwrite && systemctl reload nginx
 | 项 | 结果 |
 | --- | --- |
 | 运行方式 | `colanwrite` 容器，Dockge 栈 `/opt/stacks/colanwrite` |
-| 模式 | 仅 P2P 信令：`serve-p2p.ts --signaling-only` |
+| 模式 | 通过 `COLANWRITE_MODE` 切换，当前为 `signal`（仅 P2P 信令） |
 | 端口 | `127.0.0.1:8843 -> 8443`，Nginx 配置不变 |
 | 数据 | 数据卷保留；仅信令模式不再读写房间正文 |
 | 证书 | 原 Cloudflare Origin 证书只读挂载 |
 | 令牌 | 栈目录 `colanwrite.env`（600） |
-| 验证 | 容器 healthy；`/signaling` ping/pong 正常；`/api/info` 200；房间 API 404 |
+| 验证 | 容器 healthy；`/signaling` ping/pong 正常；`/api/info` 返回 `mode: signal`；房间 API 404 |
 | systemd | 已 stop + disable，保留作为回滚路径 |
 | 管理页 | 已移除；仅信令模式没有房间 API |
 

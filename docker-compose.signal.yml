@@ -5,11 +5,11 @@ services:
     image: colanwrite:latest
     container_name: colanwrite-signal
     restart: unless-stopped
-    command: ["node", "--experimental-strip-types", "scripts/serve-p2p.ts", "--signaling-only"]
     ports:
       - "127.0.0.1:8843:8443"
     environment:
       PORT: "8443"
+      COLANWRITE_MODE: "signal"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       COLANWRITE_DISCOVERY: "0"
     volumes:

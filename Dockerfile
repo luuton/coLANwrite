@@ -29,9 +29,11 @@ COPY --from=build /app/packages/client/package.json ./packages/client/package.js
 COPY --from=build /app/packages/client/dist ./packages/client/dist
 COPY --from=build /app/scripts ./scripts
 COPY --from=build /app/tsconfig.json /app/tsconfig.base.json ./
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
 
 # 数据目录需要可写；证书由外部只读挂载
-RUN mkdir -p /app/packages/server/data && chown -R node:node /app
+RUN mkdir -p /app/packages/server/data && chmod +x /app/docker-entrypoint.sh && chown -R node:node /app
+ENV COLANWRITE_MODE=full
 USER node
 
 EXPOSE 8443
@@ -39,4 +41,4 @@ EXPOSE 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "const net=require('net');const s=net.connect(process.env.PORT||8443,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"
 
-CMD ["node", "--experimental-strip-types", "scripts/serve-full.ts"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

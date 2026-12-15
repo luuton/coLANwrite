@@ -99,6 +99,39 @@ network_mode: host
 
 此时要删掉 `ports` 映射，并自行处理端口冲突。
 
+## 选择运行模式
+
+同一镜像通过环境变量 `COLANWRITE_MODE` 选择后端形态，修改后重启容器即可：
+
+| 模式 | 页面 | `/api` | `/collab` | `/signaling` | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `full`（默认） | ✅ | ✅ | ✅ | ✅ | 完整服务，适合服务器模式 |
+| `backend` | — | ✅ | ✅ | ✅ | 只提供后端，页面由静态站托管 |
+| `p2p` | ✅ | — | — | ✅ | P2P 模式，服务器可退场 |
+| `signal` | — | — | — | ✅ | 仅 P2P 握手 |
+
+示例：
+
+```yaml
+environment:
+  PORT: "8443"
+  COLANWRITE_MODE: "full"   # full | backend | p2p | signal
+```
+
+修改后：
+
+```bash
+docker compose up -d
+curl -sk https://127.0.0.1:8843/api/info | grep '"mode"'
+```
+
+说明：
+
+- 模式在容器启动时确定，可通过 `/api/info` 的 `mode` 字段确认
+- `signal` 模式不提供 `/api`、`/collab` 与静态页，管理入口也不可用
+- Nginx 配置无需随模式变化，仍代理 `127.0.0.1:8843`
+- 当前服务器使用 `signal`；切到 `full` 后 `/admin`、房间 API、服务器模式恢复
+
 ## 只启动后端
 
 页面由 Cloudflare Pages 等静态站提供时，可以让容器不提供静态页：
