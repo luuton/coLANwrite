@@ -2009,12 +2009,28 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 /* ========== 字数与行内标记 ========== */
 .editor-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   padding: 3px 16px 5px;
   font-size: 0.6875rem;
   color: var(--text-faint);
   background: var(--surface);
 }
+
+/* 页脚左侧的「查找」入口：手机没有 Ctrl+F，需要一个可点的入口 */
+.editor-find-open {
+  padding: 1px 6px;
+  font-size: 0.6875rem;
+  font-family: var(--font);
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.editor-find-open:hover:not(:disabled) { color: var(--primary); border-color: var(--border); background: var(--bg); }
+.editor-find-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.editor-find-open:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .editor-count { font-variant-numeric: tabular-nums; }
 
@@ -2299,3 +2315,85 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .page-theme-palette { left: auto; right: 0; }
+
+
+/* ========== 查找替换 ========== */
+.find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.find-row { display: flex; align-items: center; gap: 6px; }
+
+.find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.find-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+.find-input:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.find-count {
+  min-width: 56px;
+  text-align: center;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.find-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border-strong); }
+.find-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.find-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.find-replace-btn { min-width: 46px; }
+.find-close { margin-left: auto; }
+
+.find-case {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.6875rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.find-case input { margin: 0; }
+
+/* 命中高亮（视图层 Decoration）：在四种页面底色上都保持可见 */
+.colanwrite-editor .find-match {
+  background-color: rgba(253, 224, 71, 0.55);
+  border-radius: 2px;
+}
+.colanwrite-editor .find-match.is-current {
+  background-color: #fdba74;
+  box-shadow: 0 0 0 1px #f97316;
+}
