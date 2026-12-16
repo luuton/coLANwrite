@@ -1847,28 +1847,83 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 === 导出面板 ========== */
-.export-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+/* ========== 导入 / 导出面板 ========== */
+.export-group { display: flex; flex-direction: column; gap: 6px; }
+.export-group + .export-group {
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
 }
 
-.export-actions button {
-  flex: 1 1 auto;
-  font-size: 0.75rem;
-  padding: 7px 10px;
-  white-space: nowrap;
+.export-group-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
 }
+
+.export-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 8px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.export-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border-strong); }
+.export-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.export-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.export-btn-wide { grid-column: 1 / -1; }
+
+.export-import {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  border: 1px dashed #93c5fd;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.export-import:hover:not(:disabled) { background: #dbeafe; border-color: var(--primary); }
+.export-import:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.export-import:disabled { opacity: 0.5; cursor: not-allowed; }
+.export-import-icon { flex: 0 0 auto; }
 
 .export-note {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
+  padding: 6px 8px;
   font-size: 0.6875rem;
-  color: var(--success);
+  line-height: 1.55;
+  color: #166534;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: var(--radius-sm);
   overflow-wrap: anywhere;
 }
 
+.export-error { margin-top: 10px; }
+
 .export-hint {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: 0.6875rem;
   color: var(--text-faint);
   line-height: 1.5;

@@ -313,7 +313,7 @@ export function App() {
             onRestore={setPendingRestore}
             canRestore={!isReadOnly}
           />
-          <ExportPanel editor={editor} room={target.code} />
+          <ExportPanel editor={editor} room={target.code} editable={!replaying && !isReadOnly} />
           <PwaPanel />
           <section className="help-panel">
             <header className="panel-header"><h2>提示</h2></header>
