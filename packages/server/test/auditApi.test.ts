@@ -7,8 +7,8 @@ import { test } from 'node:test'
 import { adminToken } from '../src/adminAuth.ts'
 import { startStack } from '../src/stack.ts'
 
-const TEST_ADMIN_TOKEN = 'audit-test-admin-token-0123456789abcdef'
-process.env['ADMIN_TOKEN'] = TEST_ADMIN_TOKEN
+const TEST_ADMIN_VALUE = 'audit-test-admin-token-0123456789abcdef'
+process.env['ADMIN_TOKEN'] = TEST_ADMIN_VALUE
 
 interface ApiResult {
   status: number
@@ -94,7 +94,7 @@ test('操作审计 API：管理端/创建者鉴权、过滤分页、隐私与系
   const app = await startAuditApp(dir)
   t.after(async () => { await app.stop() })
   const admin = adminToken()
-  assert.equal(admin, TEST_ADMIN_TOKEN)
+  assert.equal(admin, TEST_ADMIN_VALUE)
 
   // 管理端审计必须先通过管理令牌
   assert.equal((await request(app.base, 'GET', '/api/admin/audit')).status, 401)
@@ -176,7 +176,7 @@ test('操作审计 API：管理端/创建者鉴权、过滤分页、隐私与系
     assert.equal(events.has(expected), true, `管理端应包含 ${expected}`)
   }
   for (const secret of [
-    TEST_ADMIN_TOKEN, roomOwnerToken, formOwnerToken, enrollA.ownerToken, enrollB.ownerToken,
+    TEST_ADMIN_VALUE, roomOwnerToken, formOwnerToken, enrollA.ownerToken, enrollB.ownerToken,
     'ROOM-PASS-SECRET-2026', 'STUDENT-LEAK-2026', 'CREDENTIAL-LEAK-2026',
   ]) {
     assert.equal(all.text.includes(secret), false, `审计响应不得包含敏感内容 ${secret}`)
@@ -320,7 +320,7 @@ test('操作审计 API：管理端/创建者鉴权、过滤分页、隐私与系
 
   // 创建者响应不得泄漏其他系统/房间/收集表/凭证/IP 或请求体标记
   for (const secret of [
-    TEST_ADMIN_TOKEN, roomOwnerToken, formOwnerToken, enrollA.ownerToken, enrollB.ownerToken,
+    TEST_ADMIN_VALUE, roomOwnerToken, formOwnerToken, enrollA.ownerToken, enrollB.ownerToken,
     'ROOM-PASS-SECRET-2026', 'STUDENT-LEAK-2026', 'CREDENTIAL-LEAK-2026',
     enrollB.systemId, roomCode, formId, '127.0.0.1',
   ]) {
