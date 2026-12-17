@@ -2896,7 +2896,8 @@ textarea.input { resize: vertical; min-height: 44px; }
 .enroll-owned-toolbar input[type="checkbox"],
 .enroll-owned-row > input[type="checkbox"] { accent-color: var(--primary); margin: 0; flex-shrink: 0; }
 .enroll-owned-count { margin-right: auto; }
-.enroll-owned-bulk-delete { padding: 5px 10px; font-size: 0.75rem; }
+.enroll-owned-bulk-delete,
+.enroll-owned-bulk-export { padding: 5px 10px; font-size: 0.75rem; }
 .enroll-owned-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 .enroll-owned-row > input[type="checkbox"] { align-self: center; }
 .enroll-owned-row .collect-form-item { flex: 1 1 auto; width: auto; min-width: 0; }

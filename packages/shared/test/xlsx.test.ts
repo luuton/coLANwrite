@@ -268,6 +268,22 @@ test('ZIP：可注入 compressor 生成 DEFLATE method 8，CRC/大小/版本正�
   assert.throws(() => readZip(bad, 8), /CRC|incorrect|invalid|unexpected|data|header/i)
 })
 
+test('ZIP：非 ASCII 文件名设置 UTF-8 标志位，ASCII 条目保持 flags=0', () => {
+  const encoder = new TextEncoder()
+  const ascii = { name: 'plain.txt', data: encoder.encode('ascii') }
+  const unicode = { name: '选课系统-课程表-20261218.xlsx', data: encoder.encode('中文内容') }
+  const zip = buildStoredZip([ascii, unicode])
+  const parsed = readZip(zip, 0)
+  assert.equal(parsed.get(ascii.name)!.flags, 0)
+  assert.equal(parsed.get(unicode.name)!.flags, 0x0800, '含非 ASCII 字符应设置 EFS bit 11')
+  assert.deepEqual(parsed.get(unicode.name)!.data, unicode.data)
+  // 仅文件名非 ASCII 不应改变压缩路径与确定性
+  const compressed = buildStoredZip([ascii, unicode], { compress: deflateRawSync })
+  const parsedCompressed = readZip(compressed, 8)
+  assert.equal(parsedCompressed.get(unicode.name)!.flags, 0x0800)
+  assert.deepEqual(parsedCompressed.get(unicode.name)!.data, unicode.data)
+})
+
 test('xlsx：buildXlsx 可注入压缩器，压缩与 STORED 版本 XML 内容一致且默认仍 STORED', () => {
   const rows: XlsxCellValue[][] = [['名称', '数量', '说明']]
   for (let i = 0; i < 120; i++) rows.push([`条目-${i}`, i, '重复的说明文字用于压缩测试'.repeat(2)])

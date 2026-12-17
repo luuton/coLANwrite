@@ -23,6 +23,7 @@ import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
+import { exportOwnedFeaturesZip, type BulkExportProgress } from '../export/bulkExport.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
 
 function formatCreatedAt(ts: number): string {
@@ -93,6 +94,8 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [ownedQuery, setOwnedQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportProgress, setExportProgress] = useState<BulkExportProgress | null>(null)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [codeInput, setCodeInput] = useState(invalid ?? '')
   const [error, setError] = useState<string | null>(
@@ -103,13 +106,14 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
     : owned
   const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const busy = deleteBusy || exportBusy
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('enroll')
     setOwned(next)
     setSelected((prev) => new Set([...prev].filter((id) => next.some((item) => item.id === id))))
   }
   const openSystem = (code: string): void => {
-    if (deleteBusy) return
+    if (busy) return
     window.location.assign(`/enroll/admin?system=${encodeURIComponent(code)}`)
   }
   const handleOpen = (event: FormEvent<HTMLFormElement>): void => {
@@ -140,7 +144,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     })
   }
   const deleteSystems = async (items: OwnedFeature[]): Promise<void> => {
-    if (deleteBusy || items.length === 0) return
+    if (busy || items.length === 0) return
     const single = items.length === 1 ? items[0] : null
     const ok = await dialog.confirm({
       title: single ? `删除选课系统「${single.title}」？` : `删除选中的 ${items.length} 个选课系统？`,
@@ -196,6 +200,55 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     }
     setDeleteBusy(false)
   }
+  const exportSystems = async (items: OwnedFeature[]): Promise<void> => {
+    if (busy || items.length === 0) return
+    const single = items.length === 1 ? items[0]! : null
+    const ok = await dialog.confirm({
+      title: single ? `导出选课系统「${single.title}」？` : `导出选中的 ${items.length} 个选课系统？`,
+      description: single
+        ? `将使用当前浏览器保存的创建者凭证导出该系统的 .xlsx（包含课程汇总与完整名单）。`
+        : `将依次使用当前浏览器保存的创建者凭证导出每个系统的 .xlsx（包含课程汇总与完整名单），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。`,
+      confirmText: '生成 ZIP',
+      cancelText: '取消',
+    })
+    if (!ok) return
+    setExportBusy(true)
+    setNotice(null)
+    setError(null)
+    setExportProgress(null)
+    try {
+      const result = await exportOwnedFeaturesZip(
+        'enroll',
+        items,
+        (item) => exportEnrollExcel(item.id, item.token),
+        { onProgress: setExportProgress, errorMessage: errorText },
+      )
+      const failureText = result.failures
+        .map((item) => `「${item.title}」（${item.id}）：${item.message}`)
+        .join('；')
+      if (!result.blob) {
+        setNotice({
+          kind: 'error',
+          text: `导出失败：${failureText || '没有可导出的内容'}`,
+        })
+        return
+      }
+      downloadBlob(result.fileName, result.blob)
+      const size = result.blob.size < 1048576
+        ? `${(result.blob.size / 1024).toFixed(1)} KB`
+        : `${(result.blob.size / 1048576).toFixed(2)} MB`
+      const okText = `${result.entries.length} 个选课系统已打包为 ${result.fileName}（${size}）`
+      setNotice(result.failures.length > 0
+        ? { kind: 'error', text: `已导出 ${okText}；另有 ${result.failures.length} 个失败：${failureText}` }
+        : { kind: 'ok', text: `已导出 ${okText}。` })
+    } catch (err) {
+      setExportProgress(null)
+      setNotice({ kind: 'error', text: `导出失败：${errorText(err)}` })
+    } finally {
+      setExportBusy(false)
+      setExportProgress(null)
+    }
+  }
   return (
     <div className="enroll-page enroll-admin-page">
       <header className="enroll-header">
@@ -235,7 +288,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleAll}
-                    disabled={deleteBusy || visibleOwned.length === 0}
+                    disabled={busy || visibleOwned.length === 0}
                     aria-label="全选当前列表中的选课系统"
                   />
                   全选
@@ -246,13 +299,28 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                 </span>
                 <button
                   type="button"
+                  className="btn btn-primary enroll-owned-bulk-export"
+                  disabled={busy || selectedVisible.length === 0}
+                  onClick={() => void exportSystems(selectedVisible)}
+                >
+                  {exportBusy
+                    ? (exportProgress ? `正在导出 ${exportProgress.index}/${exportProgress.total}…` : '正在生成 ZIP…')
+                    : `导出所选 ZIP（${selectedVisible.length}）`}
+                </button>
+                <button
+                  type="button"
                   className="btn btn-danger enroll-owned-bulk-delete"
-                  disabled={deleteBusy || selectedVisible.length === 0}
+                  disabled={busy || selectedVisible.length === 0}
                   onClick={() => void deleteSystems(selectedVisible)}
                 >
                   {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
               </div>
+              {exportProgress && (
+                <p className="collect-muted" role="status">
+                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                </p>
+              )}
               <div className="collect-join-row enroll-owned-search">
                 <input
                   className="input room-input"
@@ -262,10 +330,10 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                   aria-label="按短码或标题筛选我创建的选课系统"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={deleteBusy}
+                  disabled={busy}
                 />
                 {ownedQuery.trim() && (
-                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={deleteBusy}>
+                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={busy}>
                     清除
                   </button>
                 )}
@@ -280,14 +348,14 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                       type="checkbox"
                       checked={selected.has(item.id)}
                       onChange={() => toggleSelected(item.id)}
-                      disabled={deleteBusy}
+                      disabled={busy}
                       aria-label={`选择选课系统「${item.title}」`}
                     />
                     <button
                       type="button"
                       className="collect-form-item"
                       onClick={() => openSystem(item.id)}
-                      disabled={deleteBusy}
+                      disabled={busy}
                     >
                       <span className="collect-form-item-title">{item.title}</span>
                       <span className="collect-form-item-meta">
@@ -297,7 +365,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                     <button
                       type="button"
                       className="btn-ghost enroll-owned-delete"
-                      disabled={deleteBusy}
+                      disabled={busy}
                       onClick={() => void deleteSystems([item])}
                       aria-label={`删除选课系统「${item.title}」`}
                     >
@@ -316,7 +384,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
           )}
           <div className="collect-list-head">
             <span>按短码打开（需在当前浏览器创建过）</span>
-            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={deleteBusy}>
+            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={busy}>
               刷新
             </button>
           </div>
@@ -330,7 +398,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
               aria-label="选课系统短码"
               autoComplete="off"
             />
-            <button type="submit" className="btn-primary" disabled={!codeInput.trim() || deleteBusy}>打开管理后台</button>
+            <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
           <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>

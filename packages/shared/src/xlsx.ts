@@ -853,14 +853,23 @@ const DOS_TIME = 0
 const DOS_DATE = (0 << 9) | (1 << 5) | 1
 const ZIP_VERSION_NEEDED = 20
 const ZIP_FLAG_DATA_DESCRIPTOR = 0x0008
+const ZIP_FLAG_UTF8 = 0x0800
 const ZIP_SIG_LOCAL = 0x04034b50
 const ZIP_SIG_CENTRAL = 0x02014b50
 const ZIP_SIG_EOCD = 0x06054b50
 const ZIP_SIG_DATA_DESCRIPTOR = 0x08074b50
 
+function needsUtf8NameFlag(name: string): boolean {
+  for (let i = 0; i < name.length; i++) {
+    if (name.charCodeAt(i) > 0x7f) return true
+  }
+  return false
+}
+
 /**
  * 生成 ZIP（默认 STORED；提供 options.compress 时对返回非 null 的条目写 DEFLATE method 8）。
- * 文件名必须为 ASCII，Excel 内部路径均满足；固定时间戳使相同输入产生确定性字节。
+ * 文件名按 UTF-8 写入；含非 ASCII 字符时在本地头与中央目录设置 EFS 标志位（bit 11）。
+ * 固定时间戳使相同输入产生确定性字节。
  * 压缩条目仍写入未压缩数据的 CRC32、各自的压缩/未压缩大小与 version needed 20。
  */
 export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBuildOptions = {}): Uint8Array {
@@ -876,6 +885,7 @@ export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBu
     if (nameBytes.length > 0xffff) throw new Error('ZIP 文件名过长')
     if (entry.data.length > 0xffffffff) throw new Error('ZIP 单个文件过大')
     const crc = crc32(entry.data)
+    const flags = needsUtf8NameFlag(entry.name) ? ZIP_FLAG_UTF8 : 0
 
     let method = 0
     let payload = entry.data
@@ -893,7 +903,7 @@ export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBu
     const lv = new DataView(local.buffer)
     lv.setUint32(0, ZIP_SIG_LOCAL, true)
     lv.setUint16(4, ZIP_VERSION_NEEDED, true)
-    lv.setUint16(6, 0, true)
+    lv.setUint16(6, flags, true)
     lv.setUint16(8, method, true)
     lv.setUint16(10, DOS_TIME, true)
     lv.setUint16(12, DOS_DATE, true)
@@ -910,7 +920,7 @@ export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBu
     cv.setUint32(0, ZIP_SIG_CENTRAL, true)
     cv.setUint16(4, ZIP_VERSION_NEEDED, true)
     cv.setUint16(6, ZIP_VERSION_NEEDED, true)
-    cv.setUint16(8, 0, true)
+    cv.setUint16(8, flags, true)
     cv.setUint16(10, method, true)
     cv.setUint16(12, DOS_TIME, true)
     cv.setUint16(14, DOS_DATE, true)

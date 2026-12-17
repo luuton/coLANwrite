@@ -14,7 +14,8 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
   - `buildStoredZip(entries, { compress? })`：手写 ZIP 的本地文件头、中央目录与 EOCD，固定 DOS 时间戳
     （1980-01-01），相同输入生成确定性字节，写入未压缩数据 CRC32、压缩/未压缩大小与 version needed 20。
     - 默认 **STORED（方法 0，不压缩）**；注入 `compress(data) => Uint8Array | null` 后，返回非 null 的条目写为
-      **DEFLATE（方法 8）**，返回 null 则仍为 STORED。同步条目通用标志位为 0（大小/CRC 已知）。
+      **DEFLATE（方法 8）**，返回 null 则仍为 STORED。文件名按 UTF-8 写入；ASCII 文件名通用标志位为 0（大小/CRC 已知），
+      含非 ASCII 字符时在本地头与中央目录设置 EFS 标志位（bit 11），便于中文条目名的批量归档被系统解压工具正确识别。
     - 服务端通过 `compressXlsxData()` 注入 Node 内置 `node:zlib` 的 `deflateRawSync`（level 6），不增加第三方依赖。
   - `buildXlsx(sheets, { compress?, styles? })`：生成 OOXML 包，包含：
     - `[Content_Types].xml`
@@ -127,6 +128,22 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 - **与 xlsx 的独立性**：CSV 不包含系统信息/统计汇总/选项统计等工作表，也不含任何 Excel 样式或日期序列号；需要汇总统计时请导出 `.xlsx`。
   导入回填仍只面向 `.xlsx`（见第 4 节），不支持把 CSV 上传回填。
 
+### 批量 ZIP 归档（创建者，浏览器本地）
+
+入口：`/enroll/admin`（短码列表页，未进入单个系统时）与 `/collect` 首页的「我创建的…」列表新增勾选框、全选与
+「导出所选 ZIP（n）」按钮（选课列表保留原有批量删除）。归档完全在浏览器本地完成：
+
+- 仍然逐项调用现有创建者导出接口（`GET /api/enroll/systems/:id/export.xlsx` / `GET /api/forms/:id/export.xlsx`），
+  每个请求只使用本机 `localStorage` 里该资源自己的 `ownerToken`；不新增服务端批量接口，也不向管理员或其他创建者开放导出。
+- 确认弹窗后顺序导出所选项（显示 `正在导出 i / n：标题`），在内存中收集每个 `.xlsx` 字节，再用共享 `buildStoredZip()`
+  打包为外层 ZIP（外层条目 method 0：xlsx 内部已压缩，不再二次压缩）；归档文件名 `选课系统-ZIP-YYYYMMDD.zip` /
+  `收集表-ZIP-YYYYMMDD.zip`，条目名沿用统一下载命名 `<标题>-<短码>-<YYYYMMDD>.xlsx`。条目名含中文时设置 ZIP UTF-8
+  标志位（bit 11），重复条目名（防御性处理）自动追加序号。
+- 某个条目失败（401/403、网络、导出互斥等）会被记录并继续处理其余条目；只要有成功条目就下载 ZIP 并在页面提示成功数量与失败明细，
+  全部失败或内容为空时不下载。导出期间禁用该列表的筛选、打开、删除/创建与重复导出操作；已展开的单个系统导出按钮行为不变。
+- 边界：整个归档仍会在浏览器内存中组装（受本机已创建资源数量与各工作簿大小限制），不提供流式写盘、ZIP64（>4 GiB）或服务端后台任务；
+  归档内容是各资源当前的完整 `.xlsx` 快照（不打包 `.csv`、文档或电子表格房间导出），也不改变资源生命周期或服务端数据。
+
 ## 3. HTTP 响应与下载
 
 `feature-api.ts` 的 `sendStreamingExport(res, payload, contentType)` 统一设置：
@@ -200,7 +217,7 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 - 导出接口要求创建者 Bearer；未授权 401、凭证错误 403、不存在 404；不会返回其它系统/表格的名单。
 - 当前服务端导出已包含交互式表格对象（ListObject）与 AutoFilter，收集表 `select` 列带列表数据验证下拉；仍不包含图表、透视表、
   条件格式或跨工作表隐藏选项源；浏览器电子表格房间本地导出仍只写出数据网格（未传 `table`/`dataValidations`），不是交互式模板。
-  `.csv` 不是 `.xlsx` 的替代品，也不支持批量 ZIP 打包导出；客户端「导出 CSV」按钮在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）先弹窗确认。
+  `.csv` 不是 `.xlsx` 的替代品，也不参与批量 ZIP 归档（批量归档仅打包各资源的 `.xlsx`）；客户端「导出 CSV」按钮在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）先弹窗确认。
   表格/验证的 OOXML 部件、关系与内容类型由共享层测试与 ZIP 读取校验覆盖；尚未在本环境用桌面 Excel/WPS/LibreOffice 实机打开复核，
   若 Tablet/WPS 版本对表格样式或验证有差异，可只依赖数据本身或关闭相应配置。
 - 日期时间语义：选课/收集表导出中的有效时间戳写为 Excel 1900 日期系统序列号并带 `numFmtId=22`（日期用 `14`），按 UTC 纪元分量计算，
