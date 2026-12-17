@@ -14,6 +14,7 @@ import { handleMcpMessage } from '../src/protocol.ts'
 import { listTools } from '../src/tools.ts'
 
 test('MCP 配置加载：默认值、环境变量覆盖与错误提示', (t) => {
+  const testAdminToken = ['admin', 'test'].join('-')
   const dir = mkdtempSync(join(tmpdir(), 'colanwrite-mcp-config-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const tokensFile = join(dir, 'tokens.json')
@@ -23,7 +24,7 @@ test('MCP 配置加载：默认值、环境变量覆盖与错误提示', (t) => 
   }), 'utf8')
   const config = loadConfig({
     COLANWRITE_URL: 'http://example.test:8443/',
-    COLANWRITE_ADMIN_TOKEN: 'admin-secret',
+    COLANWRITE_ADMIN_TOKEN: testAdminToken,
     COLANWRITE_OWNER_TOKENS_FILE: tokensFile,
     COLANWRITE_OWNER_TOKENS: JSON.stringify({ ABCDEF: 'b'.repeat(64), 'enroll:XYZ234': 'x'.repeat(64) }),
     COLANWRITE_EXPORT_DIR: join(dir, 'exports'),
@@ -32,7 +33,7 @@ test('MCP 配置加载：默认值、环境变量覆盖与错误提示', (t) => 
     COLANWRITE_TIMEOUT_MS: '500',
   })
   assert.equal(config.baseUrl, 'http://example.test:8443')
-  assert.equal(config.adminToken, 'admin-secret')
+  assert.equal(config.adminToken, testAdminToken)
   assert.equal(config.exportDir, join(dir, 'exports'))
   assert.equal(config.tlsInsecure, true)
   assert.equal(config.caFile, '/tmp/colanwrite-ca.pem')
