@@ -15,7 +15,12 @@ import {
   type SheetCell,
   type SheetImportInput,
 } from '@colanwrite/shared/sheet'
-import { buildXlsx, type XlsxSheet } from '@colanwrite/shared/xlsx'
+import {
+  buildXlsx,
+  createXlsxStyleTable,
+  streamXlsx,
+  type XlsxSheet,
+} from '@colanwrite/shared/xlsx'
 
 /** 单个导入文件大小上限：5 MB */
 export const MAX_XLSX_IMPORT_BYTES = 5 * 1024 * 1024
@@ -276,11 +281,8 @@ export function sheetExportRows(doc: Y.Doc, sheetId: string): SheetCell[][] {
   return readSheetSnapshot(doc, sheetId)
 }
 
-/**
- * 把文档中的全部工作表组装成 .xlsx 二进制内容。
- * 没有工作表时输出一个最小工作表；空工作表也保留表名并输出最小表结构。
- */
-export function buildWorkbookXlsx(doc: Y.Doc): Uint8Array {
+/** 读取当前文档的全部工作表快照（只读），生成共享 xlsx 生成器所需输入 */
+function collectWorkbookXlsxSheets(doc: Y.Doc): XlsxSheet[] {
   const infos = listSheets(doc)
   const usedNames = new Set<string>()
   const sheets: XlsxSheet[] = []
@@ -298,5 +300,166 @@ export function buildWorkbookXlsx(doc: Y.Doc): Uint8Array {
     }
   }
 
-  return buildXlsx(sheets)
+  return sheets
+}
+
+/**
+ * 把文档中的全部工作表组装成 .xlsx 二进制内容（同步 STORED，兼容旧调用方与测试）。
+ * 没有工作表时输出一个最小工作表；空工作表也保留表名并输出最小表结构。
+ * 浏览器本地导出优先使用 `buildWorkbookXlsxAsync()` 尝试 DEFLATE 压缩。
+ */
+export function buildWorkbookXlsx(doc: Y.Doc): Uint8Array {
+  return buildXlsx(collectWorkbookXlsxSheets(doc))
+}
+
+/** 异步流式 DEFLATE 压缩器，与共享 streamZip/streamXlsx 的 compressStream 约定一致 */
+export type XlsxCompressionStream = (
+  source: AsyncIterable<Uint8Array>,
+) => AsyncIterable<Uint8Array>
+
+const DEFLATE_RAW_FORMAT = 'deflate-raw'
+
+function createBrowserDeflateRawStream(): Pick<CompressionStream, 'readable' | 'writable'> | null {
+  if (typeof CompressionStream !== 'function') return null
+  try {
+    return new CompressionStream(DEFLATE_RAW_FORMAT)
+  } catch {
+    // 浏览器支持 CompressionStream 但不支持 deflate-raw（或构造失败）
+    return null
+  }
+}
+
+/**
+ * 把 Web `CompressionStream('deflate-raw')` 适配成共享 `streamZip/streamXlsx` 需要的
+ * 异步字节流压缩器。每个 ZIP 条目创建独立的压缩流；不支持时返回 null。
+ */
+export function createDeflateRawCompressionStream(): XlsxCompressionStream | null {
+  if (createBrowserDeflateRawStream() === null) return null
+  return (source) => deflateRawChunks(source)
+}
+
+async function* deflateRawChunks(
+  source: AsyncIterable<Uint8Array>,
+): AsyncGenerator<Uint8Array, void, void> {
+  const compression = createBrowserDeflateRawStream()
+  if (!compression) throw new Error('当前环境不支持 CompressionStream(deflate-raw)')
+  yield* pipeDeflateRaw(source, compression)
+}
+
+/** 边读源字节边写入压缩流，并并发读回压缩结果；任一侧出错或提前结束时清理资源 */
+async function* pipeDeflateRaw(
+  source: AsyncIterable<Uint8Array>,
+  compression: Pick<CompressionStream, 'readable' | 'writable'>,
+): AsyncGenerator<Uint8Array, void, void> {
+  const writer = compression.writable.getWriter()
+  const reader = compression.readable.getReader()
+  let pumpError: unknown
+  let completed = false
+
+  const pump = (async (): Promise<void> => {
+    try {
+      for await (const chunk of source) {
+        await writer.write(chunk as unknown as BufferSource)
+      }
+      await writer.close()
+    } catch (error) {
+      pumpError = error
+      try {
+        await writer.abort(error)
+      } catch {
+        // 写入端可能已因错误关闭
+      }
+      try {
+        await reader.cancel(error)
+      } catch {
+        // 读取端可能已因错误关闭
+      }
+    }
+  })()
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (value && value.byteLength > 0) yield value
+    }
+    completed = true
+    await pump
+    if (pumpError !== undefined) throw pumpError
+  } finally {
+    if (!completed) {
+      try {
+        await reader.cancel()
+      } catch {
+        // 读取端可能已关闭
+      }
+      try {
+        await writer.abort()
+      } catch {
+        // 写入端可能已关闭
+      }
+    }
+    await pump.catch(() => undefined)
+  }
+}
+
+export interface WorkbookXlsxAsyncOptions {
+  /**
+   * 显式注入异步 DEFLATE 压缩流（测试或非浏览器环境）。
+   * 省略时自动探测全局 CompressionStream('deflate-raw')；
+   * 传 null 强制走 STORED。
+   */
+  compressStream?: XlsxCompressionStream | null
+  /** 为 false 时跳过压缩直接走 STORED（默认 true） */
+  compress?: boolean
+}
+
+function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
+  if (chunks.length === 0) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0]!
+  let total = 0
+  for (const chunk of chunks) total += chunk.byteLength
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+/**
+ * 浏览器本地导出 .xlsx 的异步路径：优先用浏览器 CompressionStream('deflate-raw')
+ * 经共享 streamXlsx/streamZip 写出 DEFLATE（method 8 + data descriptor）条目；
+ * CompressionStream 缺失、不支持 deflate-raw 或压缩中途出错时回退到同步 STORED 构建。
+ * 只读取文档快照，不修改文档状态；返回完整工作簿字节供隐藏 <a download> 下载。
+ */
+export async function buildWorkbookXlsxAsync(
+  doc: Y.Doc,
+  options: WorkbookXlsxAsyncOptions = {},
+): Promise<Uint8Array> {
+  const sheets = collectWorkbookXlsxSheets(doc)
+  if (options.compress === false) return buildXlsx(sheets)
+
+  const compressStream = options.compressStream === undefined
+    ? createDeflateRawCompressionStream()
+    : options.compressStream
+  if (!compressStream) return buildXlsx(sheets)
+
+  try {
+    const chunks: Uint8Array[] = []
+    // 工作表单元格只有字符串/数字/布尔/null，不会用到语义日期/数字样式，
+    // 显式传入空样式表以保持与同步 buildXlsx 相同的 styles.xml。
+    const styles = createXlsxStyleTable()
+    for await (const chunk of streamXlsx(
+      sheets.map((sheet) => ({ name: sheet.name, rows: sheet.rows, columnWidths: sheet.columnWidths })),
+      { styles, compress: true, compressStream },
+    )) {
+      chunks.push(chunk)
+    }
+    return concatChunks(chunks)
+  } catch {
+    // 丢弃可能已产生的半截压缩输出，回退到同步 STORED 构建
+    return buildXlsx(sheets)
+  }
 }

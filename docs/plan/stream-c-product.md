@@ -208,3 +208,5 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-18 · Claude · 版本历史规模化优化：`HistoryRecorder.frames()` 改为只返回轻量帧元数据（`seq/t/bytes/origin`），新增 `frameAt(seq)` 按需重建选中帧文本与 `sampleHistoryFrames()` 均匀采样（超过 200 帧保留首尾）；`HistoryPanel` 仅打开/刷新时读取元数据、预览按需生成，不再随 `historySize` 自动重算，并支持手动刷新与采样提示。更新共享层与客户端历史测试及文档。
 
 - 2026-12-18 · Claude · MCP 定时关闭工具：新增 `enroll_schedule_close`（`closeAt` 毫秒时间戳或 `null`），调用 `POST /api/enroll/systems/:id/schedule-close` 并复用 owner 凭证解析与参数校验；同步 prompts/resources 与 `docs/mcp.md`，补充端到端设置/取消/非法参数测试。
+
+- 2026-12-18 · Claude · 电子表格浏览器本地导出压缩：新增 `buildWorkbookXlsxAsync()`，优先用浏览器 `CompressionStream('deflate-raw')` 经共享 `streamXlsx/streamZip` 生成 DEFLATE（method 8 + data descriptor）条目，缺失/不支持/压缩失败时回退同步 STORED；保留 `buildWorkbookXlsx()` 兼容路径；导出按钮异步互斥、生成期间禁用并显示「正在生成…」，输出仍完整组装在内存后本地下载。新增 3 条异步导出与回退测试，更新 `docs/excel-export.md` 与路线图。

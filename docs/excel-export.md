@@ -3,7 +3,7 @@
 收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名；
 收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充。
 Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽。
-收集表/选课结果导出由服务端零依赖实现；电子表格房间的导入与导出在浏览器本地完成（见第 5 节），同样复用仓库内的零依赖 `.xlsx` 生成器，不上传文件、不增加服务端接口。
+收集表/选课结果导出由服务端零依赖实现；电子表格房间的导入与导出在浏览器本地完成（见第 5 节），同样复用仓库内的零依赖 `.xlsx` 生成器（本地导出优先尝试浏览器 `CompressionStream('deflate-raw')` 压缩，不支持时回退 STORED），不上传文件、不增加服务端接口。
 
 ## 1. 为什么是 ZIP + OOXML
 
@@ -21,7 +21,7 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
     - `xl/workbook.xml`、`xl/_rels/workbook.xml.rels`
     - `xl/styles.xml`（表头加粗样式 1；按需追加日期/数字样式，见下文）
     - `xl/worksheets/sheetN.xml`
-    - 不传 `compress` 时输出仍为 STORED，默认行为与旧版逐字节兼容；浏览器电子表格房间本地导出即走此默认路径。
+    - 不传 `compress` 时输出仍为 STORED，默认行为与旧版逐字节兼容；浏览器电子表格房间的同步兼容导出（`buildWorkbookXlsx()`）走此默认路径，异步本地导出（`buildWorkbookXlsxAsync()`）则在 `CompressionStream('deflate-raw')` 可用时经共享 `streamXlsx()` 写 DEFLATE（方法 8），不可用时回退该 STORED 路径（见 5.3）。
   - 字符串用 `t="inlineStr"` 写入（XML 转义、去除非法控制字符、超长截断到 32767 字符），
     数字与布尔值使用原生 `<v>`（布尔带 `t="b"`），`null/undefined` 省略单元格。
   - 语义样式（P2-1）：单元格值除 `string | number | boolean` 外，还支持 `Date` 以及语义对象
@@ -204,17 +204,19 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 
 入口：电子表格房间右侧「导入 / 导出」面板（与文档编辑页位置一致）的「Excel (.xlsx)」（只读观察者也可用）。
 
-- 读取当前工作簿全部工作表的二维值快照（裁剪到最后一个非空行/列），通过 `Sheet/xlsxIo.ts` 的 `buildWorkbookXlsx()` 复用 `packages/shared/src/xlsx.ts` 的 `buildXlsx()` 生成真正的 `.xlsx`；没有工作表时输出最小 `Sheet1`，空工作表也保留表名并输出最小工作表结构。
-- 沿用共享生成器的约定：浏览器本地调用 `buildXlsx()` 不注入压缩器，ZIP 使用 STORED（不压缩）与固定时间戳；首行加粗、行数大于 1 时冻结首行；按内容估算列宽。文本使用 `inlineStr`（转义 XML、去控制字符、32767 截断），数字写为原生数值单元格，布尔写为 `t="b"`，不写入 `<f>` 公式元素；因此像 `=1+2` 这样的文本不会被 Excel 当作公式执行（防公式注入）。浏览器端本轮未接入 `CompressionStream` 压缩或流式导出。
-- 文件名为 `buildFileName({ code: room, extension: 'xlsx' })`，即 `<短码>-<YYYYMMDD>.xlsx`（若已有标题上下文会前置标题）；导出只读快照，不修改文档、不产生协同更新，文件直接由浏览器下载，不经过服务端。
-- 工作表名称导出前再次清洗/去重；不导出的内容包含公式（只导出当前显示值）、单元格样式/合并/批注、图表、透视表、条件格式与数据验证等。
+- **数据与同步兼容路径**：读取当前工作簿全部工作表的二维值快照（裁剪到最后一个非空行/列），经 `Sheet/xlsxIo.ts` 的 `buildWorkbookXlsx()` 复用 `packages/shared/src/xlsx.ts` 的 `buildXlsx()` 同步生成 STORED `.xlsx`；该同步 API 保留给兼容调用方与测试。没有工作表时输出最小 `Sheet1`，空工作表也保留表名并输出最小工作表结构；工作表名称导出前再次清洗/去重。
+- **异步本地导出（UI 实际调用）**：按钮调用 `buildWorkbookXlsxAsync(doc)`，采集与同步路径相同的工作表快照，并尝试用浏览器内置 `CompressionStream('deflate-raw')` 经共享 `streamXlsx()` / `streamZip()` 写入 DEFLATE（方法 8，data descriptor）条目，生成体积更小、可被 Excel/WPS/LibreOffice 与浏览器导入读取的 `.xlsx`。`createDeflateRawCompressionStream()` 负责把 `CompressionStream` 适配为共享流式压缩器；压缩流可注入（`compressStream` 选项）便于测试或非浏览器环境。
+- **回退 STORED**：若运行时没有 `CompressionStream`、不支持 `deflate-raw`（构造抛错），或压缩流在初始化/中途抛错，异步路径会丢弃可能已产生的半截输出并回退到同步 STORED 构建（结果与 `buildWorkbookXlsx()` 逐字节一致）；也可用 `{ compressStream: null }` 或 `{ compress: false }` 显式走 STORED。
+- **沿用共享生成器的约定**：首行加粗、行数大于 1 时冻结首行；按内容估算列宽。文本使用 `inlineStr`（转义 XML、去控制字符、32767 截断），数字写为原生数值单元格，布尔写为 `t="b"`，不写入 `<f>` 公式元素；因此像 `=1+2` 这样的文本不会被 Excel 当作公式执行（防公式注入）。压缩路径与 STORED 路径的 XML 内容一致，仅 ZIP 条目压缩方式与是否使用 data descriptor 不同。
+- **UI 与下载**：导出处理器异步等待生成结果，用 ref 互斥防止重复点击/并发生成，生成期间按钮禁用并显示「正在生成…」；状态与错误沿用面板既有的 `ioNote` / `ioError`（`role="status"` / `role="alert"`）提示。文件名为 `buildFileName({ code: room, extension: 'xlsx' })`，即 `<短码>-<YYYYMMDD>.xlsx`（若已有标题上下文会前置标题）；导出的 `Uint8Array` 直接封装为 `Blob` 交给隐藏 `<a download>` 下载，只读快照，不修改文档、不产生协同更新，整个导出在浏览器本地完成、不经过服务端。
+- **不导出的内容**：公式（只导出当前显示值）、单元格样式/合并/批注、图表、透视表、条件格式与数据验证等。
 
 ### 5.4 边界与未做
 
 - **不计算公式**：本版本没有公式引擎，也不保存公式字符串（导入时仅保留结果值）；在表格中直接输入以 `=` 开头的内容会按普通文本保存，导出时也按文本写入。
 - **不支持旧格式与宏**：不解析 `.xls` OLE 二进制格式，不导入 `.xlsm` 或执行任何宏/脚本；不接受加密或损坏的 OOXML 包。
 - **不是完整 Excel 往返**：不支持单元格格式、合并单元格、多色样式、图表、透视表、条件格式、筛选、数据验证下拉、批注、图片等；日期在导入后为可读文本，不是 Excel 日期序列号。
-- **规模与内存**：浏览器本地导出仍一次性在内存构造 STORED ZIP（服务端与 MCP 导出的选课/收集表工作簿默认 DEFLATE，体积更小）；受 20 表 / 2000×100 / 20000 非空单元格等上限约束，不适合百万行级数据处理。
+- **规模与内存**：浏览器本地异步导出经共享 `streamXlsx()` 按块产出压缩字节，但仍会在内存中把各块拼成完整 `.xlsx` 字节并封装为 `Blob` 供隐藏 `<a download>` 下载（尚未实现流式写盘、File System Access 直写或流式下载）；`CompressionStream` 不可用/失败时回退为一次性构造 STORED ZIP。服务端与 MCP 导出的选课/收集表工作簿默认 DEFLATE，体积更小；表格房间仍受 20 表 / 2000×100 / 20000 非空单元格等上限约束，不适合百万行级数据处理。
 - **协同语义**：同一单元格并发写入由 Yjs 收敛为单个值（不是逐字符合并）；插入/删除列需要按行平移列键，属 O(行数) 的局部写入。
 
 ## 6. 安全与资源边界汇总（电子表格）
