@@ -51,7 +51,6 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
     setError(null)
 
     try {
-      const started = performance.now()
       if (kind === 'markdown') {
         const text = toMarkdown(editor.getJSON())
         if (text.trim().length === 0) {
@@ -60,7 +59,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
         }
         const name = buildFileName({ code: room, extension: 'md' })
         downloadText(name, text, 'text/markdown')
-        setNote(`已导出 ${name} · ${formatSize(new Blob([text]).size)} · ${Math.round(performance.now() - started)} ms`)
+        setNote(`已导出 ${name} · ${formatSize(new Blob([text]).size)}`)
         return
       }
 
@@ -68,7 +67,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
       if (kind === 'html') {
         const name = buildFileName({ code: room, extension: 'html' })
         downloadText(name, html, 'text/html')
-        setNote(`已导出 ${name} · ${formatSize(new Blob([html]).size)} · ${Math.round(performance.now() - started)} ms`)
+        setNote(`已导出 ${name} · ${formatSize(new Blob([html]).size)}`)
         return
       }
 
@@ -96,7 +95,6 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
     }
     try {
       const text = await file.text()
-      const started = performance.now()
       const result = markdownToNodes(text)
       if (result.nodes.length === 0) {
         setError('文件为空，或没有可导入的内容')
@@ -105,7 +103,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
       insertImportedNodes(editor, result.nodes)
       const detail = describeStats(result.stats)
       const warn = result.warnings.length > 0 ? ` · ${result.warnings.join('；')}` : ''
-      setNote(`已导入 ${result.stats.blocks} 块${detail ? `（${detail}）` : ''}${warn} · ${Math.round(performance.now() - started)} ms`)
+      setNote(`已导入${detail ? `（${detail}）` : ''}${warn}`)
     } catch (cause) {
       setError(`导入失败：${cause instanceof Error ? cause.message : String(cause)}`)
     }
@@ -162,7 +160,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
       {note && <p className="export-note" role="status">{note}</p>}
       {error && <p className="field-error export-error" role="alert">{error}</p>}
       <p className="export-hint">
-        {editable ? '导出为只读快照；导入会插入光标处，可撤销。' : '导出为只读快照，观察者同样可用。'}
+        {editable ? '导出为只读副本；导入会插入光标处，可撤销。' : '导出为只读副本，观察者同样可用。'}
       </p>
     </section>
   )

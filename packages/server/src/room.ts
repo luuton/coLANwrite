@@ -139,11 +139,13 @@ export class RoomRegistry {
   allocate(
     title?: string,
     passwordHash: string | null = null,
-    ownerHash: string | null = null
+    ownerHash: string | null = null,
+    /** 其他命名空间（收集表/选课系统）已占用的短码也必须避开 */
+    isTaken?: (code: string) => boolean
   ): RoomRecord | null {
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = randomShortCode()
-      if (!this.byCode.has(code) && !this.store?.hasDocument(code)) {
+      if (!this.byCode.has(code) && !this.store?.hasDocument(code) && !isTaken?.(code)) {
         return this.ensure(code, title, passwordHash, ownerHash)
       }
     }

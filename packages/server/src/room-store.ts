@@ -14,6 +14,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
 import { isValidShortCode } from '@colanwrite/shared/protocol'
+import { looksLikeCollectDocumentName } from '@colanwrite/shared/collect'
 import type { RoomRecord } from './room.ts'
 import { logger } from './logger.ts'
 
@@ -171,7 +172,12 @@ export class FileRoomStore {
     if (!existsSync(dir)) return 0
     return readdirSync(dir).filter((name) => {
       if (!name.endsWith('.ydoc')) return false
-      try { return !knownCodes.has(decodeURIComponent(name.slice(0, -5))) } catch { return true }
+      try {
+        const docName = decodeURIComponent(name.slice(0, -5))
+        // 收集表分片文档由自己的索引管理，不算房间孤儿文档
+        if (looksLikeCollectDocumentName(docName)) return false
+        return !knownCodes.has(docName)
+      } catch { return true }
     }).length
   }
 }

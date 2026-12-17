@@ -9,7 +9,11 @@
     "./protocol": "./src/protocol.ts",
     "./types": "./src/types.ts",
     "./roomAuth": "./src/roomAuth.ts",
-    "./roomOwner": "./src/roomOwner.ts"
+    "./roomOwner": "./src/roomOwner.ts",
+    "./enroll": "./src/enroll.ts",
+    "./collect": "./src/collect.ts",
+    "./ownedFeatures": "./src/ownedFeatures.ts",
+    "./xlsx": "./src/xlsx.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

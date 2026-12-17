@@ -25,7 +25,7 @@ export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, 
         className={mode === 'ws' ? 'mode-btn is-active' : 'mode-btn'}
         onClick={() => { if (!serverDisabled) onChange('ws') }}
         disabled={serverDisabled}
-        title={serverDisabled ? (serverDisabledReason ?? '当前后端不提供服务器模式') : '经服务器中转，适合较大规模'}
+        title={serverDisabled ? (serverDisabledReason ?? '当前服务不支持服务器模式') : '通过服务器协作，适合较大规模'}
       >
         服务器模式
       </button>
@@ -33,7 +33,7 @@ export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, 
         type="button"
         className={mode === 'p2p' ? 'mode-btn is-active' : 'mode-btn'}
         onClick={() => onChange('p2p')}
-        title="浏览器直连，服务器可退场"
+        title="设备之间直接连接，服务可停止"
       >
         P2P 直连
         {p2pRisky && <span className="mode-warn" title="人数较多时延迟明显">!</span>}

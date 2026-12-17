@@ -39,6 +39,31 @@
 | GET | `/api/rooms` | `{ rooms: RoomSummary[] }` |
 | POST | `/api/rooms` | `{ code, name, title }`（201） |
 | GET | `/api/rooms/:code` | `{ code, name, title, users }` |
+| GET | `/api/join/:code` | 统一短码解析：`{kind:'room', code, title, hasPassword, closed}` / `{kind:'collect', code, title}` / `{kind:'enroll', code, title}`；不返回列定义/名单/凭证，未知 404、非法 400 |
+| POST | `/api/enroll/systems` | 创建选课系统 `{title, courses?}` → 201 `{system, ownerToken}`；仅此响应返回一次创建者凭证，服务端只存摘要 |
+| GET | `/api/enroll/systems/:id/public` | 脱敏公开快照 `{state}`：`system` 含生命周期 `phase/startAt/startedAt/closedAt`，课程容量/已选/剩余/版本，无名单；未开始/已结束仍可查看课程；带有效 `Authorization: Bearer <identityToken>` 时 `viewer` 仅含本人选课状态，无效 token 返回 401 `IDENTITY_REQUIRED` |
+| POST | `/api/enroll/systems/:id/identify` | 预留身份识别 `{studentId, displayName?, credential?}` → 委托可注入 `EnrollIdentityVerifier`；成功返回短期内存 `identityToken` 与身份信息 |
+| POST | `/api/enroll/systems/:id/enroll` / `/drop` | `{courseId, identityToken, nonce}`；学号只从 token 解析（忽略请求体 `studentId`），缺失/失效 token 返回 401；业务失败 FULL/DUPLICATE/NOT_ENROLLED/NOT_STARTED/CLOSED 等返回 200，非法/NONCE_REUSED 400，不存在 404 |
+| GET | `/api/enroll/systems/:id/admin` | 仅创建者 Bearer；完整管理快照（含完整 roster 与课程定义） |
+| POST | `/api/enroll/systems/:id/courses` | 仅创建者；添加课程 `{id,title,capacity}` → 201 `{course}`，重复 409 |
+| POST | `/api/enroll/systems/:id/courses/:cid/update` / `/remove` | 仅创建者；编辑标题/容量（容量不得低于已选人数）或移除空名单课程，冲突 409，不存在 404 |
+| POST | `/api/enroll/systems/:id/start` | 仅创建者 Bearer；手动开始选课（`pending→open`，已开始幂等，已结束 409），返回 `{system}` 并广播 |
+| POST | `/api/enroll/systems/:id/schedule` | 仅创建者 Bearer；`{startAt: number\|null}` 设置/取消定时开始（仅 `pending` 且 `startAt` 必须晚于当前时间；到点自动开放并广播），返回 `{system}` |
+| POST | `/api/enroll/systems/:id/close` | 仅创建者 Bearer；关闭选课（`pending/open→closed`，幂等但不可重新开始），返回 `{system}` 并广播 |
+| POST | `/api/enroll/systems/:id/delete` | 仅创建者 Bearer；删除整个系统（含课程、名单、nonce、内存身份 token）并关闭该系统的 `/enroll-ws` 订阅；不存在 404 |
+| GET | `/api/admin/rooms` | 需管理令牌；返回 `{rooms, collectForms, enrollSystems, stats, runtime}`，应用摘要不含凭证/名单/行数据，旧版存档带 `hasOwner:false` |
+| DELETE | `/api/admin/collect-forms/:id` | 需管理令牌；按表单队列删除收集表并清理全部分片 `.ydoc` 与连接，持久化失败 503 |
+| DELETE | `/api/admin/enroll-systems/:id` | 需管理令牌；按系统队列删除选课系统并断开实时订阅，清理 `enroll.json` 中系统与 nonce，持久化失败 503 |
+| GET | `/api/forms` | 固定 403：收集表列表默认仅创建者可见（改由本机创建记录/短码访问） |
+| POST | `/api/forms` | 创建收集表 `{title, columns}` → 201 `{form, ownerToken}`；服务端分配短码/列 ID（c1…）并只存凭证摘要 |
+| GET | `/api/forms/:id/public` | 填写者最小表头 `{form: {id,title,columns}}`（无分片数、无行、无汇总） |
+| POST | `/api/forms/:id/responses` | 填写者提交 `{answers, author?}`；服务端校验、串行分配分片并经 Hocuspocus `DirectConnection` 写入 Y.Doc → 201 `{ok,responseId,createdAt}` |
+| GET | `/api/forms/:id` | 仅创建者 Bearer；表定义 `{form}` |
+| GET | `/api/forms/:id/shards` | 仅创建者 Bearer；`{ formId, shardCount, shards: [{index, docName, rows}] }`，行数来自活跃文档或 `.ydoc` |
+| POST | `/api/forms/:id/shards/next` | 仅创建者 Bearer；`{afterIndex}` 并发安全地共享/新增下一分片；过期索引返回 409 + 当前 `shardCount` |
+| GET | `/api/forms/:id/summary` | 仅创建者 Bearer；服务端跨全部分片汇总（总行数、填写人数、数字和/均值、选项计数、时间范围） |
+
+> 旧的全局 `/api/enroll` 与 `POST /api/enroll/drop` 已移除（返回 404）；选课/退课统一走系统短码路由。
 
 ```ts
 interface RoomSummary {
@@ -53,13 +78,18 @@ interface RoomSummary {
 
 | 路径 | 用途 |
 | --- | --- |
-| `/collab` | Hocuspocus 协同通道 |
+| `/collab` | Hocuspocus 协同通道（收集表分片文档走同一通道，文档名为 `collect-<短码>-shard-<n>`） |
 | `/signaling` | y-webrtc 信令（`subscribe`/`unsubscribe`/`publish`/`ping`） |
+| `/enroll-ws?system=<短码>` | F15 选课系统脱敏公开快照广播：必须带有效系统短码（缺失/未知 404），连接即发 `enroll-state`，仅向同系统连接广播成功变更（`viewer:null`、无名单/他人学号）；不接收客户端写消息。路径独立于页面 `/enroll` |
 
 ### 命名规则（三线共用）
 
 **文档名 = 短码**。曾用 `room-${code}` 前缀，
 导致注册表键与前端标识不一致、在线人数永远为 0，已统一。
+
+收集表分片文档名 = `collect-<收集表短码>-shard-<n>`，属于受管的 `collect-*` 命名空间：
+只允许已登记且 `n < shardCount` 的分片通过协同鉴权；不进入房间注册表、不统计在线人数、
+不受房间关闭/口令逻辑与孤儿文档回收影响。
 
 ---
 
@@ -76,6 +106,11 @@ interface RoomSummary {
 - [x] `stop` 脚本（支持多端口）
 - [x] Windows 一键启停（`start.cmd` / `stop.cmd` / `rebuild.cmd`）
 - [x] **只读观察者强制执行**：在 `connectionConfig.readOnly` 上写入权限；ws 实测 `ro:` scope 为 `readonly`，同步写入不落库。注意当前 Hocuspocus 版本不能只返回 `{ readOnly: true }`
+- [x] **F15 名额裁决服务（多系统 + 隐私默认）**：`enroll.ts` 按选课系统 Promise 串行队列原子判定 `used < capacity && !roster.includes`，每系统独立课程/名单/版本；nonce 幂等缓存按 `${systemId}:${nonce}` 隔离（每系统上限 2000、TTL 24h、持久化，加载跳过过期条目），成功变更先原子写 `enroll.json`（v2）再广播；持久化失败回滚内存/名单/nonce 并返回 503；`ownerHash` 摘要校验创建者管理接口；公开快照/WS 只发容量与本人状态，完整名单仅 admin 接口；`EnrollIdentityVerifier`/`LocalPlaceholderIdentityVerifier` 预留身份识别接口，`identityToken` 仅内存 TTL 2h 绑定系统；v1 数据迁移为隐藏存档 `ARCH24`
+- [x] **F14 收集表服务端（默认私有）**：`forms.ts` 校验标题/列定义（最多 20 列、选项去重且最多 20 个）并分配 `c1…` 列 ID，持久化 `forms.json`（v2 + `ownerHash`，原子替换、失败回滚）；公开仅表头 + HTTP 响应提交（复用单元格校验、串行分片、`appendCollectRow` DirectConnection 写入）；创建者接口 Bearer 鉴权；分片分配协议并发安全；`collect-rows.ts` 读取活跃 Hocuspocus 文档并回退 `.ydoc`；服务端跨片汇总；旧 v1 表单成为不可访问存档
+
+- [x] **选课生命周期**：`enroll.json` v2 系统记录持久化 `phase/startAt/startedAt/closedAt`（缺字段旧 v2 兼容为 `open`，新系统默认 `pending`）；新增创建者 `POST /api/enroll/systems/:id/{start,schedule,close}`，按系统队列原子持久化并广播；250ms 扫描到点自动开始（失败回滚下轮重试，服务关闭清理定时器）；`enroll`/`drop` 在未开始/已结束返回 `NOT_STARTED`/`CLOSED`，公开快照始终可查看课程、结束后可凭身份查看本人结果
+- [x] **统一短码与后台应用管理**：`/api/join/:code` 统一解析文档房间/收集表/选课系统；文档房间、收集表、选课系统分配短码时跨命名空间避让；`/admin` 列表纳入 `collectForms`/`enrollSystems` 摘要，并支持 `DELETE /api/admin/collect-forms/:id` 与 `DELETE /api/admin/enroll-systems/:id`；收集表删除经 Hocuspocus `dropDocument` 抑制延迟落盘、卸载文档并清理全部分片 `.ydoc`；选课系统删除清理 nonce/身份 token 并关闭对应 `/enroll-ws` 连接；新增创建者 `POST /api/enroll/systems/:id/delete`
 
 ## 4. 跨源部署支持（B 线相关）
 
@@ -221,3 +256,12 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - 2026-12-13 · 实现 `GET /api/info` 与多模式能力字段（full/backend/p2p/signaling）；`/api/info`、`/api/health` 在仅信令模式也保留 · feature
 - 2026-12-15 · [契约变更] 本地 CA + 自动续签：`ensureTlsMaterial` 首次创建 CA/服务器证书，启动或运行期间检测 SAN/有效期，换 IP 自动重签并热替换 TLS 上下文；外部证书不覆盖；启动检测 CA 信任状态并提示各平台导入命令；密钥改为异步生成，Windows 原子替换有限重试；便携版证书目录通过 `COLANWRITE_CERT_DIR` 独立为 `certs/`。`/api/lan-addresses` 新增 `entries: { address, name }[]`（保留 `addresses`）。新增测试覆盖外部证书、不可写目录、多网卡排序去重与热替换。 · feature
 - 2026-12-15 · 启动输出为每个 IP 增加网卡识别名（`[以太网]` / `[Radmin VPN]` / `[Tailscale]`），`localIPv4Entries()` 供启动脚本、`/api/lan-addresses` 与邀请弹窗共用。 · feature
+- 2026-12-17 · Claude · [契约变更] 新增 F14/F15 服务端：`GET/POST /api/enroll`、`POST /api/enroll/drop`、`GET /enroll-ws` 升级路径（广播只读快照，页面上是 `/enroll` 避免冲突）；`GET/POST /api/forms`、`GET /api/forms/:id`、`GET /api/forms/:id/shards`、`POST /api/forms/:id/shards/next`、`GET /api/forms/:id/summary`。收集表分片文档 `collect-<短码>-shard-<n>` 纳入 Hocuspocus 受管命名空间（`mustExist`），不污染房间注册表/孤儿回收/在线人数。权限：名额与分片权威状态均为单实例；`forms.json` / `enroll.json` 均原子落盘失败回滚，接口 503。新增 9+2 条 F15、5+2 条 F14 服务端/API/WS 测试，全量 296 测试、typecheck 与无头 Edge 冒烟通过。 · feature
+
+- 2026-12-17 · Claude · [契约变更] F14/F15 隐私默认与多系统改造：停用全局 `/api/enroll`，新增 `/api/enroll/systems`、`/systems/:id/{public,identify,enroll,drop,admin,courses,courses/:cid/update,courses/:cid/remove}`；WS 改为 `/enroll-ws?system=<短码>` 按系统广播脱敏公开快照；`EnrollIdentityVerifier` 可经 `StackOptions.enrollIdentityVerifier` 注入，默认 `LocalPlaceholderIdentityVerifier`（provisional）。收集表创建返回一次性 `ownerToken`，公开接口仅 `/api/forms/:id/public` 与 `/responses`，其余 owner API 需 Bearer；`forms.json`/`enroll.json` 升级 v2 保存 `ownerHash` 摘要，旧 v1 成为隐藏存档；Hocuspocus 收集表口令改走 `ownerHash`，无凭证遗留哨兵拒绝。新增/重写 12 条 enroll 服务、4 条 enroll HTTP/WS、5 条客户端乐观合并测试，全量 303 测试、typecheck、`build:client` 与无头 Edge 新功能冒烟通过。
+
+- 2026-12-17 · Claude · [契约变更] 统一短码入房与后台应用管理：新增 `GET /api/join/:code`（房间/收集表/选课系统统一解析）；新增 `POST /api/enroll/systems/:id/delete`、`DELETE /api/admin/collect-forms/:id`、`DELETE /api/admin/enroll-systems/:id`；`GET /api/admin/rooms` 扩展 `collectForms`/`enrollSystems`/`stats.collectForms`/`stats.enrollSystems`；跨类型短码分配互相避让；收集表删除与提交共用队列并经 `dropDocument` 清理全部分片文档；选课系统删除清理 nonce/身份 token 并关闭 `/enroll-ws` 连接。新增 2 条服务端集成测试与 3 条客户端解析测试，全量 308 测试、typecheck、`build:client` 与无头 Edge 冒烟通过。
+
+- 2026-12-17 · Claude · [契约变更] 选课生命周期与定时/手动开始关闭：`EnrollSystem` 增加 `phase/startAt/startedAt/closedAt`；`GET /public` 始终返回课程，未开始/已结束返回 `system.phase`；`POST /enroll|drop` 新增业务失败 `NOT_STARTED`/`CLOSED`；新增 `POST /api/enroll/systems/:id/{start,schedule,close}`（创建者 Bearer）。`EnrollService` 250ms 扫描到点自动开始并广播/持久化，重启恢复；`enroll.json` 保持 v2 兼容旧记录（缺字段按 `open`）。学生端未开始/结束禁用操作并展示阶段横幅，结束后显示个人选课结果；管理后台增加状态卡片、手动开始、定时保存/取消、关闭确认。新增生命周期服务/API/客户端单测共 5 条，全量 313 测试、typecheck、`build:client` 与无头 Edge 生命周期冒烟通过。
+
+- 2026-12-17 · Claude · [契约变更] 学生标识正则规则、XLSX 导出与本地 MCP：`EnrollSystem` 增加 `studentIdPattern/studentIdHint`（整串匹配、≤120/80 字符、旧数据默认回退、`setStudentIdRule` 仅在变化时持久化/广播），`identify` 与 verifier 返回学号校验规则、`drop` 不重验新规则以保留旧名单退课；新增 `POST /api/enroll/systems/:id/identity-config` 与 `GET .../export.xlsx`（选课/收集表）owner 鉴权，`shared/src/xlsx.ts` 零依赖 STORED ZIP+OOXML 生成器与 `server/src/excel-export.ts`；新增 `packages/mcp` 零依赖 stdio JSON-RPC 服务（`npm run mcp`，支持 CA、owner 映射、导出落盘）。新增规则/导出/MCP 测试，全量 326 测试、typecheck、`build:client` 通过；文档见 `docs/decisions.md` ADR-017、`docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md`。

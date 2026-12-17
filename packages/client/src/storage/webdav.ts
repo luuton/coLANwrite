@@ -79,13 +79,7 @@ function currentOrigin(origin?: string): string {
 
 /** 跨域/网络失败的通用提示。浏览器里两者表现相同，必须一起说明。 */
 export function corsHint(origin?: string): string {
-  return [
-    '浏览器无法区分「网络不通」和「被 CORS 拦截」，两者都会显示为连接失败。',
-    '请确认地址可访问，并让 WebDAV 服务允许跨域：',
-    `Access-Control-Allow-Origin: ${currentOrigin(origin)}；`,
-    'Access-Control-Allow-Methods: PUT, GET, OPTIONS；',
-    'Access-Control-Allow-Headers: Authorization, Content-Type。',
-  ].join(' ')
+  return `请确认地址可以访问，并确认该 WebDAV 服务允许 ${currentOrigin(origin)} 跨域访问。`
 }
 
 function splitPathTemplate(raw: string): { segments: string[]; directory: boolean } {
@@ -139,7 +133,7 @@ export function normalizeWebDavConfig(
   if (options.isSecurePage && base.protocol === 'http:') {
     throw new WebDavError(
       'config',
-      '当前页面是 HTTPS，浏览器会拦截到 http:// 的 WebDAV 请求；请填写 https:// 地址，或在本机 http 页面测试。',
+      '当前页面是 HTTPS，只能填写 https:// 的 WebDAV 地址。',
     )
   }
 
@@ -259,12 +253,12 @@ export function saveWebDavConfig(
 ): WebDavConfig {
   const config = normalizeWebDavConfig(input)
   if (!storage) {
-    throw new WebDavError('storage', '本机浏览器存储不可用，WebDAV 配置未保存（隐私模式或禁用了存储）。')
+    throw new WebDavError('storage', '浏览器本地存储不可用，WebDAV 设置未保存（可能是隐私模式或禁用了存储）。')
   }
   try {
     storage.setItem(WEBDAV_CONFIG_KEY, JSON.stringify(config))
   } catch {
-    throw new WebDavError('storage', '无法写入本机 localStorage，WebDAV 配置未保存（隐私模式或存储空间不足）。')
+    throw new WebDavError('storage', '无法保存设置，浏览器本地存储不可用或空间不足（可能是隐私模式）。')
   }
   return config
 }
@@ -274,7 +268,7 @@ export function clearWebDavConfig(storage: WebDavStorage | null = defaultStorage
   try {
     storage.removeItem(WEBDAV_CONFIG_KEY)
   } catch {
-    throw new WebDavError('storage', '无法清除本机保存的 WebDAV 配置。')
+    throw new WebDavError('storage', '无法清除当前浏览器保存的 WebDAV 设置。')
   }
 }
 
@@ -301,8 +295,8 @@ function responseError(res: Response, action: 'put' | 'get', origin?: string): W
     return new WebDavError(
       'auth',
       status === 401
-        ? 'WebDAV 认证失败（HTTP 401）：请检查用户名和密码/令牌。'
-        : 'WebDAV 拒绝访问（HTTP 403）：账号没有该目录的写入或读取权限。',
+        ? 'WebDAV 登录失败：请检查用户名和密码/令牌。'
+        : 'WebDAV 拒绝访问：账号没有该目录的写入或读取权限。',
       { status },
     )
   }
@@ -310,34 +304,34 @@ function responseError(res: Response, action: 'put' | 'get', origin?: string): W
     return new WebDavError(
       'not-found',
       action === 'get'
-        ? '远端备份文件不存在（HTTP 404），请先备份或检查目标路径。'
-        : '远端路径不存在（HTTP 404），请检查 WebDAV 地址与目标路径。',
+        ? '找不到备份文件，请先备份或检查目标路径。'
+        : '远端路径不存在，请检查 WebDAV 地址与目标路径。',
       { status },
     )
   }
   if (status === 409) {
     return new WebDavError(
       'conflict',
-      '远端父目录不存在或路径冲突（HTTP 409），请先在 WebDAV 中创建目录，或修改目标路径。',
+      '远端文件夹不存在或路径冲突，请先在 WebDAV 中创建文件夹，或修改目标路径。',
       { status },
     )
   }
   if (status === 405) {
     return new WebDavError(
       'method',
-      'WebDAV 服务不允许该请求方法（HTTP 405），请确认填写的是支持 PUT/GET 的 WebDAV 目录。',
+      'WebDAV 服务不允许该操作，请确认填写的是支持写入的 WebDAV 文件夹。',
       { status },
     )
   }
   if (status === 413) {
-    return new WebDavError('http', '备份文件过大，WebDAV 服务拒绝接收（HTTP 413）。', { status })
+    return new WebDavError('http', '备份文件过大，WebDAV 服务拒绝接收。', { status })
   }
   if (status === 423) {
-    return new WebDavError('http', '远端文件被锁定（HTTP 423），请稍后重试。', { status })
+    return new WebDavError('http', '远端文件被锁定，请稍后重试。', { status })
   }
   return new WebDavError(
     'http',
-    `WebDAV 请求失败（HTTP ${status}${res.statusText ? ` ${res.statusText}` : ''}）。`,
+    `WebDAV 请求失败${res.statusText ? '：' + res.statusText : ''}，请检查服务状态。`,
     { status },
   )
 }
@@ -519,7 +513,7 @@ export async function restoreDocument(options: RestoreOptions): Promise<RestoreR
   }
   const bytes = new Uint8Array(buffer)
   if (bytes.byteLength === 0) {
-    throw new WebDavError('invalid-payload', '远端备份文件为空或不是有效的 Yjs 快照，未修改当前文档。')
+    throw new WebDavError('invalid-payload', '远端备份文件为空或已损坏，当前文档未修改。')
   }
 
   let probe: Y.Doc | null = null
@@ -527,7 +521,7 @@ export async function restoreDocument(options: RestoreOptions): Promise<RestoreR
     probe = new Y.Doc()
     Y.applyUpdate(probe, bytes, 'probe')
   } catch {
-    throw new WebDavError('invalid-payload', '远端备份文件不是有效的 Yjs 快照，未修改当前文档。')
+    throw new WebDavError('invalid-payload', '远端备份文件已损坏，当前文档未修改。')
   } finally {
     probe?.destroy()
   }

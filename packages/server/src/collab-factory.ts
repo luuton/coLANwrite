@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
+import type { CollectRowData } from '@colanwrite/shared/collect'
 import { authThrottle } from './authThrottle.ts'
 import { logger } from './logger.ts'
 import { ipFromForwarded } from './request.ts'
@@ -27,7 +28,7 @@ const require = createRequire(import.meta.url)
 // 否则会出现两个 Y.Doc 类（见下方注释）
 const { Server } = require('@hocuspocus/server') as typeof import('@hocuspocus/server')
 const Y = require('yjs') as typeof import('yjs')
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
 
@@ -59,6 +60,11 @@ export interface CollabOptions {
    * 可防止攻击者用随机短码堆积空文档。
    */
   allowUnknownRoom?: boolean
+  /**
+   * 受管文档命名空间（如 collect-*）：必须由服务端登记后才允许连接，
+   * 不受 allowUnknownRoom 的匿名放行影响。
+   */
+  mustExist?: (documentName: string) => boolean
 }
 
 /**
@@ -73,6 +79,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
 
   const fileOf = (name: string): string =>
     join(DATA_DIR, `${encodeURIComponent(name)}.ydoc`)
+  // 管理端彻底删除应用文档后，禁止延迟落盘把旧内容重新写回磁盘
+  const suppressedStores = new Set<string>()
 
   const instance = new Server({
     port: opts.internalPort ?? 0,
@@ -96,6 +104,7 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     },
 
     async onStoreDocument({ documentName, document }) {
+      if (suppressedStores.has(documentName)) return
       if (!persist) return
       const file = fileOf(documentName)
       try {
@@ -162,7 +171,12 @@ export async function createCollaboration(opts: CollabOptions = {}) {
 
       // 1) 房间必须已存在（除非显式允许匿名建房）
       const allowUnknown = opts.allowUnknownRoom ?? true
-      if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
+      if (opts.mustExist?.(documentName)) {
+        if (!opts.roomExists || !opts.roomExists(documentName)) {
+          authLog.warn('denied', { room: documentName, ip, reason: 'document-not-registered' })
+          throw new Error('房间不存在')
+        }
+      } else if (!allowUnknown && opts.roomExists && !opts.roomExists(documentName)) {
         authLog.warn('denied', { room: documentName, ip, reason: 'room-not-found' })
         throw new Error('房间不存在')
       }
@@ -225,6 +239,33 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     connectionCount(documentName: string): number {
       return instance.hocuspocus.documents.get(documentName)?.getConnectionsCount() ?? 0
     },
+    /** 供收集表汇总读取活跃文档（未加载时返回 undefined，由调用方回退磁盘） */
+    activeDocument(documentName: string): InstanceType<typeof Y.Doc> | undefined {
+      return instance.hocuspocus.documents.get(documentName)
+    },
+
+    /** 供收集表填写者 HTTP 提交写入：经 DirectConnection 追加一行并广播/落盘 */
+    async appendCollectRow(documentName: string, row: CollectRowData): Promise<void> {
+      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
+      try {
+        await connection.transact((document: unknown) => {
+          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
+          const rows = doc.getArray('rows')
+          const rowMap = new Y.Map<unknown>()
+          rows.push([rowMap])
+          rowMap.set('_id', row.id)
+          rowMap.set('_createdAt', row.createdAt)
+          rowMap.set('_author', row.author)
+          rowMap.set('_deleted', false)
+          for (const [key, value] of Object.entries(row.cells)) {
+            if (value === null || value === undefined) continue
+            rowMap.set(key, value)
+          }
+        })
+      } finally {
+        await connection.disconnect()
+      }
+    },
 
     /**
      * 断开某房间的全部在线连接。
@@ -235,6 +276,45 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      * 这里逐个调用 connection.close()，客户端会收到断开事件并停止同步。
      * 返回被断开的连接数，便于调用方记录日志或返回给管理界面。
      */
+    /**
+     * 管理端删除应用/分片文档：断开连接、抑制延迟落盘、卸载内存文档并清理 .ydoc。
+     * 返回是否删除了磁盘文件；用于收集表删除时清理所有分片。
+     */
+    async dropDocument(documentName: string): Promise<boolean> {
+      suppressedStores.add(documentName)
+      let fileRemoved = false
+      const hp = instance.hocuspocus
+      try {
+        hp.closeConnections(documentName)
+        // 给关闭连接事件一点时间移出文档，再立即执行待落盘任务（会被抑制跳过）
+        for (let i = 0; i < 20; i++) {
+          const doc = hp.documents.get(documentName)
+          if (!doc || doc.getConnectionsCount() === 0) break
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        hp.flushPendingStores()
+        for (let i = 0; i < 50; i++) {
+          const doc = hp.documents.get(documentName)
+          if (!doc) break
+          if (hp.shouldUnloadDocument(doc)) await hp.unloadDocument(doc)
+          else await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+      } finally {
+        const file = fileOf(documentName)
+        try {
+          unlinkSync(file)
+          fileRemoved = true
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+            log.warn('document-remove-failed', { room: documentName, error: e })
+          }
+        }
+        // 确认文档已卸载后再解除抑制，避免复用同一短码时误伤新文档
+        if (!hp.documents.has(documentName)) suppressedStores.delete(documentName)
+      }
+      return fileRemoved
+    },
+
     disconnectRoom(documentName: string): number {
       const doc = instance.hocuspocus.documents.get(documentName)
       if (!doc) return 0

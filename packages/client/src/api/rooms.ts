@@ -149,6 +149,30 @@ export interface AdminStats {
   active: number
   closed: number
   users: number
+  collectForms: number
+  enrollSystems: number
+}
+
+export interface AdminCollectForm {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  shardCount: number
+  columnCount: number
+  hasOwner: boolean
+  diskBytes: number
+}
+
+export interface AdminEnrollSystem {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  stateVersion: number
+  courseCount: number
+  enrolledCount: number
+  hasOwner: boolean
 }
 
 export interface AdminRuntime {
@@ -162,6 +186,8 @@ export interface AdminRuntime {
 
 export interface AdminData {
   rooms: AdminRoom[]
+  collectForms: AdminCollectForm[]
+  enrollSystems: AdminEnrollSystem[]
   stats: AdminStats
   runtime: AdminRuntime
 }
@@ -208,6 +234,28 @@ export async function adminRemoveRoom(code: string, token: string): Promise<void
   }
 }
 
+async function adminDelete(path: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}${path}`, {
+    method: 'DELETE',
+    headers: adminHeaders(token),
+  })
+  if (!res.ok) {
+    let detail = `${res.status}`
+    try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
+    throw new Error(detail)
+  }
+}
+
+/** 管理端删除收集表（同时清理全部分片文档与填写数据） */
+export async function adminRemoveCollectForm(id: string, token: string): Promise<void> {
+  await adminDelete(`/api/admin/collect-forms/${encodeURIComponent(id)}`, token)
+}
+
+/** 管理端删除选课系统（清理课程、名单与名额状态） */
+export async function adminRemoveEnrollSystem(id: string, token: string): Promise<void> {
+  await adminDelete(`/api/admin/enroll-systems/${encodeURIComponent(id)}`, token)
+}
+
 /** 管理令牌本地读写：仅方便本机使用，不写入任何服务端 */
 export function loadAdminToken(): string {
   try { return localStorage.getItem(ADMIN_TOKEN_KEY) ?? '' } catch { return '' }
@@ -235,4 +283,46 @@ export async function adminRenameRoom(code: string, title: string, token: string
     headers: { Authorization: `Bearer ${token}` },
     body: JSON.stringify({ title }),
   })
+}
+
+export type JoinResolution =
+  | { kind: 'room'; code: string; title: string; hasPassword: boolean; closed: boolean }
+  | { kind: 'collect'; code: string; title: string }
+  | { kind: 'enroll'; code: string; title: string }
+  | { kind: 'missing' }
+  | { kind: 'unavailable' }
+
+/**
+ * 统一短码入房预检：服务端按同一命名空间解析文档房间、收集表或选课系统。
+ * 找不到返回 missing；网络/超时/非预期状态返回 unavailable，允许后续离线回退。
+ */
+export async function resolveJoinCode(code: string): Promise<JoinResolution> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
+  try {
+    const res = await fetch(`${apiBase()}/api/join/${encodeURIComponent(code)}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+    if (res.ok) {
+      const data = await res.json() as Record<string, unknown>
+      if (typeof data.code !== 'string' || typeof data.title !== 'string') return { kind: 'unavailable' }
+      if (data.kind === 'room') {
+        return {
+          kind: 'room', code: data.code, title: data.title,
+          hasPassword: data.hasPassword === true, closed: data.closed === true,
+        }
+      }
+      if (data.kind === 'collect' || data.kind === 'enroll') {
+        return { kind: data.kind, code: data.code, title: data.title }
+      }
+      return { kind: 'unavailable' }
+    }
+    if (res.status === 404 || res.status === 400) return { kind: 'missing' }
+    return { kind: 'unavailable' }
+  } catch {
+    return { kind: 'unavailable' }
+  } finally {
+    clearTimeout(timer)
+  }
 }

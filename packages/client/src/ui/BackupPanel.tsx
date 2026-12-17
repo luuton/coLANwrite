@@ -110,7 +110,7 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
   const openSettings = async (): Promise<void> => {
     await dialog.custom({
       title: '云备份设置',
-      description: '填写你自己的 WebDAV 目录。用户名和密码/令牌只保存在本机浏览器，不会发往 coLANwrite 服务端。',
+      description: '填写你自己的 WebDAV 目录。用户名和密码/令牌只保存在当前浏览器，不会发送给 coLANwrite 服务。',
       render: ({ close }) => (
         <WebDavForm
           initial={config}
@@ -151,9 +151,9 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
         pageOrigin: location.origin,
       })
       if (op !== opRef.current) return
-      const extra = result.jsonBytes !== null ? `，含 JSON 副本 ${formatBytes(result.jsonBytes)}` : ''
-      setNote(`已备份 ${result.relativePath}（${formatBytes(result.bytes)}${extra}，耗时 ${Math.round(result.elapsedMs)} ms）`)
-      if (result.jsonError) setWarning(`主备份已上传，但 JSON 副本失败：${result.jsonError}`)
+      const extra = result.jsonBytes !== null ? `，另含可读副本 ${formatBytes(result.jsonBytes)}` : ''
+      setNote(`已备份到 ${result.relativePath}（${formatBytes(result.bytes)}${extra}）`)
+      if (result.jsonError) setWarning(`主备份已上传，但可读副本保存失败：${result.jsonError}`)
     } catch (cause) {
       if (op === opRef.current) setError(errorMessage(cause, '备份失败'))
     } finally {
@@ -168,8 +168,8 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
     const ok = await dialog.confirm({
       title: '从云端恢复？',
       description: [
-        `将从 ${endpointLabel(config)} 的 ${current.relativePath} 拉取快照并合并到当前文档。`,
-        '这是 CRDT 合并：不会删除本地已有内容，合并结果会同步给所有在线成员。',
+        `将读取 ${endpointLabel(config)} 的 ${current.relativePath}，并合并到当前文档。`,
+        '恢复不会删除本地已有内容，合并结果会同步给所有在线成员。',
       ].join('\n'),
       confirmText: '恢复并合并',
     })
@@ -188,7 +188,7 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
         pageOrigin: location.origin,
       })
       if (op !== opRef.current) return
-      setNote(`已合并云端快照 ${result.relativePath}（${formatBytes(result.bytes)}，耗时 ${Math.round(result.elapsedMs)} ms）`)
+      setNote(`已从云端恢复并合并 ${result.relativePath}（${formatBytes(result.bytes)}）`)
     } catch (cause) {
       if (op === opRef.current) setError(errorMessage(cause, '恢复失败'))
     } finally {
@@ -226,8 +226,8 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
           </p>
           <p className="metric-note">
             {config.username || config.password
-              ? `Basic 凭据（${config.username || '空用户名'}）已保存在本机`
-              : '未填写凭据（匿名访问）'}
+              ? `已保存账号（${config.username || '空用户名'}）`
+              : '未填写账号（匿名访问）'}
           </p>
         </>
       ) : (
@@ -250,10 +250,10 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
           disabled={blocked || restoreBlocked}
           onClick={() => void handleRestore()}
           title={isReadOnly
-            ? '观察者不能把远端内容合并进文档'
+            ? '观察者不能恢复云端内容'
             : replaying
               ? '历史回放期间不能恢复，请先收起回放面板'
-              : !config ? '先设置 WebDAV' : !ready ? '文档尚未就绪' : '读取远端快照并合并到当前文档'}
+              : !config ? '先设置 WebDAV' : !ready ? '文档尚未就绪' : '读取云端备份并合并到当前文档'}
         >
           {busy === 'restore' ? '恢复中…' : '从云端恢复'}
         </button>
@@ -263,8 +263,8 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
       {warning && <p className="backup-warning" role="alert">{warning}</p>}
       {error && <p className="field-error" role="alert">{error}</p>}
       <p className="export-hint">
-        浏览器直接传到你的 WebDAV，凭据只保存在本机浏览器。恢复采用 CRDT 合并，不覆盖本地已有内容；
-        WebDAV 需开启 CORS。观察者可以备份，不能恢复。
+        浏览器直接连接你的 WebDAV，账号只保存在当前浏览器。恢复会把云端内容合并到当前文档，不会删除已有内容。
+        观察者可以备份，不能恢复。
       </p>
     </section>
   )
@@ -393,7 +393,7 @@ function WebDavForm({ initial, room, onCancel, onSaved, onCleared }: WebDavFormP
           checked={alsoJson}
           onChange={(event) => { setAlsoJson(event.target.checked); setError(null) }}
         />
-        <span>同时保存可读 JSON 副本（便于在网盘中直接查看，恢复仍使用 .yjs）</span>
+        <span>同时保存一份可读副本（便于在网盘中直接查看）</span>
       </label>
 
       {insecure && (
@@ -403,8 +403,8 @@ function WebDavForm({ initial, room, onCancel, onSaved, onCleared }: WebDavFormP
       )}
       {error && <p className="field-error" role="alert">{error}</p>}
       <p className="metric-note backup-cors-note">
-        需要 WebDAV 开启 CORS：允许 Methods: PUT, GET, OPTIONS；Headers: Authorization, Content-Type。
-        地址为 HTTPS 页面时只能连接 https://（浏览器会拦截 http://）。
+        需要 WebDAV 服务允许当前页面跨域访问（支持 PUT、GET、OPTIONS 请求及 Authorization、Content-Type 请求头）。
+        当前页面为 HTTPS 时只能连接 https:// 地址。
       </p>
 
       <div className="dialog-actions backup-form-actions">

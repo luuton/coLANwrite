@@ -90,7 +90,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
         <span>{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</span>
         {readOnly && <span className="readonly-chip">观察者</span>}
       </div>
-      {loading && <p className="dialog-desc">正在读取本机局域网地址…</p>}
+      {loading && <p className="dialog-desc">正在获取局域网地址…</p>}
       {qr.src && <img className="invite-qr" src={qr.src} alt="加入房间二维码" />}
       {qr.error && (
         <p className="field-error" role="alert">二维码生成失败，请复制下方链接发送给对方。</p>
@@ -108,7 +108,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
               ))}
             </select>
           ) : (
-            <input className="dialog-input" placeholder="填写服务终端显示的 IPv4 地址"
+            <input className="dialog-input" placeholder="填写服务启动时显示的局域网地址"
               value={address} onChange={e => { setAddress(e.target.value); setFeedback('') }} />
           )}
         </label>
@@ -126,7 +126,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
           )}
           {observeOnly && <p className="dialog-desc">链接默认以只读模式打开。对方仍可用短码自行选择身份。</p>}
           {missing.includes(address) && (
-            <p className="field-error" role="alert">本机证书未覆盖此地址。请换用同网段的有效地址，或确认服务端证书目录可写并重启服务自动更新证书。</p>
+            <p className="field-error" role="alert">这个地址尚未配置安全证书，请换用其他局域网地址，或重启服务后再试。</p>
           )}
           <p className="dialog-desc">
             {needAddress ? '选择与对方同一网络的地址，再扫码加入。' : '扫码或打开链接加入。'}

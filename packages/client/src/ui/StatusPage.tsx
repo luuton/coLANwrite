@@ -20,9 +20,9 @@ const IDLE: ProbeResult = { state: "idle", detail: "待检测" }
 const RUNNING = (detail: string): ProbeResult => ({ state: "running", detail })
 
 const SOURCE_TEXT: Record<string, string> = {
-  query: "链接参数 ?server=",
-  stored: "本机保存",
-  "same-origin": "与页面同源",
+  query: "来自邀请链接",
+  stored: "已保存",
+  "same-origin": "与当前页面相同",
 }
 
 function stateText(state: ProbeState): string {
@@ -49,11 +49,11 @@ async function probeInfo(origin: string): Promise<InfoProbe> {
     const res = await fetch(origin + "/api/info", { cache: "no-store", signal: controller.signal })
     const ms = Math.round(performance.now() - start)
     if (!res.ok) {
-      return { result: { state: "warn", detail: "旧服务端没有能力声明", ms }, info: null }
+      return { result: { state: "warn", detail: "未提供详细服务信息（可能是旧版本）", ms }, info: null }
     }
     const info = await res.json().catch(() => null) as ServiceInfo | null
     if (!info || info.service !== "colanwrite" || typeof info.capabilities !== "object") {
-      return { result: { state: "warn", detail: "能力声明格式不正确", ms }, info: null }
+      return { result: { state: "warn", detail: "服务信息格式异常", ms }, info: null }
     }
     return {
       result: {
@@ -67,7 +67,7 @@ async function probeInfo(origin: string): Promise<InfoProbe> {
     return {
       result: {
         state: "warn",
-        detail: "无法读取能力声明",
+        detail: "无法读取服务信息",
         ms: Math.round(performance.now() - start),
         error: error instanceof Error ? error.message : String(error),
       },
@@ -86,20 +86,20 @@ async function probeApi(origin: string): Promise<ProbeResult> {
     const res = await fetch(origin + "/api/health", { cache: "no-store", signal: controller.signal })
     const ms = Math.round(performance.now() - start)
     if (!res.ok) {
-      return { state: "fail", detail: "HTTP " + res.status, ms, error: "HTTP " + res.status }
+      return { state: "fail", detail: "服务返回异常", ms, error: "HTTP " + res.status }
     }
     const body = await res.json().catch(() => null) as { ok?: unknown } | null
-    if (body && body.ok === true) return { state: "ok", detail: "接口可达", ms }
+    if (body && body.ok === true) return { state: "ok", detail: "服务连接正常", ms }
     return {
       state: "warn",
-      detail: "返回内容不是预期格式，可能不是协同服务",
+      detail: "返回内容不是预期格式",
       ms,
       error: "unexpected-body",
     }
   } catch (error) {
     return {
       state: "fail",
-      detail: "无法访问（超时、证书或跨域限制）",
+      detail: "无法访问（连接超时、证书未信任或网络受限）",
       ms: Math.round(performance.now() - start),
       error: error instanceof Error ? error.message : String(error),
     }
@@ -130,13 +130,13 @@ function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> 
     try {
       socket = new WebSocket(url)
     } catch (error) {
-      finish("fail", "无法创建 WebSocket", error instanceof Error ? error.message : String(error))
+      finish("fail", "无法建立连接", error instanceof Error ? error.message : String(error))
       return
     }
 
     socket.onopen = () => {
       if (!expectPong) {
-        finish("ok", "WebSocket 已建立")
+        finish("ok", "协同连接已建立")
         return
       }
       try {
@@ -148,11 +148,11 @@ function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> 
 
     socket.onmessage = (event) => {
       if (expectPong && String(event.data).includes("pong")) {
-        finish("ok", "信令已连通（ping/pong）")
+        finish("ok", "连接服务正常")
       }
     }
 
-    socket.onerror = () => finish("fail", "连接失败（证书、端口或路径）", "websocket-error")
+    socket.onerror = () => finish("fail", "连接失败（请检查证书、端口与地址）", "websocket-error")
     socket.onclose = (event) => finish(
       "fail",
       "连接被关闭",
@@ -169,7 +169,7 @@ interface IceProbe {
 function probeIce(): Promise<IceProbe> {
   if (typeof RTCPeerConnection === "undefined") {
     return Promise.resolve({
-      result: { state: "fail", detail: "浏览器不支持 WebRTC" },
+      result: { state: "fail", detail: "浏览器不支持 P2P 直连" },
       candidates: [],
     })
   }
@@ -190,13 +190,13 @@ function probeIce(): Promise<IceProbe> {
       let result: ProbeResult
 
       if (summary.total === 0) {
-        result = { state: "fail", detail: "没有收集到候选地址" }
+        result = { state: "fail", detail: "没有找到可用的连接地址" }
       } else if (summary.lan.length > 0) {
-        result = { state: "ok", detail: "发现 " + summary.lan.length + " 个可用局域网地址" }
+        result = { state: "ok", detail: "找到 " + summary.lan.length + " 个可用局域网地址" }
       } else if (summary.mdns > 0) {
-        result = { state: "warn", detail: "候选地址被 mDNS 混淆为 .local，跨设备可能无法直连" }
+        result = { state: "warn", detail: "部分局域网地址被浏览器隐藏，跨设备可能无法直连" }
       } else {
-        result = { state: "warn", detail: "仅收集到 " + summary.total + " 个候选，未见局域网地址" }
+        result = { state: "warn", detail: "仅找到 " + summary.total + " 个连接地址，未找到局域网地址" }
       }
 
       resolve({
@@ -268,7 +268,7 @@ export function StatusPage() {
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) {
-      setSw({ state: "warn", detail: "浏览器不支持 Service Worker" })
+      setSw({ state: "warn", detail: "浏览器不支持离线缓存" })
       return
     }
     let alive = true
@@ -276,11 +276,11 @@ export function StatusPage() {
       .then((reg) => {
         if (!alive) return
         setSw(reg && reg.active
-          ? { state: "ok", detail: "页面壳已缓存，可离线打开" }
-          : { state: "warn", detail: "尚未注册（首次访问、非 HTTPS 或证书未信任）" })
+          ? { state: "ok", detail: "离线缓存已启用" }
+          : { state: "warn", detail: "尚未启用（首次访问或连接不安全）" })
       })
       .catch(() => {
-        if (alive) setSw({ state: "warn", detail: "读取注册状态失败" })
+        if (alive) setSw({ state: "warn", detail: "读取离线缓存状态失败" })
       })
     return () => { alive = false }
   }, [])
@@ -310,7 +310,7 @@ export function StatusPage() {
     setApi(RUNNING("检测中…"))
     setCollab(RUNNING("检测中…"))
     setSignaling(RUNNING("检测中…"))
-    setIce(RUNNING("收集候选地址…"))
+    setIce(RUNNING("检查本地网络地址…"))
     setCandidates([])
     setServiceInfo(null)
 
@@ -323,16 +323,16 @@ export function StatusPage() {
 
     const target = resolveBackend()
     if (!target) {
-      add("服务端地址无法解析")
-      setApi({ state: "fail", detail: "服务端地址不合法" })
-      setCollab({ state: "fail", detail: "无法确定服务端" })
-      setSignaling({ state: "fail", detail: "无法确定服务端" })
+      add("服务地址无法解析")
+      setApi({ state: "fail", detail: "服务地址不合法" })
+      setCollab({ state: "fail", detail: "无法确定服务地址" })
+      setSignaling({ state: "fail", detail: "无法确定服务地址" })
     } else {
-      add("服务端 " + target.origin + "（" + (SOURCE_TEXT[target.source] ?? target.source) + "）")
+      add("服务 " + target.origin + "（" + (SOURCE_TEXT[target.source] ?? target.source) + "）")
       const infoProbe = await probeInfo(target.origin)
       if (!alive()) return
       setServiceInfo(infoProbe.info)
-      add("能力声明: " + infoProbe.result.detail +
+      add("服务信息: " + infoProbe.result.detail +
         (infoProbe.result.error ? " · " + infoProbe.result.error : ""))
       const collabAllowed = collabEnabled(infoProbe.info)
       const signalingAllowed = signalingEnabled(infoProbe.info)
@@ -340,22 +340,22 @@ export function StatusPage() {
         probeApi(target.origin),
         collabAllowed
           ? probeWebSocket(target.wsOrigin + "/collab", false)
-          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前后端不提供协同服务（仅信令）" }),
+          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前服务仅支持 P2P 直连" }),
         signalingAllowed
           ? probeWebSocket(target.wsOrigin + "/signaling", true)
-          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前后端不提供信令" }),
+          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前服务未提供 P2P 连接服务" }),
       ])
       if (!alive()) return
       setApi(apiResult)
       setCollab(collabResult)
       setSignaling(signalingResult)
-      add("API /api/health: " + stateText(apiResult.state) + " · " + apiResult.detail +
+      add("服务接口: " + stateText(apiResult.state) + " · " + apiResult.detail +
         (apiResult.ms === undefined ? "" : " · " + apiResult.ms + " ms") +
         (apiResult.error ? " · " + apiResult.error : ""))
-      add("协同 /collab: " + stateText(collabResult.state) + " · " + collabResult.detail +
+      add("协同连接: " + stateText(collabResult.state) + " · " + collabResult.detail +
         (collabResult.ms === undefined ? "" : " · " + collabResult.ms + " ms") +
         (collabResult.error ? " · " + collabResult.error : ""))
-      add("信令 /signaling: " + stateText(signalingResult.state) + " · " + signalingResult.detail +
+      add("连接服务: " + stateText(signalingResult.state) + " · " + signalingResult.detail +
         (signalingResult.ms === undefined ? "" : " · " + signalingResult.ms + " ms") +
         (signalingResult.error ? " · " + signalingResult.error : ""))
     }
@@ -364,10 +364,7 @@ export function StatusPage() {
     if (!alive()) return
     setIce(iceResult.result)
     setCandidates(iceResult.candidates)
-    const iceSummary = summarizeCandidates(iceResult.candidates)
-    add("ICE 候选: " + stateText(iceResult.result.state) + " · " + iceResult.result.detail +
-      " · host " + iceSummary.host + " / srflx " + iceSummary.srflx +
-      " / relay " + iceSummary.relay + " / mDNS " + iceSummary.mdns +
+    add("网络地址: " + stateText(iceResult.result.state) + " · " + iceResult.result.detail +
       (iceResult.result.error ? " · " + iceResult.result.error : ""))
     add("检测完成")
     setRunning(false)
@@ -376,12 +373,12 @@ export function StatusPage() {
   useEffect(() => { void runAll() }, [runAll])
 
   const secure: ProbeResult = window.isSecureContext
-    ? { state: "ok", detail: "HTTPS / localhost，可注册 Service Worker" }
-    : { state: "warn", detail: "非 HTTPS：Service Worker、剪贴板不可用；WebRTC 数据仍可用" }
+    ? { state: "ok", detail: "当前使用安全连接，可启用离线缓存" }
+    : { state: "warn", detail: "当前不是安全连接：离线缓存和剪贴板可能不可用，P2P 仍可使用" }
 
   const rtc: ProbeResult = typeof RTCPeerConnection !== "undefined"
-    ? { state: "ok", detail: "支持 WebRTC" }
-    : { state: "fail", detail: "不支持 WebRTC，无法使用 P2P 模式" }
+    ? { state: "ok", detail: "支持 P2P 直连" }
+    : { state: "fail", detail: "不支持 P2P 直连，无法使用 P2P 模式" }
 
   const idb: ProbeResult = "indexedDB" in window
     ? { state: "ok", detail: "可用，离线内容可保存在本机" }
@@ -389,11 +386,11 @@ export function StatusPage() {
 
   const clipboard: ProbeResult = typeof navigator.clipboard !== "undefined" && window.isSecureContext
     ? { state: "ok", detail: "可用" }
-    : { state: "warn", detail: "不可用（需要 HTTPS 与浏览器授权）" }
+    : { state: "warn", detail: "不可用（需要安全连接与浏览器授权）" }
 
   const onlineResult: ProbeResult = online
-    ? { state: "ok", detail: "浏览器认为当前在线" }
-    : { state: "warn", detail: "浏览器认为当前离线，恢复网络后会自动合并" }
+    ? { state: "ok", detail: "当前在线" }
+    : { state: "warn", detail: "当前离线，恢复网络后会自动合并" }
 
   const results = [secure, rtc, sw, idb, api, collab, signaling, ice]
   const failCount = results.filter((r) => r.state === "fail").length
@@ -406,7 +403,7 @@ export function StatusPage() {
       ? { state: "fail", title: "发现 " + failCount + " 项失败", detail: "按下方提示逐项排查，也可以复制报告反馈。" }
       : warnCount > 0
         ? { state: "warn", title: "有 " + warnCount + " 项需要注意", detail: "基础连接可用，但部分能力受限。" }
-        : { state: "ok", title: "连接正常", detail: "页面、服务端、协同与 P2P 能力均未发现明显问题。" }
+        : { state: "ok", title: "连接正常", detail: "页面、服务与 P2P 连接均未发现明显问题。" }
 
   const params = new URLSearchParams(location.search)
   const modeParam = params.get("mode")
@@ -418,59 +415,58 @@ export function StatusPage() {
 
   const tips: string[] = []
   if (!window.isSecureContext) {
-    tips.push("使用 HTTPS 或 localhost 打开，否则 Service Worker、剪贴板和部分能力不可用。")
+    tips.push("请使用安全连接（HTTPS）打开，否则离线缓存、剪贴板和部分功能不可用。")
   }
   if (api.state === "fail") {
-    tips.push("先在主机本机打开 /api/health；本机能通而其他设备不通时，检查地址、端口、证书与防火墙。")
+    tips.push("请先确认主机上的服务可以访问；本机能访问而其他设备不行时，检查地址、端口、证书与防火墙。")
   }
   if (api.state === "ok" && collab.state === "fail") {
-    tips.push("接口可达但协同通道失败：确认主机运行的是完整服务，而不是只提供静态页面。")
+    tips.push("服务可访问但协同连接失败：请确认主机运行的是完整服务，而不是只提供静态页面。")
   }
   if (api.state === "fail" && backend && backend.source !== "same-origin") {
-    tips.push("跨源后端若使用自签名证书，浏览器不会为后台请求弹证书页：先在「服务端」设置里打开一次后端地址并接受证书，或给后端配置受信任证书。")
+    tips.push("如果服务使用自签名证书，请先在「服务」设置里打开服务地址并信任证书，或由管理员配置受信任证书。")
   }
   if (signaling.state === "fail") {
-    tips.push("P2P 依赖信令服务；只使用服务器模式时可以忽略这一项。")
+    tips.push("P2P 直连需要连接服务；只使用服务器模式时可以忽略这一项。")
   }
   if (summary.mdns > 0) {
-    tips.push("浏览器隐藏了本地 IP（.local）：用项目自带的 open:p2p 启动参数打开浏览器，或改用服务器模式。")
+    tips.push("浏览器隐藏了部分局域网地址，跨设备可能无法直连：可改用服务器模式或更换浏览器。")
   }
   if (backend && backend.source !== "same-origin") {
-    tips.push("当前服务端不是页面同源地址，请确认它就是你要连接的那台主机。")
+    tips.push("当前服务地址与页面地址不同，请确认它就是你要连接的主机。")
   }
   if (tips.length === 0 && !runningAny) {
-    tips.push("未发现明显问题。若仍未同步，查看使用指南的「显示已同步，但看不到对方的内容」。")
+    tips.push("未发现明显问题。若仍未同步，查看使用指南的常见问题。")
   }
 
   const report = [
     "coLANwrite 连接诊断",
     "时间: " + (checkedAt ? new Date(checkedAt).toLocaleString() : "未检测"),
     "页面: " + location.href,
-    "后端: " + (backend ? backend.origin + "（来源：" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" : "无法解析"),
+    "服务: " + (backend ? backend.origin + "（来源：" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" : "无法解析"),
     "模式: " + (mode === "p2p" ? "P2P 直连" : "服务器模式") + (room ? "，房间 " + room : ""),
     "",
-    "服务能力: " + (serviceInfo
+    "服务信息: " + (serviceInfo
       ? serviceInfo.service + " v" + serviceInfo.version + " · " + serviceInfo.mode +
         " · collab=" + String(serviceInfo.capabilities.collab) +
         " signaling=" + String(serviceInfo.capabilities.signaling) +
         " rooms=" + String(serviceInfo.capabilities.rooms)
       : "未获取"),
-    "安全上下文: " + stateText(secure.state) + " - " + secure.detail,
-    "WebRTC: " + stateText(rtc.state) + " - " + rtc.detail,
-    "Service Worker: " + stateText(sw.state) + " - " + sw.detail,
-    "IndexedDB: " + stateText(idb.state) + " - " + idb.detail,
+    "安全连接: " + stateText(secure.state) + " - " + secure.detail,
+    "P2P 直连: " + stateText(rtc.state) + " - " + rtc.detail,
+    "离线缓存: " + stateText(sw.state) + " - " + sw.detail,
+    "本地存储: " + stateText(idb.state) + " - " + idb.detail,
     "在线状态: " + stateText(onlineResult.state) + " - " + onlineResult.detail,
-    "API /api/health: " + stateText(api.state) + " - " + api.detail + (api.ms === undefined ? "" : " (" + api.ms + " ms)"),
-    "协同 /collab: " + stateText(collab.state) + " - " + collab.detail + (collab.ms === undefined ? "" : " (" + collab.ms + " ms)"),
-    "信令 /signaling: " + stateText(signaling.state) + " - " + signaling.detail + (signaling.ms === undefined ? "" : " (" + signaling.ms + " ms)"),
-    "ICE 候选: " + stateText(ice.state) + " - " + ice.detail,
-    "  总数 " + summary.total + "，host " + summary.host + "，srflx " + summary.srflx + "，relay " + summary.relay + "，mDNS " + summary.mdns,
+    "服务接口: " + stateText(api.state) + " - " + api.detail + (api.ms === undefined ? "" : " (" + api.ms + " ms)"),
+    "协同连接: " + stateText(collab.state) + " - " + collab.detail + (collab.ms === undefined ? "" : " (" + collab.ms + " ms)"),
+    "连接服务: " + stateText(signaling.state) + " - " + signaling.detail + (signaling.ms === undefined ? "" : " (" + signaling.ms + " ms)"),
+    "网络地址: " + stateText(ice.state) + " - " + ice.detail,
     "  可用局域网地址: " + (summary.lan.length ? summary.lan.join(", ") : "无"),
     "",
     "检测日志:",
     ...probeLogs,
     "",
-    "最近客户端日志:",
+    "运行日志:",
     ...appLogs.slice(-30).map((entry) =>
       new Date(entry.ts).toLocaleTimeString() + " " + entry.level.toUpperCase() +
       " [" + entry.scope + "] " + entry.message +
@@ -506,9 +502,9 @@ export function StatusPage() {
 
       <section className="status-hero">
         <p className="guide-eyebrow">连接诊断</p>
-        <h1>检查页面、服务端与 P2P 是否真的连通</h1>
+        <h1>检查页面、服务与 P2P 是否连通</h1>
         <p className="status-lead">
-          诊断只在当前浏览器本地进行，不会上传内容或口令。修改服务端地址后，重新检测即可。
+          诊断只在当前浏览器本地进行，不会上传内容或口令。修改服务地址后，重新检测即可。
         </p>
         <div className="status-actions">
           <button type="button" className="btn-primary" onClick={() => void runAll()} disabled={running}>
@@ -529,7 +525,7 @@ export function StatusPage() {
 
       <div className="status-grid">
         <section className="status-card">
-          <header className="panel-header"><h2>服务能力</h2></header>
+          <header className="panel-header"><h2>服务信息</h2></header>
           {serviceInfo ? (
             <>
               <dl className="probe-list">
@@ -540,70 +536,72 @@ export function StatusPage() {
                 {([
                   ["静态页", serviceInfo.capabilities.static],
                   ["协同", serviceInfo.capabilities.collab],
-                  ["信令", serviceInfo.capabilities.signaling],
-                  ["房间 API", serviceInfo.capabilities.rooms],
+                  ["连接服务", serviceInfo.capabilities.signaling],
+                  ["房间列表", serviceInfo.capabilities.rooms],
                   ["口令", serviceInfo.capabilities.roomPassword],
                   ["观察者", serviceInfo.capabilities.readonly],
-                  ["持久化", serviceInfo.capabilities.persistence],
+                  ["本地保存", serviceInfo.capabilities.persistence],
                 ] as const).map(([label, enabled]) => (
                   <span key={label} className={"cap-chip " + (enabled ? "is-on" : "is-off")}>
                     {label}{enabled ? " ✓" : " —"}
                   </span>
                 ))}
               </div>
-              <p className="status-meta">能力来自 <code>/api/info</code></p>
             </>
           ) : (
-            <p className="status-meta">未获取到能力声明（旧服务端或 /api/info 不可达），按完整能力处理。</p>
+            <p className="status-meta">未获取到服务信息，已按完整功能继续检测。</p>
           )}
         </section>
 
         <section className="status-card">
-          <header className="panel-header"><h2>页面与环境</h2></header>
+          <header className="panel-header"><h2>页面与设备</h2></header>
           <dl className="probe-list">
-            <ProbeRow label="安全上下文" result={secure} />
-            <ProbeRow label="WebRTC" result={rtc} />
-            <ProbeRow label="Service Worker" result={sw} />
-            <ProbeRow label="IndexedDB" result={idb} />
+            <ProbeRow label="安全连接" result={secure} />
+            <ProbeRow label="P2P 直连" result={rtc} />
+            <ProbeRow label="离线缓存" result={sw} />
+            <ProbeRow label="本地存储" result={idb} />
             <ProbeRow label="剪贴板" result={clipboard} />
             <ProbeRow label="在线状态" result={onlineResult} />
           </dl>
-          <p className="status-meta">页面来源：{location.origin}</p>
+          <p className="status-meta">当前页面：{location.origin}</p>
         </section>
 
         <section className="status-card">
-          <header className="panel-header"><h2>服务端</h2></header>
+          <header className="panel-header"><h2>服务连接</h2></header>
           <dl className="probe-list">
             <ProbeRow
-              label="地址解析"
+              label="服务地址"
               result={backend
                 ? { state: "ok", detail: backend.origin + "（" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" }
-                : { state: "fail", detail: "地址不合法，请回到大厅检查服务端设置" }}
+                : { state: "fail", detail: "地址不合法，请回到大厅检查服务设置" }}
             />
-            <ProbeRow label="接口 /api/health" result={api} />
-            <ProbeRow label="协同 /collab" result={collab} />
-            <ProbeRow label="信令 /signaling" result={signaling} />
+            <ProbeRow label="服务接口" result={api} />
+            <ProbeRow label="协同通道" result={collab} />
+            <ProbeRow label="连接服务" result={signaling} />
           </dl>
           <p className="status-meta">
-            协同通道只验证 WebSocket 能否建立，不包含房间口令鉴权。
+            连接检查只验证能否连通，不包含房间口令校验。
           </p>
         </section>
 
         <section className="status-card status-card-wide">
-          <header className="panel-header"><h2>P2P 候选地址</h2></header>
+          <header className="panel-header"><h2>P2P 连接地址</h2></header>
           <dl className="probe-list">
-            <ProbeRow label="ICE 收集" result={ice} />
+            <ProbeRow label="地址检查" result={ice} />
           </dl>
           <p className="status-meta">
-            共 {summary.total} 个候选，host {summary.host}，srflx {summary.srflx}，relay {summary.relay}，mDNS {summary.mdns}
+            {summary.total > 0 ? `找到 ${summary.total} 个连接地址` : "没有找到连接地址"}
             {summary.lan.length > 0 && "；可用局域网地址：" + summary.lan.join("、")}
           </p>
           {candidates.length > 0 ? (
-            <pre className="status-candidates">
-              {candidates.map((c) => c.kind + "  " + (c.address ?? "(无地址)") + (c.mdns ? "  (mDNS)" : "")).join("\n")}
-            </pre>
+            <details className="status-report">
+              <summary>查看详细地址</summary>
+              <pre className="status-candidates">
+                {candidates.map((c) => (c.address ?? "(无地址)") + (c.mdns ? "  (地址被浏览器隐藏)" : "")).join("\n")}
+              </pre>
+            </details>
           ) : (
-            <p className="status-meta">没有候选地址。若使用 P2P，请检查浏览器是否允许 WebRTC。</p>
+            <p className="status-meta">没有找到连接地址。若使用 P2P 直连，请检查浏览器是否允许本地网络连接。</p>
           )}
         </section>
 
@@ -615,7 +613,7 @@ export function StatusPage() {
             <ProbeRow label="身份" result={{ state: "info", detail: observe ? "观察者（只读）" : "编辑者" }} />
           </dl>
           <p className="status-meta">
-            房间、模式与身份来自当前链接和本机设置，不会包含口令。
+            房间、模式与身份来自当前链接和浏览器设置，不会包含口令。
           </p>
         </section>
 
@@ -631,12 +629,12 @@ export function StatusPage() {
       </div>
 
       <details className="status-report">
-        <summary>检测日志（{probeLogs.length} 条）</summary>
+        <summary>详细检测日志（{probeLogs.length} 条）</summary>
         <pre className="status-log">{probeLogs.join(String.fromCharCode(10)) || "尚未检测"}</pre>
       </details>
 
       <details className="status-report">
-        <summary>最近客户端日志（{appLogs.length} 条）</summary>
+        <summary>运行日志（{appLogs.length} 条）</summary>
         <pre className="status-log">
           {appLogs.slice(-60).map((entry) =>
             new Date(entry.ts).toLocaleTimeString() + " " + entry.level.toUpperCase() +
@@ -647,7 +645,7 @@ export function StatusPage() {
       </details>
 
       <details className="status-report">
-        <summary>诊断报告（可手动复制）</summary>
+        <summary>诊断报告（可复制给技术支持）</summary>
         <textarea readOnly value={report} rows={16} aria-label="诊断报告" />
       </details>
 

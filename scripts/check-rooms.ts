@@ -62,6 +62,7 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   const a = await launch(url, '演示甲')
   const b = await launch(url, '演示乙')
   await button(a, '新建房间').click()
+  await button(a, '创建房间').click()
   await ready(a)
   const room = await a.locator('.room-code').innerText()
   // 模拟从静态站打开带过期服务地址的邀请。保留房间和身份，手动修改后应立即生效。
@@ -142,6 +143,7 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   // 服务端踢出回归：Hocuspocus 只发 CLOSE 协议消息、不断开 WebSocket，
   // 客户端必须自己识别并切到"已关闭"，不能继续显示"已连接/已同步"。
   await button(a, '新建房间').click()
+  await button(a, '创建房间').click()
   await ready(a)
   const kickRoom = await a.locator('.room-code').innerText()
   await b.goto(url + '?room=' + kickRoom)
@@ -169,6 +171,7 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   const password = 'ro:' + crypto.randomUUID().slice(0, 16)
   await a.getByLabel('房间口令').fill(password)
   await button(a, '新建房间').click()
+  await button(a, '创建房间').click()
   await ready(a)
   await append(a, '口令房草稿')
   await button(a, '邀请').click()

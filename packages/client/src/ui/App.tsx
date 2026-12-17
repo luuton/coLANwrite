@@ -26,6 +26,9 @@ import { REPO_URL } from './SiteFooter.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
+import { EnrollPage } from './Enroll/EnrollPage.tsx'
+import { EnrollAdminPage } from './Enroll/EnrollAdminPage.tsx'
+import { CollectPage } from './Collect/CollectPage.tsx'
 import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 
 const MODE_KEY = 'colanwrite:mode'
@@ -47,7 +50,8 @@ type RoomTarget =
   | { code: string; active: true; password?: string }
 
 function readInitialRoom(): RoomTarget | null {
-  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status') return null
+  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status'
+    || location.pathname === '/enroll' || location.pathname === '/enroll/admin' || location.pathname === '/collect') return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
@@ -243,6 +247,32 @@ export function App() {
     )
   }
 
+  // 管理后台与选课前端分开：/enroll/admin 独立路由，仅创建者凭证可用
+  if (location.pathname === '/enroll/admin') {
+    return (
+      <div className="app-shell">
+        <EnrollAdminPage />
+      </div>
+    )
+  }
+
+  // 收集表 / 选课系统是独立页面，不进入房间或协同编辑器流程
+  if (location.pathname === '/enroll') {
+    return (
+      <div className="app-shell">
+        <EnrollPage />
+      </div>
+    )
+  }
+
+  if (location.pathname === '/collect') {
+    return (
+      <div className="app-shell">
+        <CollectPage />
+      </div>
+    )
+  }
+
   if (!target?.active) {
     return (
       <div className="app-shell">
@@ -276,7 +306,7 @@ export function App() {
         </div>
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
-            serverDisabled={!canUseServerMode} serverDisabledReason="当前后端仅提供 P2P 信令，不支持服务器模式" />
+            serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
           <input
             className="name-input"
             value={userName}
@@ -320,7 +350,7 @@ export function App() {
           <section className="help-panel">
             <header className="panel-header"><h2>提示</h2></header>
             <ul>
-              <li>P2P 演示请等状态显示"已同步"后再关闭服务器。</li>
+              <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
               <li>超过 13 人建议切回服务器模式。</li>
               <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
               <li>

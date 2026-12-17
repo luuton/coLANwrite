@@ -4,8 +4,10 @@
   "include": [
     "packages/shared/src/**/*",
     "packages/server/src/**/*",
+    "packages/mcp/src/**/*",
     "packages/shared/test/**/*",
     "packages/server/test/**/*",
+    "packages/mcp/test/**/*",
     "packages/client/test/**/*",
     "scripts/**/*"
   ]

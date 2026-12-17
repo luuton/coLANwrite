@@ -271,7 +271,7 @@ test('备份：不勾选 JSON 时只发一次 PUT；JSON 失败不推翻已成�
   assert.ok(partial.bytes > 0)
   assert.equal(partial.jsonUrl, null)
   assert.equal(partial.jsonBytes, null)
-  assert.match(partial.jsonError ?? '', /403/)
+  assert.match(partial.jsonError ?? '', /拒绝访问/)
 })
 
 test('错误分类：网络/CORS、401、404、409、405 给出不同提示', async () => {
@@ -291,10 +291,8 @@ test('错误分类：网络/CORS、401、404、409、405 给出不同提示', as
     (error: unknown) => {
       assert.ok(error instanceof WebDavError)
       assert.equal(error.kind, 'network')
-      assert.match(error.message, /CORS/)
-      assert.ok(error.message.includes('Access-Control-Allow-Origin: https://app.example.test'))
-      assert.match(error.message, /PUT, GET, OPTIONS/)
-      assert.match(error.message, /Authorization, Content-Type/)
+      assert.match(error.message, /跨域/)
+      assert.ok(error.message.includes('https://app.example.test'))
       assert.ok(!error.message.includes('secret'))
       return true
     },
@@ -309,7 +307,7 @@ test('错误分类：网络/CORS、401、404、409、405 给出不同提示', as
       assert.ok(error instanceof WebDavError)
       assert.equal(error.kind, 'auth')
       assert.equal(error.status, 401)
-      assert.match(error.message, /401/)
+      assert.match(error.message, /登录失败/)
       return true
     },
   )
@@ -421,7 +419,7 @@ test('恢复：空文件、损坏快照与截断数据都拒绝并且不修改�
       (error: unknown) => {
         assert.ok(error instanceof WebDavError)
         assert.equal(error.kind, 'invalid-payload')
-        assert.match(error.message, /未修改当前文档/)
+        assert.match(error.message, /当前文档未修改/)
         return true
       },
     )

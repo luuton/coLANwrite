@@ -44,3 +44,8 @@ android/build-debug*.log
 
 # IDE 配置
 .idea/
+
+# Claude Code 本地配置与子代理（仅本机使用，不入库）
+.claude/
+# 本地 MCP 客户端配置可能包含管理令牌/创建者凭证，仅本机使用
+.mcp.json

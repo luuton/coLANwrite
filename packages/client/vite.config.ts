@@ -60,7 +60,8 @@ export default defineConfig({
         //  - /api/*       房间与状态接口，必须实时
         //  - /collab      协同 WebSocket 的升级请求（HTTP 探测时不该被劫持）
         //  - /signaling   信令 WebSocket
-        navigateFallbackDenylist: [/^\/api\//, /^\/collab/, /^\/signaling/],
+        //  - /enroll-ws   F15 名额报名广播 WebSocket（不是页面 /enroll）
+        navigateFallbackDenylist: [/^\/api\//, /^\/collab/, /^\/signaling/, /^\/enroll-ws/],
 
         // 这些请求一律不经过 SW 缓存逻辑
         runtimeCaching: [
@@ -84,6 +85,7 @@ export default defineConfig({
       '/api': localBackend,
       '/collab': { ...localBackend, ws: true },
       '/signaling': { ...localBackend, ws: true },
+      '/enroll-ws': { ...localBackend, ws: true },
     },
   },
 

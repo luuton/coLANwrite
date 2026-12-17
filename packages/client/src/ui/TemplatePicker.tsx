@@ -1,25 +1,62 @@
 import { useState } from 'react'
 import { TEMPLATES, type TemplateId } from './templates.ts'
 
+/** 新建房间的选项：文档模板或局域网应用 */
+export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll'
+
+export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
+  return choice !== 'tool:collect' && choice !== 'tool:enroll'
+}
+
 interface TemplatePickerProps {
-  initial: TemplateId
-  onChange: (id: TemplateId) => void
+  initial: NewRoomChoice
+  onChange: (id: NewRoomChoice) => void
   onCancel: () => void
   onConfirm: () => void
 }
 
+interface AppToolOption {
+  id: 'tool:collect' | 'tool:enroll'
+  name: string
+  summary: string
+  sections: string
+}
+
+const APP_TOOLS: readonly AppToolOption[] = [
+  {
+    id: 'tool:collect',
+    name: '收集表',
+    summary: '默认仅创建者可见全部内容与汇总；填写者只提交表单。',
+    sections: '私密填写 · 实时查看 · 一键导出',
+  },
+  {
+    id: 'tool:enroll',
+    name: '选课系统',
+    summary: '创建者使用独立管理后台，学生端只显示名额与本人结果。',
+    sections: '独立后台 · 身份验证 · 定时开始 · 导出 Excel',
+  },
+]
+
 /**
- * 新建房间时的模板选择。
- *
- * 用卡片而不是下拉：卡片能直接展示每个模板包含哪些小节，
- * 用户不必先选再进去看。默认停在「空白」，与旧行为一致。
+ * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
+ * 默认停在「空白」，与旧行为一致。
  */
 export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: TemplatePickerProps) {
-  const [selected, setSelected] = useState<TemplateId>(initial)
-  const choose = (id: TemplateId): void => {
-    setSelected(id)
-    onChange(id)
+  const [selected, setSelected] = useState<NewRoomChoice>(initial)
+  const choose = (choice: NewRoomChoice): void => {
+    setSelected(choice)
+    onChange(choice)
   }
+  const confirmLabel = selected === 'tool:collect'
+    ? '下一步：配置收集表'
+    : selected === 'tool:enroll'
+      ? '创建选课系统'
+      : '创建房间'
+  const description = selected === 'tool:collect'
+    ? '创建收集表时只需填写标题与列标题；管理权限保存在当前浏览器，填写者只会看到填写表单。'
+    : selected === 'tool:enroll'
+      ? '将创建一个独立的选课系统并保存管理权限到当前浏览器，随后进入管理后台添加课程；学生端不显示完整名单。'
+      : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
 
   return (
     <div className="template-picker">
@@ -41,12 +78,29 @@ export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: Templ
           </button>
         ))}
       </div>
-      <p className="dialog-desc">
-        模板只决定新房间的初始内容，进入后可以随时删改；已有内容的房间不会被套用。
-      </p>
+      <div className="template-tool-section">
+        <span className="template-tool-heading">局域网应用</span>
+        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
+          {APP_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              role="radio"
+              aria-checked={selected === tool.id}
+              className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
+              onClick={() => choose(tool.id)}
+            >
+              <span className="template-name">{tool.name}</span>
+              <span className="template-summary">{tool.summary}</span>
+              <span className="template-sections">{tool.sections}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="dialog-desc">{description}</p>
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={onCancel}>取消</button>
-        <button type="button" className="btn-primary" onClick={onConfirm}>创建房间</button>
+        <button type="button" className="btn-primary" onClick={onConfirm}>{confirmLabel}</button>
       </div>
     </div>
   )

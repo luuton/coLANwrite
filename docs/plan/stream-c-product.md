@@ -71,24 +71,33 @@ checkServer()          // GET  /api/health
       首页与编辑页都可见，显示地址来源（链接参数/已保存/同源）
 - [x] **只读观察者入口**：Lobby 勾选后以 `ro:<口令>` 加入，编辑页禁用修改并显示横幅，在线列表标注观察者
 - [x] **WebDAV 云备份（F9）**：`storage/webdav.ts` + `ui/BackupPanel.tsx`。设置页收集地址、用户名、密码/令牌、目标路径（支持 `{room}`）与可选 JSON 副本，**凭据只存 localStorage，不经过本项目服务端**；备份 PUT `Y.encodeStateAsUpdate(doc)`，恢复 GET 后在临时文档校验再 `Y.applyUpdate` 合并；错误区分 401/403、404、409、405、超时与网络/CORS（网络失败提示给出所需 CORS 头与来源）；观察者可备份、不可恢复
+- [x] **在线收集表（F14，默认私有）**：`ui/Collect/*` + `api/forms.ts` + `shared/ownedFeatures.ts`。创建者凭证仅本机 localStorage（服务端只存摘要）；落地页按本机记录/短码分流：有凭证打开创建者工作区（仅 ws 协同，虚拟表格/按需分片/peer 单元格高亮/汇总自动跟随行变化），无凭证只显示 `CollectFillPage` 填写者视图（最小表头 + HTTP 提交，无 Y.Doc/表格/汇总列表）；表单构建（标题 + 最多 20 列，类型 text/number/select/time）；「新建房间」新增收集表入口并预填标题
+- [x] **选课系统（F15，前台/后台分离）**：`ui/Enroll/*` + `api/enroll.ts`。管理后台 `/enroll/admin?system=<短码>` 仅本机有创建者凭证时可进入（课程添加/编辑/移除、完整名单、复制学生链接、二次确认后删除整个选课系统并移除本机创建记录）；学生端 `/enroll?system=<短码>` 只显示名额与本人状态、身份识别占位接口、选课/退课乐观 pending 回滚与按课程 version 合并、退课确认；`/enroll-ws?system=<短码>` 脱敏公开快照按系统隔离；「新建房间」新增选课系统入口并直达管理后台
+- [x] **统一短码入房与服务端后台管理**：大厅「加入房间」统一调用 `resolveJoinCode`（`GET /api/join/:code`）自动进入文档房间/收集表/选课系统；移除主页“局域网协作小工具”分块以及收集表/选课页面互相转跳；`/admin` 增加收集表、选课系统两张管理表（统计、短码、标题、字段/课程/名单摘要、磁盘）与确认删除；选课创建者后台增加“删除选课系统”危险操作；`/enroll/admin` 我创建的选课系统列表支持单条删除与全选批量删除（二次确认、404 清理本机记录、失败项保留），并修复悬停/长内容横向滚动条
+- [x] **选课生命周期**：新建选课系统默认未开始（学生可查看可选课程但不可选课/退课）；创建者后台增加状态卡片与 `手动开始选课`、`定时开始`（datetime-local 保存/更新/取消）、`关闭选课` 确认操作；服务端到点自动开始并广播；结束后学生端禁用选课/退课并展示「个人选课结果」（按本机身份解析本人已选课程与座位），身份识别仍可用
 
 ## 4. 待办（按建议顺序）
 
-### 4.2 在线收集表（F14）
+### 4.2 在线收集表（F14）— 已完成
 
-- 数据结构：`Y.Array('rows')`，每行 `Y.Map`
-- 单元格编辑实测 43 字节，新增一行 108 字节
-- 超过 3000 行改分片（见 project.md §4.5.6）
-- UI 需虚拟列表，只渲染可视区
+- [x] 数据结构：`Y.Array('rows')`，每行 `Y.Map`，列 ID 由服务端分配（`c1…`）且不可变
+- [x] 单元格编辑实测 43 字节，新增一行 108 字节
+- [x] 超过 3000 行改分片（见 project.md §4.5.6）：主分片 3000 行，追加分片目标 500 行/片；客户端按序懒加载
+- [x] UI 虚拟列表，只渲染可视区；删除采用 `_deleted` 墓碑标记，显示按 `_createdAt` + `_id` 排序
+- [x] 元数据存 `forms.json`，数据行只存在分片 Y.Doc（`collect-<短码>-shard-<n>`）；服务端汇总接口跨片聚合
+- [x] 默认仅创建者可见全部内容：`forms.json` v2 保存 `ownerHash`，创建响应一次性返回 `ownerToken`；`GET /api/forms` 列表 403；公开接口只提供表头；填写者通过 `POST /api/forms/:id/responses` 提交由服务端校验并写入分片；旧版无凭证表单成为隐藏存档
 
-### 4.3 选课配额（F15，前端部分）
+### 4.3 选课配额（F15）— 已完成
 
-**关键：名额不能交给 CRDT**。必须由 B 线提供串行裁决接口，
-本线只做乐观展示与回滚。
+**关键：名额不能交给 CRDT**。由服务端串行裁决，本线只做乐观展示与回滚。
 
-- 提交 `POST /api/enroll`，收到 `ok:true` 才写入协同文档
-- 失败时撤销本地乐观展示
-- 用 nonce 保证幂等
+- [x] 多系统路由：`/api/enroll/systems` 创建独立短码；选课/退课 `POST /api/enroll/systems/:id/{enroll,drop}`（请求体 `identityToken`），以服务端 `ok:true` 为准；名额状态存 `enroll.json` v2
+- [x] 失败或网络异常时撤销本地乐观展示（pending 叠加 + 按课程 version 合并快照；脱敏 WS 帧不覆盖本地 viewer）
+- [x] 用 nonce 保证幂等；同一 nonce 重放返回缓存结果，不同请求复用返回 `NONCE_REUSED`
+- [x] `/enroll-ws?system=<短码>` 广播脱敏公开快照（首帧 + 成功变更后，按系统隔离，无名单/他人学号），客户端自动重连并可用 HTTP 刷新兜底
+- [x] 管理后台与学生端分离：admin API（完整名单、课程 CRUD）仅创建者 Bearer；浏览器缺少本机凭证只显示“仅创建者可见”；公开接口无他人信息
+- [x] 预留身份识别接口：`EnrollIdentityVerifier` + 默认 `LocalPlaceholderIdentityVerifier`（provisional）；`POST .../identify` 发短期内存 `identityToken`，服务端由 token 解析学号，不信任客户端自报；重启需重新识别
+- [x] 注意：权威名额不写入协同文档；服务端仅在内存 + `enroll.json` 维护，多实例不共享；旧 v1 数据迁移为隐藏存档 `ARCH24`
 
 ### 4.4 文档级功能（候选，见 editor-features.md）
 
@@ -173,9 +182,20 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-13 · wula-Jin · 深色代码块的语法着色样式（关键字/字符串/注释/数字/类型等 12 组 token，偏莫兰迪避免荧光）；「语言」下拉样式。Playwright 实测纯文本零 token、Python/C++ 着色、切语言文本不变、Markdown 导出带 ```python、对端一致、清空回纯文本。 · feature
 - 2026-12-15 · wula-Jin · 占位提示样式（`.is-editor-empty:first-child::before` 取 `data-placeholder`）、颜色菜单与色块样式（复用于文字色/背景色，右对齐避免溢出）；补充已知边界：Markdown 导出丢弃纯样式标记。 · feature
 - 2026-12-15 · wula-Jin · 修复表头默认对齐（`th{text-align:left}`）与工具栏判据一致；移除文字背景色；新增 `ui/pageTheme.ts`（四色、localStorage、非法值回落白）与 `EditorPane` 的 `--paper` 变量，仅作用于 `.editor-scroll`。单测 3 条；Playwright 实测表头默认左+工具栏亮左、单格居中不影响其他格、背景色按钮消失、护眼绿刷新保留且不随文档同步到另一设备、Markdown 无底色。 · fix
-- 2026-12-15 · 邀请弹窗读取 `/api/lan-addresses` 的 `entries`，下拉显示 `[网卡名] IP`（如 `[以太网] 192.168.1.104`、`[Radmin VPN] ...`），选择值仍为 IP；旧服务端只返回 `addresses` 时自动回退为纯 IP。补充 `discovery.test` 对 `entries` 的断言。 · feature
+- 2026-12-15 · 邀请弹窗读取 `/api/lan-addresses` 的 `entries`，下拉显示 `[网卡名] IP`（如 `[以太网] 192.0.2.10`、`[VPN 网卡] ...`），选择值仍为 IP；旧服务端只返回 `addresses` 时自动回退为纯 IP。补充 `discovery.test` 对 `entries` 的断言。 · feature
 - 2026-12-16 · wula-Jin · 查找替换（只读查找 + 逐条替换，不做全部替换）：新增 `ui/findText.ts`（纯匹配）、`ui/findSearch.ts`（按文本块收集 + 位置映射，跨 mark 命中、不跨块）、`ui/findHighlight.ts`（Decoration 插件，查找条打开时动态注册/关闭注销）、`ui/FindBar.tsx`（两行查找条：计数/上下跳/区分大小写/替换）；`EditorPane` 加 Ctrl+F 监听与页脚「查找」入口；styles 补样式。跳转直接选中命中项并滚动，焦点留在查找框；对端光标不动；只读可查不可替。单测 6 条 + Playwright 全过（跨 mark、不跨块、远端改动重算、字面替换、撤销、观察者）。 · feature
 - 2026-12-16 · wula-Jin · 查找跳转滚动修复：新增 `ui/findScroll.ts`（`computeScrollTop` + `scrollRangeIntoView`，按 coordsAtPos 与 `.editor-scroll` 可视区比较，不可见时即时居中的滚动），`FindBar.selectMatch` 不再用 `scrollIntoView()` 命令（编辑器无焦点时 prosemirror-view 的 scrollToSelection 直接跳过）；远端编辑重算不滚。单测 6 条；Playwright 40 段长文验证 6 种滚动场景。 · fix
 - 2026-12-16 · wula-Jin · 导入 Markdown：侧栏「导入 / 导出」面板加「导入 Markdown」（上限 512KB，只读禁用）；新增 `ui/markdownImport.ts`（marked 18 lexer → ProseMirror JSON 映射、`normalizeCodeLanguage`、`splitBatches`、`insertImportedNodes`）；插入到光标处/替换选区，空文档不留前导空段；分批提交（≤100 块/≤32KB）且一次 Ctrl+Z 撤回；安全口径复用 normalizeEditorLink / normalizeImageUrl（非法链接留文字、data 图保留 alt）；修复 CommonMark 普通列表+任务列表被 marked 合并成单 token 的往返问题（按 task 段拆分）。新增依赖 marked。单测 12 条；Playwright 全过。 · feature
 - 2026-12-16 · wula-Jin · 「导入 / 导出」面板视觉整理（用户反馈按钮混排不美观）：分「导出 / 导入」两组（小标签 + 分隔线）；导出改为 2 列网格（Markdown/HTML 并排，打印/PDF 整行）；导入改为整行浅蓝虚线按钮 + 上传图标（不再被挤成省略号）；状态消息改为浅绿提示卡；提示语精简为一行，只读时切换为「导出为只读快照，观察者同样可用。」；提示卡去掉与提示语重复的撤销说明。 · style
 - 2026-12-17 · Claude · WebDAV 云备份（F9）：新增 `storage/webdav.ts` 与 `ui/BackupPanel.tsx`。localStorage 保存配置与 Basic 凭据；PUT 原始 Yjs 快照与可选可读 JSON 副本；恢复先校验再合并（不覆盖本地）；区分 401/404/409/405/超时/CORS 失败并提示配置。11 条单测含真实 HTTP 往返；Playwright 实测配置、合并恢复、上传与 JSON 校验，全量 244 测试通过，typecheck 与前端构建通过。
+- 2026-12-17 · Claude · F14/F15 完成：共享层 `collect.ts` / `enroll.ts`；服务端 `forms.ts`（列校验、分片分配、跨片汇总、`forms.json` 原子持久化）、`collect-rows.ts`（活跃 Hocuspocus 文档 / `.ydoc` 回退读取）、`enroll.ts`（按课程串行队列、幂等 nonce、原子持久化与回滚）、`enroll-ws.ts`（只读广播）、`feature-api.ts`（`/api/forms*`、`/api/enroll*`）；客户端 `ui/Collect/*`（表单构建、虚拟表格、按需加载分片、peer 单元格高亮）、`ui/Enroll/*`（乐观回滚与实时名单）；接入 `/collect`、`/enroll` 路由、大厅入口、Vite `/enroll-ws` 代理与 PWA denylist。新增单测/API/WS 测试，全量 296 测试通过；typecheck、`build:client` 与无头 Edge 冒烟（选课并发公示、WS 广播、收集表创建/填表/汇总/刷新恢复/墓碑删除）通过。
+
+- 2026-12-17 · Claude · F14/F15 默认私有与多系统改造：收集表创建者/填写者 UI 分流（`CollectFillPage`、仅本机凭证进入创建者工作区、汇总随行变化自动刷新）；选课独立管理后台 `EnrollAdminPage` 与 `EnrollPage` 学生端拆分（身份识别占位接口、`/enroll-ws?system=` 脱敏广播、管理课程/完整名单仅创建者）；`shared/ownedFeatures.ts` 保存本机创建者凭证；`TemplatePicker` 保留文档模板并新增「收集表」「选课系统」入口，Lobby 创建后直达 `/enroll/admin` 或 `/collect?new=1`；冒烟脚本适配新建确认步骤。相关测试重写并通过（全量 303 测试、typecheck、`build:client`、无头 Edge 冒烟）。
+
+- 2026-12-17 · Claude · `/enroll/admin` 我创建的选课系统列表：修复 `.collect-form-item` 悬停位移导致横向滚动条（改为边框/底色反馈，列表与条目限制横向溢出并长标题换行）；增加选择框、全选、删除所选批量操作与单条删除，二次确认后逐项调用创建者删除接口，成功/404 清理本机记录，部分失败保留失败项并提示原因。无头 Edge 420px 窄屏验证长标题悬停无横向溢出、单删与批量删并确认服务端 404 与本地记录清理通过。
+
+- 2026-12-17 · Claude · 统一短码入房与服务端后台管理：Lobby「加入房间」通过统一解析自动跳转 `/collect?form=`、`/enroll?system=`（本机有选课创建者凭证时 `/enroll/admin?system=`），移除主页局域网协作小工具分块和收集表/选课互相转跳；`/admin` 新增收集表/选课系统管理表与删除确认（清理分片文档/名额名单）；`EnrollAdminPage` 新增“删除选课系统”确认按钮并清除本机创建记录。新增统一解析与后台删除服务端/客户端测试；全量测试、typecheck、`build:client` 与无头 Edge 冒烟通过。
+
+- 2026-12-17 · Claude · 选课生命周期：新建系统默认未开始；`EnrollAdminPage` 增加生命周期状态卡片、手动开始、定时开始（本地 datetime-local 转毫秒时间戳保存/更新/取消）、关闭选课确认与阶段提示；学生 `EnrollPage` 显示未开始/进行中/已结束横幅，未开始/结束禁用操作，结束后展示「个人选课结果」并保留身份识别入口；`enrollOptimistic` 仅在进行中阶段叠加占位。新增生命周期服务/API/客户端测试，全量 313 测试、typecheck、`build:client` 与无头 Edge 冒烟（保存/取消定时、未开始预览、手动开始实时开放、关闭后个人结果）通过。
+
+- 2026-12-17 · Claude · 学生标识校验可视化配置与 Excel 导出入口：`EnrollAdminPage` 新增规则卡片（预设、正则校验状态、测试输入实时匹配、学生端提示、保存校验规则/恢复默认正则），学生端 `EnrollPage` 展示当前规则与自定义提示并用共享 `normalizeStudentIdForPattern`/`studentIdRuleErrorText` 校验；`CollectWorkspace` 与选课管理后台新增「导出 Excel」按钮，经 `api/forms.ts exportFormExcel`、`api/enroll.ts exportEnrollExcel` 与 `ui/export/download.ts downloadBlob` 下载真正 `.xlsx`。新增客户端/服务端规则与导出测试，全量 326 测试、typecheck、`build:client` 通过；实现与优化方向见 `docs/excel-export.md`、`docs/optimization-roadmap.md`。
