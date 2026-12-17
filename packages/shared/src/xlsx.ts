@@ -49,11 +49,49 @@ export type XlsxCellValue =
   | null
   | undefined
 
+/** Excel 交互式表格（ListObject）配置：首行为表头，其余行（2..rowCount）为数据区 */
+export interface XlsxTableConfig {
+  /**
+   * 可选表格名称（全工作簿唯一，大小写不敏感；需以字母/下划线开头、不含空格、最多 255 字符）。
+   * 省略时自动分配 Table1、Table2…；显式名称不合法或重复时抛错。
+   */
+  name?: string
+}
+
+/** 别名：与 XlsxTableConfig 等价，便于按选项命名习惯引用 */
+export type XlsxTableOptions = XlsxTableConfig
+
+/** 表格开关：true 使用自动名称；false 或省略表示不生成交互式表格 */
+export type XlsxTableOption = boolean | XlsxTableConfig
+
+/** 列表数据验证（下拉列表）配置；单条配置不合法时跳过该条而不生成损坏的 XML */
+export interface XlsxDataValidation {
+  /** 应用范围：单个简单区域（如 E2:E10 或单格 E2），必须落在本工作表行列范围内 */
+  sqref: string
+  /** 显式公式引用（可带前导 =，如 =Sheet1!$A$1:$A$5）；与 options 二选一 */
+  formula?: string
+  /**
+   * 内联选项列表（生成 Excel formula1 字符串 "选项1,选项2"）。
+   * 选项内的引号会双写；任一项含逗号/换行、或合并后超过 255 字符时跳过该条验证。
+   */
+  options?: ReadonlyArray<string>
+  /** 是否允许空值，默认 true */
+  allowBlank?: boolean
+}
+
+/** 别名：与 XlsxDataValidation 等价，便于按调用方语义命名 */
+export type XlsxDataValidationConfig = XlsxDataValidation
+export type XlsxDataValidationOptions = XlsxDataValidation
+
 export interface XlsxSheet {
   name: string
   rows: ReadonlyArray<ReadonlyArray<XlsxCellValue>>
   /** 可选：按列指定显示宽度（字符数）；省略时按内容自动估算 */
   columnWidths?: ReadonlyArray<number>
+  /** 可选：把工作表写为 Excel 交互式表格并带 AutoFilter（表头不合法/数据为空时自动跳过） */
+  table?: XlsxTableOption
+  /** 可选：列表数据验证（按输入顺序输出，不合法的条目被确定性跳过） */
+  dataValidations?: ReadonlyArray<XlsxDataValidation>
 }
 
 export interface XlsxStylePresence {
@@ -95,6 +133,14 @@ const MAX_SHEET_NAME_LENGTH = 31
 const MAX_COLUMN_WIDTH = 60
 const MIN_COLUMN_WIDTH = 8
 const DEFAULT_STREAM_BATCH_CHARS = 8192
+const MAX_TABLE_NAME_LENGTH = 255
+const MAX_VALIDATION_FORMULA_LENGTH = 255
+/** Excel 表格名称：字母/下划线开头，后续字母/数字/下划线/点，不含空格 */
+const TABLE_NAME_RE = /^[\p{L}_][\p{L}\p{N}_.]*$/u
+/** 简单区域：单格或 A1:B2 形状（行列均为正数、无 $/工作表前缀） */
+const SQREF_RE = /^([A-Za-z]{1,3})([1-9]\d*)(?::([A-Za-z]{1,3})([1-9]\d*))?$/
+/** 不可写入 XML 1.0 的控制字符与非字符 */
+const INVALID_XML_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/
 
 const MS_PER_DAY = 86_400_000
 /** Excel 1900 日期系统：1970-01-01 对应序列号 25569（含 1900-02-29 历史闰年 bug） */
@@ -220,6 +266,236 @@ function validateSheetNames(sheets: ReadonlyArray<{ name: string }>): string[] {
     seen.add(key)
     return name
   })
+}
+
+function isValidXlsxTableName(name: string): boolean {
+  return name.length > 0 && name.length <= MAX_TABLE_NAME_LENGTH && TABLE_NAME_RE.test(name)
+}
+
+/** 从表头行推导表格列名；任一表头不是非空、互不重复（大小写不敏感）的字符串时返回 null */
+function deriveTableColumns(header: ReadonlyArray<XlsxCellValue> | undefined): string[] | null {
+  if (!header || header.length === 0) return null
+  const columns: string[] = []
+  const seen = new Set<string>()
+  for (const value of header) {
+    if (typeof value !== 'string') return null
+    const name = cleanCellText(value)
+    if (name.trim() === '') return null
+    const key = name.toLowerCase()
+    if (seen.has(key)) return null
+    seen.add(key)
+    columns.push(name)
+  }
+  return columns.length > 0 ? columns : null
+}
+
+interface XlsxResolvedTable {
+  id: number
+  name: string
+  ref: string
+  columns: readonly string[]
+}
+
+interface XlsxTablePlanInput {
+  table?: XlsxTableOption
+  header?: ReadonlyArray<XlsxCellValue>
+  rowCount?: number
+}
+
+interface XlsxTablePlanResult {
+  tables: XlsxResolvedTable[]
+  perSheet: Array<XlsxResolvedTable | undefined>
+}
+
+interface XlsxTableCandidate {
+  sheetIndex: number
+  config: XlsxTableConfig
+  columns: string[]
+  rowCount: number
+}
+
+/**
+ * 跨工作簿规划交互式表格：表编号 1..N 与 Excel 表格名称全局唯一，
+ * 自动名称 Table1/Table2… 会避开调用方显式指定的名称；表头不合法或数据行不足时跳过。
+ */
+function planWorkbookTables(inputs: readonly XlsxTablePlanInput[]): XlsxTablePlanResult {
+  const perSheet: Array<XlsxResolvedTable | undefined> = inputs.map(() => undefined)
+  const candidates: XlsxTableCandidate[] = []
+  for (let index = 0; index < inputs.length; index++) {
+    const input = inputs[index]!
+    const option = input.table
+    if (option === undefined || option === false) continue
+    if (input.rowCount === undefined || !Number.isInteger(input.rowCount) || input.rowCount < 2) continue
+    const columns = deriveTableColumns(input.header)
+    if (!columns) continue
+    if (option === true) {
+      candidates.push({ sheetIndex: index, config: {}, columns, rowCount: input.rowCount })
+    } else if (typeof option === 'object' && option !== null) {
+      candidates.push({ sheetIndex: index, config: option, columns, rowCount: input.rowCount })
+    }
+  }
+
+  const usedNames = new Set<string>()
+  const explicitNames: Array<string | undefined> = []
+  for (const candidate of candidates) {
+    const rawName = candidate.config.name
+    if (rawName === undefined) {
+      explicitNames.push(undefined)
+      continue
+    }
+    if (typeof rawName !== 'string' || !isValidXlsxTableName(rawName)) {
+      throw new Error(`Excel 表格名称不合法：${String(rawName)}`)
+    }
+    const key = rawName.toLowerCase()
+    if (usedNames.has(key)) throw new Error(`Excel 表格名称重复：${rawName}`)
+    usedNames.add(key)
+    explicitNames.push(rawName)
+  }
+
+  const tables: XlsxResolvedTable[] = []
+  let nextId = 0
+  let autoSeq = 0
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i]!
+    nextId += 1
+    const explicit = explicitNames[i]
+    let name: string
+    if (explicit !== undefined) {
+      name = explicit
+    } else {
+      do {
+        autoSeq += 1
+        name = `Table${autoSeq}`
+      } while (usedNames.has(name.toLowerCase()))
+      usedNames.add(name.toLowerCase())
+    }
+    const ref = `A1:${xlsxColumnName(candidate.columns.length - 1)}${candidate.rowCount}`
+    const table: XlsxResolvedTable = { id: nextId, name, ref, columns: candidate.columns }
+    perSheet[candidate.sheetIndex] = table
+    tables.push(table)
+  }
+  return { tables, perSheet }
+}
+
+function columnIndexFromLetters(letters: string): number {
+  let index = 0
+  const upper = letters.toUpperCase()
+  for (let i = 0; i < upper.length; i++) {
+    index = index * 26 + (upper.charCodeAt(i) - 64)
+  }
+  return index
+}
+
+/** 校验并规范化 sqref（如 E2:E10）；超出本表行列范围、反向或格式复杂时返回 null */
+function resolveSqref(raw: unknown, rowCount: number, columnCount: number): string | null {
+  if (typeof raw !== 'string') return null
+  const match = SQREF_RE.exec(raw.trim())
+  if (!match) return null
+  const startCol = columnIndexFromLetters(match[1]!)
+  const startRow = Number(match[2])
+  const hasEnd = match[3] !== undefined
+  const endCol = hasEnd ? columnIndexFromLetters(match[3]!) : startCol
+  const endRow = hasEnd ? Number(match[4]) : startRow
+  if (!Number.isInteger(startRow) || !Number.isInteger(endRow)) return null
+  if (startRow < 1 || endRow < 1 || startRow > rowCount || endRow > rowCount) return null
+  if (startCol < 1 || endCol < 1 || startCol > columnCount || endCol > columnCount) return null
+  if (startCol > XLSX_MAX_SHEET_COLUMNS || endCol > XLSX_MAX_SHEET_COLUMNS) return null
+  if (startRow > endRow || startCol > endCol) return null
+  const start = `${xlsxColumnName(startCol - 1)}${startRow}`
+  if (!hasEnd) return start
+  return `${start}:${xlsxColumnName(endCol - 1)}${endRow}`
+}
+
+/** 解析 formula1：显式引用或内联选项列表；不安全/空/过长时返回 null（跳过该条验证） */
+function resolveDataValidationFormula(config: XlsxDataValidation): string | null {
+  const hasFormula = config.formula !== undefined
+  const hasOptions = config.options !== undefined
+  if (hasFormula === hasOptions) return null
+  if (hasFormula) {
+    if (typeof config.formula !== 'string') return null
+    let formula = config.formula.trim()
+    if (formula.startsWith('=')) formula = formula.slice(1).trim()
+    if (formula === '' || formula.length > MAX_VALIDATION_FORMULA_LENGTH) return null
+    if (/[\r\n]/.test(formula) || INVALID_XML_CHARS_RE.test(formula)) return null
+    return formula
+  }
+  const options = config.options
+  if (!Array.isArray(options) || options.length === 0) return null
+  for (const item of options) {
+    if (typeof item !== 'string') return null
+    if (/[,\r\n]/.test(item) || INVALID_XML_CHARS_RE.test(item)) return null
+  }
+  const joined = options.join(',')
+  if (joined.length > MAX_VALIDATION_FORMULA_LENGTH) return null
+  return `"${options.map((item) => item.replace(/"/g, '""')).join(',')}"`
+}
+
+interface XlsxResolvedValidation {
+  sqref: string
+  formula1: string
+  allowBlank: boolean
+}
+
+function resolveDataValidations(
+  configs: readonly XlsxDataValidation[] | undefined,
+  rowCount: number,
+  columnCount: number,
+): XlsxResolvedValidation[] {
+  if (!Array.isArray(configs) || configs.length === 0) return []
+  if (!Number.isInteger(rowCount) || rowCount < 1) return []
+  if (!Number.isInteger(columnCount) || columnCount < 1) return []
+  const resolved: XlsxResolvedValidation[] = []
+  for (const config of configs) {
+    if (typeof config !== 'object' || config === null) continue
+    const sqref = resolveSqref(config.sqref, rowCount, columnCount)
+    if (sqref === null) continue
+    const formula1 = resolveDataValidationFormula(config)
+    if (formula1 === null) continue
+    resolved.push({ sqref, formula1, allowBlank: config.allowBlank !== false })
+  }
+  return resolved
+}
+
+function buildDataValidationsXml(validations: readonly XlsxResolvedValidation[]): string {
+  if (validations.length === 0) return ''
+  const items = validations.map((validation) =>
+    `<dataValidation type="list" allowBlank="${validation.allowBlank ? '1' : '0'}" ` +
+    'showInputMessage="1" showErrorMessage="1" errorStyle="stop" ' +
+    `sqref="${escapeXmlText(validation.sqref)}">` +
+    `<formula1>${escapeXmlText(validation.formula1)}</formula1></dataValidation>`).join('')
+  return `<dataValidations count="${validations.length}">${items}</dataValidations>`
+}
+
+function buildTableXml(table: XlsxResolvedTable): string {
+  const columns = table.columns.map((column, index) =>
+    `<tableColumn id="${index + 1}" name="${escapeXmlText(column)}"/>`).join('')
+  const name = escapeXmlText(table.name)
+  const ref = escapeXmlText(table.ref)
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+    `id="${table.id}" name="${name}" displayName="${name}" ref="${ref}" ` +
+    'headerRowCount="1" totalsRowCount="0" totalsRowShown="0">' +
+    `<autoFilter ref="${ref}"/>` +
+    `<tableColumns count="${table.columns.length}">${columns}</tableColumns>` +
+    '<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>' +
+    '</table>'
+}
+
+function buildSheetTableRelsXml(table: XlsxResolvedTable): string {
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table${table.id}.xml"/>` +
+    '</Relationships>'
+}
+
+function buildTablePartsXml(table: XlsxResolvedTable | undefined): string {
+  if (!table) return ''
+  return '<tableParts count="1"><tablePart r:id="rId1"/></tableParts>'
+}
+
+interface XlsxWorksheetExtensions {
+  table?: XlsxResolvedTable
+  validations: readonly XlsxResolvedValidation[]
 }
 
 type CellStyleKey = 'date' | 'datetime' | 'integer' | 'decimal2'
@@ -426,7 +702,7 @@ function resolveColumnWidths(
   return widths
 }
 
-function buildWorksheetPrefix(widths: readonly number[], rowCount: number): string {
+function buildWorksheetPrefix(widths: readonly number[], rowCount: number, includeRelationships = false): string {
   const lastRow = Math.max(1, rowCount)
   const lastCol = Math.max(1, widths.length)
   const dimension = `A1:${xlsxColumnName(lastCol - 1)}${lastRow}`
@@ -437,8 +713,11 @@ function buildWorksheetPrefix(widths: readonly number[], rowCount: number): stri
   const freeze = rowCount > 1
     ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
     : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
+  const worksheetOpen = includeRelationships
+    ? '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    : '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    worksheetOpen +
     `<dimension ref="${dimension}"/>` +
     freeze +
     '<sheetFormatPr defaultRowHeight="15"/>' +
@@ -455,7 +734,7 @@ function validateSheetDimensions(rowCount: number, columnCount: number, sheetNam
   }
 }
 
-function buildWorksheetXml(sheet: XlsxSheet, styles: XlsxStyleTable): string {
+function buildWorksheetXml(sheet: XlsxSheet, styles: XlsxStyleTable, extensions: XlsxWorksheetExtensions): string {
   const rows = sheet.rows
   const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
   validateSheetDimensions(rows.length, columnCount, sheet.name)
@@ -467,17 +746,23 @@ function buildWorksheetXml(sheet: XlsxSheet, styles: XlsxStyleTable): string {
     dataRows.push(buildRowXml(rows[r]!, r, styles))
   }
 
-  return buildWorksheetPrefix(widthFix, rows.length) +
+  return buildWorksheetPrefix(widthFix, rows.length, extensions.table !== undefined) +
     dataRows.join('') +
-    '</sheetData></worksheet>'
+    '</sheetData>' +
+    buildDataValidationsXml(extensions.validations) +
+    buildTablePartsXml(extensions.table) +
+    '</worksheet>'
 }
 
-function buildContentTypesXml(sheetCount: number): string {
+function buildContentTypesXml(sheetCount: number, tableCount = 0): string {
   let overrides = ''
   overrides += '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
   overrides += '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
   for (let i = 0; i < sheetCount; i++) {
     overrides += `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+  }
+  for (let i = 0; i < tableCount; i++) {
+    overrides += `<Override PartName="/xl/tables/table${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>`
   }
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -682,19 +967,44 @@ export function buildXlsx(sheets: readonly XlsxSheet[], options: XlsxBuildOption
   const names = validateSheetNames(sheets)
   const styles = options.styles ?? createXlsxStyleTable(collectStylePresence(sheets))
   const encoder = new TextEncoder()
+  const tablePlan = planWorkbookTables(sheets.map((sheet) => ({
+    table: sheet.table,
+    header: sheet.rows.length > 0 ? sheet.rows[0] : undefined,
+    rowCount: sheet.rows.length,
+  })))
   const entries: ZipEntryInput[] = [
-    { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheets.length)) },
+    { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheets.length, tablePlan.tables.length)) },
     { name: '_rels/.rels', data: encoder.encode(buildRootRelsXml()) },
     { name: 'xl/workbook.xml', data: encoder.encode(buildWorkbookXml(names)) },
     { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(buildWorkbookRelsXml(sheets.length)) },
     { name: 'xl/styles.xml', data: encoder.encode(styles.xml) },
   ]
   sheets.forEach((sheet, index) => {
+    const rows = sheet.rows
+    const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
+    const validations = resolveDataValidations(sheet.dataValidations, rows.length, columnCount)
+    const table = tablePlan.perSheet[index]
+    const extensions: XlsxWorksheetExtensions = {
+      ...(table ? { table } : {}),
+      validations,
+    }
     entries.push({
       name: `xl/worksheets/sheet${index + 1}.xml`,
-      data: encoder.encode(buildWorksheetXml(sheet, styles)),
+      data: encoder.encode(buildWorksheetXml(sheet, styles, extensions)),
     })
+    if (table) {
+      entries.push({
+        name: `xl/worksheets/_rels/sheet${index + 1}.xml.rels`,
+        data: encoder.encode(buildSheetTableRelsXml(table)),
+      })
+    }
   })
+  for (const table of tablePlan.tables) {
+    entries.push({
+      name: `xl/tables/table${table.id}.xml`,
+      data: encoder.encode(buildTableXml(table)),
+    })
+  }
   return buildStoredZip(entries, options.compress ? { compress: options.compress } : {})
 }
 
@@ -712,28 +1022,35 @@ export interface XlsxWorksheetStreamOptions {
   styles?: XlsxStyleTable
   /** 行 XML 累积到约多少字符输出一块（默认 8192） */
   batchChars?: number
+  /** 可选：生成本工作表的交互式表格 XML（仅 worksheet 部分，表格编号默认 1） */
+  table?: XlsxTableOption
+  /** 可选：列表数据验证 */
+  dataValidations?: ReadonlyArray<XlsxDataValidation>
 }
 
 export type XlsxRowIterable =
   | AsyncIterable<ReadonlyArray<XlsxCellValue>>
   | Iterable<ReadonlyArray<XlsxCellValue>>
 
-/**
- * 增量生成单个工作表的 worksheet XML 字节块。
- * 不缓存全部行，也不拼装完整 XML 字符串：每行序列化后累计到 batchChars 左右即 yield。
- * 行数/列数需要提前声明（dimension 在流开始处输出）；数组输入可自动推导。
- * 若实际行数/行宽与声明不一致会抛错（此时可能已输出部分块，调用方应丢弃）。
- */
-export async function* streamWorksheetXml(
-  rows: XlsxRowIterable,
-  options: XlsxWorksheetStreamOptions = {},
-): AsyncGenerator<Uint8Array, void, void> {
-  const encoder = new TextEncoder()
-  const styles = options.styles ?? createXlsxStyleTable(XLSX_ALL_STYLE_PRESENCE)
-  const batchChars = Math.max(512, Math.floor(options.batchChars ?? DEFAULT_STREAM_BATCH_CHARS))
-  const isArray = Array.isArray(rows)
-  const arrayRows = isArray ? rows as ReadonlyArray<ReadonlyArray<XlsxCellValue>> : null
+interface PreparedStreamSheet {
+  rows: XlsxRowIterable
+  arrayRows: ReadonlyArray<ReadonlyArray<XlsxCellValue>> | null
+  /** 首行（表头）；仅在需要规划表格时提前拉取/读取，否则为 undefined */
+  header: ReadonlyArray<XlsxCellValue> | undefined
+  rowCount: number | undefined
+  columnCount: number | undefined
+}
 
+/**
+ * 解析流式工作表声明的行列数；需要表头时最多提前拉取首行（不缓存其余行），
+ * 并把首行回放给后续逐行序列化，保证内存与总行数无关。
+ */
+async function prepareStreamSheet(
+  rows: XlsxRowIterable,
+  options: { rowCount?: number; columnCount?: number; columnWidths?: ReadonlyArray<number> },
+  needHeader: boolean,
+): Promise<PreparedStreamSheet> {
+  const arrayRows = Array.isArray(rows) ? rows as ReadonlyArray<ReadonlyArray<XlsxCellValue>> : null
   let rowCount = options.rowCount
   let columnCount = options.columnCount
   if (arrayRows) {
@@ -743,10 +1060,81 @@ export async function* streamWorksheetXml(
       for (const row of arrayRows) max = Math.max(max, row.length)
       columnCount = max
     }
+    return {
+      rows,
+      arrayRows,
+      header: arrayRows.length > 0 ? arrayRows[0] : undefined,
+      rowCount,
+      columnCount,
+    }
   }
   if (columnCount === undefined && options.columnWidths && options.columnWidths.length > 0) {
     columnCount = options.columnWidths.length
   }
+  if (!needHeader || rowCount === undefined || !Number.isInteger(rowCount) || rowCount < 2) {
+    return { rows, arrayRows: null, header: undefined, rowCount, columnCount }
+  }
+  if (typeof (rows as AsyncIterable<ReadonlyArray<XlsxCellValue>>)[Symbol.asyncIterator] === 'function') {
+    const asyncRows = rows as AsyncIterable<ReadonlyArray<XlsxCellValue>>
+    const iterator = asyncRows[Symbol.asyncIterator]()
+    const first = await iterator.next()
+    if (first.done) {
+      async function* emptyAsync(): AsyncGenerator<ReadonlyArray<XlsxCellValue>, void, void> { /* 空 */ }
+      return { rows: emptyAsync(), arrayRows: null, header: undefined, rowCount, columnCount }
+    }
+    const firstRow = first.value
+    async function* replayAsync(): AsyncGenerator<ReadonlyArray<XlsxCellValue>, void, void> {
+      try {
+        yield firstRow
+        while (true) {
+          const next = await iterator.next()
+          if (next.done) break
+          yield next.value
+        }
+      } finally {
+        if (typeof iterator.return === 'function') await iterator.return()
+      }
+    }
+    return { rows: replayAsync(), arrayRows: null, header: firstRow, rowCount, columnCount }
+  }
+  const iterableRows = rows as Iterable<ReadonlyArray<XlsxCellValue>>
+  const iterator = iterableRows[Symbol.iterator]()
+  const first = iterator.next()
+  if (first.done) {
+    function* emptySync(): Generator<ReadonlyArray<XlsxCellValue>, void, void> { /* 空 */ }
+    return { rows: emptySync(), arrayRows: null, header: undefined, rowCount, columnCount }
+  }
+  const firstRow = first.value
+  function* replaySync(): Generator<ReadonlyArray<XlsxCellValue>, void, void> {
+    try {
+      yield firstRow
+      while (true) {
+        const next = iterator.next()
+        if (next.done) break
+        yield next.value
+      }
+    } finally {
+      if (typeof iterator.return === 'function') iterator.return()
+    }
+  }
+  return { rows: replaySync(), arrayRows: null, header: firstRow, rowCount, columnCount }
+}
+
+async function* streamWorksheetXmlPrepared(
+  prepared: PreparedStreamSheet,
+  options: {
+    columnWidths?: ReadonlyArray<number>
+    styles?: XlsxStyleTable
+    batchChars?: number
+  },
+  extensions: XlsxWorksheetExtensions,
+): AsyncGenerator<Uint8Array, void, void> {
+  const encoder = new TextEncoder()
+  const styles = options.styles ?? createXlsxStyleTable(XLSX_ALL_STYLE_PRESENCE)
+  const batchChars = Math.max(512, Math.floor(options.batchChars ?? DEFAULT_STREAM_BATCH_CHARS))
+
+  const rowCount = prepared.rowCount
+  const columnCount = prepared.columnCount
   if (rowCount === undefined || !Number.isInteger(rowCount) || rowCount < 0) {
     throw new Error('流式工作表需要提供非负整数 rowCount（异步行迭代器无法预先计数）')
   }
@@ -755,12 +1143,12 @@ export async function* streamWorksheetXml(
   }
   validateSheetDimensions(rowCount, columnCount, '流式工作表')
 
-  const widths = resolveColumnWidths(arrayRows, columnCount, options.columnWidths)
-  yield encoder.encode(buildWorksheetPrefix(widths, rowCount))
+  const widths = resolveColumnWidths(prepared.arrayRows, columnCount, options.columnWidths)
+  yield encoder.encode(buildWorksheetPrefix(widths, rowCount, extensions.table !== undefined))
 
   let processed = 0
   let buffer = ''
-  for await (const row of rows as XlsxRowIterable) {
+  for await (const row of prepared.rows as XlsxRowIterable) {
     if (processed >= rowCount) {
       throw new Error(`流式工作表实际行数超过声明的 ${rowCount} 行`)
     }
@@ -777,8 +1165,47 @@ export async function* streamWorksheetXml(
   if (processed !== rowCount) {
     throw new Error(`流式工作表实际行数 ${processed} 与声明的 ${rowCount} 不一致`)
   }
-  buffer += '</sheetData></worksheet>'
+  buffer += '</sheetData>' + buildDataValidationsXml(extensions.validations) +
+    buildTablePartsXml(extensions.table) + '</worksheet>'
   if (buffer.length > 0) yield encoder.encode(buffer)
+}
+
+/**
+ * 增量生成单个工作表的 worksheet XML 字节块。
+ * 不缓存全部行，也不拼装完整 XML 字符串：每行序列化后累计到 batchChars 左右即 yield。
+ * 行数/列数需要提前声明（dimension 在流开始处输出）；数组输入可自动推导。
+ * 若实际行数/行宽与声明不一致会抛错（此时可能已输出部分块，调用方应丢弃）。
+ * 支持可选的交互式表格（仅 worksheet 内的 tableParts）与列表数据验证。
+ */
+export async function* streamWorksheetXml(
+  rows: XlsxRowIterable,
+  options: XlsxWorksheetStreamOptions = {},
+): AsyncGenerator<Uint8Array, void, void> {
+  const wantsTable = options.table !== undefined && options.table !== false
+  const prepared = await prepareStreamSheet(rows, options, wantsTable)
+  let extensions: XlsxWorksheetExtensions = { validations: [] }
+  if (wantsTable || (options.dataValidations !== undefined && options.dataValidations.length > 0)) {
+    const tablePlan = planWorkbookTables([{
+      table: options.table,
+      header: prepared.header,
+      rowCount: prepared.rowCount,
+    }])
+    const table = tablePlan.perSheet[0]
+    const validations = resolveDataValidations(
+      options.dataValidations,
+      prepared.rowCount ?? 0,
+      prepared.columnCount ?? 0,
+    )
+    extensions = {
+      ...(table ? { table } : {}),
+      validations,
+    }
+  }
+  yield* streamWorksheetXmlPrepared(prepared, {
+    ...(options.columnWidths !== undefined ? { columnWidths: options.columnWidths } : {}),
+    ...(options.styles !== undefined ? { styles: options.styles } : {}),
+    ...(options.batchChars !== undefined ? { batchChars: options.batchChars } : {}),
+  }, extensions)
 }
 
 export interface ZipStreamEntry {
@@ -941,6 +1368,10 @@ export interface XlsxStreamSheet {
   rowCount?: number
   columnCount?: number
   columnWidths?: ReadonlyArray<number>
+  /** 可选：把工作表写为 Excel 交互式表格并带 AutoFilter（表头不合法/数据为空时自动跳过） */
+  table?: XlsxTableOption
+  /** 可选：列表数据验证（按输入顺序输出，不合法的条目被确定性跳过） */
+  dataValidations?: ReadonlyArray<XlsxDataValidation>
 }
 
 export interface XlsxStreamOptions {
@@ -963,25 +1394,64 @@ export async function* streamXlsx(
   const names = validateSheetNames(sheets)
   const styles = options.styles ?? createXlsxStyleTable(XLSX_ALL_STYLE_PRESENCE)
   const encoder = new TextEncoder()
+  // 仅对启用表格的工作表提前读取首行（表头）用于跨工作簿规划；不会缓冲其余数据行
+  const preparedSheets: PreparedStreamSheet[] = []
+  for (const sheet of sheets) {
+    const wantsTable = sheet.table !== undefined && sheet.table !== false
+    preparedSheets.push(await prepareStreamSheet(sheet.rows, {
+      ...(sheet.rowCount !== undefined ? { rowCount: sheet.rowCount } : {}),
+      ...(sheet.columnCount !== undefined ? { columnCount: sheet.columnCount } : {}),
+      ...(sheet.columnWidths !== undefined ? { columnWidths: sheet.columnWidths } : {}),
+    }, wantsTable))
+  }
+  const tablePlan = planWorkbookTables(sheets.map((sheet, index) => {
+    const prepared = preparedSheets[index]!
+    return {
+      table: sheet.table,
+      header: prepared.header,
+      rowCount: prepared.rowCount,
+    }
+  }))
   const entries: ZipStreamEntry[] = [
-    { name: '[Content_Types].xml', chunks: [encoder.encode(buildContentTypesXml(sheets.length))] },
+    { name: '[Content_Types].xml', chunks: [encoder.encode(buildContentTypesXml(sheets.length, tablePlan.tables.length))] },
     { name: '_rels/.rels', chunks: [encoder.encode(buildRootRelsXml())] },
     { name: 'xl/workbook.xml', chunks: [encoder.encode(buildWorkbookXml(names))] },
     { name: 'xl/_rels/workbook.xml.rels', chunks: [encoder.encode(buildWorkbookRelsXml(sheets.length))] },
     { name: 'xl/styles.xml', chunks: [encoder.encode(styles.xml)] },
   ]
   sheets.forEach((sheet, index) => {
+    const prepared = preparedSheets[index]!
+    const table = tablePlan.perSheet[index]
+    const validations = resolveDataValidations(
+      sheet.dataValidations,
+      prepared.rowCount ?? 0,
+      prepared.columnCount ?? 0,
+    )
+    const extensions: XlsxWorksheetExtensions = {
+      ...(table ? { table } : {}),
+      validations,
+    }
     entries.push({
       name: `xl/worksheets/sheet${index + 1}.xml`,
-      chunks: streamWorksheetXml(sheet.rows, {
-        rowCount: sheet.rowCount,
-        columnCount: sheet.columnCount,
-        columnWidths: sheet.columnWidths,
+      chunks: streamWorksheetXmlPrepared(prepared, {
+        ...(sheet.columnWidths !== undefined ? { columnWidths: sheet.columnWidths } : {}),
         styles,
-        batchChars: options.batchChars,
-      }),
+        ...(options.batchChars !== undefined ? { batchChars: options.batchChars } : {}),
+      }, extensions),
     })
+    if (table) {
+      entries.push({
+        name: `xl/worksheets/_rels/sheet${index + 1}.xml.rels`,
+        chunks: [encoder.encode(buildSheetTableRelsXml(table))],
+      })
+    }
   })
+  for (const table of tablePlan.tables) {
+    entries.push({
+      name: `xl/tables/table${table.id}.xml`,
+      chunks: [encoder.encode(buildTableXml(table))],
+    })
+  }
   yield* streamZip(entries, {
     compress: options.compress === true,
     ...(options.compressStream ? { compressStream: options.compressStream } : {}),

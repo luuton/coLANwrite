@@ -2,7 +2,8 @@
 
 收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名；
 收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充。
-Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽。
+Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽；
+服务端选课/收集表导出的数据工作表还带 Excel 原生交互式表格（ListObject + AutoFilter），收集表 `select` 列附带列表数据验证下拉。
 收集表/选课结果导出由服务端零依赖实现；电子表格房间的导入与导出在浏览器本地完成（见第 5 节），同样复用仓库内的零依赖 `.xlsx` 生成器（本地导出优先尝试浏览器 `CompressionStream('deflate-raw')` 压缩，不支持时回退 STORED），不上传文件、不增加服务端接口。
 
 ## 1. 为什么是 ZIP + OOXML
@@ -20,7 +21,8 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
     - `_rels/.rels`
     - `xl/workbook.xml`、`xl/_rels/workbook.xml.rels`
     - `xl/styles.xml`（表头加粗样式 1；按需追加日期/数字样式，见下文）
-    - `xl/worksheets/sheetN.xml`
+    - `xl/worksheets/sheetN.xml`（启用可选表格/数据验证时含 `<dataValidations>`、`<tableParts>` 与 `xmlns:r`）
+    - 可选 `xl/worksheets/_rels/sheetN.xml.rels`、`xl/tables/tableN.xml`（交互式表格与 AutoFilter；见下文「交互式表格与数据验证」）
     - 不传 `compress` 时输出仍为 STORED，默认行为与旧版逐字节兼容；浏览器电子表格房间的同步兼容导出（`buildWorkbookXlsx()`）走此默认路径，异步本地导出（`buildWorkbookXlsxAsync()`）则在 `CompressionStream('deflate-raw')` 可用时经共享 `streamXlsx()` 写 DEFLATE（方法 8），不可用时回退该 STORED 路径（见 5.3）。
   - 字符串用 `t="inlineStr"` 写入（XML 转义、去除非法控制字符、超长截断到 32767 字符），
     数字与布尔值使用原生 `<v>`（布尔带 `t="b"`），`null/undefined` 省略单元格。
@@ -57,6 +59,8 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 
 - 创建/定时/开始/关闭/更新时间与导出时间使用 Excel 日期时间单元格（数值 + `numFmtId=22`）；空时间戳省略单元格。
 - 容量、已选人数、剩余名额、状态版本、座位、名额版本使用整数样式单元格（`numFmtId=1`）；课程 ID、标题、学生标识等保持文本（`inlineStr`）。
+- `课程汇总` 与 `选课名单` 带交互式表格（表名自动分配 `Table1`…，全工作簿唯一）与 AutoFilter，表头冻结筛选、隔行条纹；`系统信息` 为键值对，不加表格。
+  `选课名单` 无任何名单行（`rowCount < 2`，例如尚未有人选课）或 `课程汇总` 无课程时只保留表头，不生成表格/关系条目。
 
 ### 收集表结果 `buildCollectWorkbook` / `streamCollectWorkbook` / `estimateCollectExport`
 
@@ -76,7 +80,28 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
   - 时间列：合法墙上时间 `YYYY-MM-DDTHH:mm`（可带 `:ss`）按日期时间单元格写入（`numFmtId=22`，按 UTC 分量换算，避免服务器时区偏移）；非法/无法解析的时间保留原文本作为回退；
   - 提交时间：有效正时间戳写日期时间单元格；序号、计数、已填数等为整数样式；汇总的合计/平均/最小/最大为整数或两位小数样式；时间范围保持可读文本。
 - 墓碑行（`_deleted=true`）不会出现在导出中，与汇总口径一致。
+- `填写数据`、`统计汇总`、`选项统计` 在有数据行时各带一个交互式表格 + AutoFilter（无数据行时只保留表头）。
+  `select` 列在 `填写数据` 数据区（列从 E 起，对应表单列序；起止行为第 2 行至末行）附加 Excel 列表数据验证下拉，选项来自表单列 `options`；
+  选项含逗号/换行/非法控制字符或合并长度超过 Excel 内联 255 字符上限时跳过该列验证（不影响数据导出）。
+  选项中的双引号按 Excel 公式字符串规则双写，XML 特殊字符转义；非法 `sqref` 或配置不会生成损坏的工作簿。
 - 文件名：服务端 `收集表-<短码>-<标题>.xlsx`（ASCII 回退 `collect-<短码>.xlsx`）；导出记录审计事件 `collect-exported`。
+
+#### 交互式表格与数据验证（共享层）
+
+`buildXlsx`/`streamXlsx`（及 `streamWorksheetXml`）的 `XlsxSheet`/`XlsxStreamSheet` 可为每张表设置可选的
+`table?: boolean | { name?: string }` 与 `dataValidations?: readonly XlsxDataValidation[]`：
+
+- **表格**：首行必须全部为非空且互不重复（大小写不敏感）的字符串表头，且至少 1 行数据（`rowCount >= 2`），否则自动跳过；
+  默认按页序分配 `Table1`、`Table2`… 并避开显式表名，显式名称全局唯一（不区分大小写）、须以字母/下划线开头且不含空格，非法/重复抛中文错误。
+  每张表写入 `xl/tables/tableN.xml`（`ref`/`autoFilter` 覆盖表头至末行、`headerRowCount="1"`、`totalsRowCount="0"`、唯一列名、
+  `TableStyleMedium2` 隔行条纹）、工作表关系 `xl/worksheets/_rels/sheetN.xml.rels`（`rId1` → `../tables/tableN.xml`）、
+  `[Content_Types].xml` 的 table 覆盖，以及工作表内 `<tableParts>`（位于 `</sheetData>` 与 `<dataValidations>` 之后）；
+  含表格的工作表根节点带 `xmlns:r`。每表最多一个表格。
+- **数据验证**：仅支持 `type="list"`；`sqref` 为单个简单范围（如 `E2:E10` 或单格），须落在本表行列范围内（不接受 `$`/工作表前缀/多范围/反向范围）；
+  `formula`（可带前导 `=`，公式引用）与 `options`（内联列表）二选一。内联选项逐项做 XML/引号转义；空值、同时提供两者、含逗号/换行/控制字符、
+  合并超过 255 字符的条目按序跳过。`<dataValidations>` 位于 `</sheetData>` 之后、`<tableParts>` 之前。
+- **兼容与流式**：未设置 `table`/`dataValidations` 的工作表不新增任何 ZIP 部件、工作表 XML 与旧版一致；
+  流式路径只为需要表格的工作表提前读取首行（表头）规划全局表名/列名，不会预读全部数据行，同步与流式产出相同的表格/关系/验证部件。
 
 ### CSV 扁平导出 `buildEnrollCsv` / `streamEnrollCsv` / `buildCollectCsv` / `streamCollectCsv`
 
@@ -125,9 +150,10 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 
 共享层新增按块产出的构建器，不改变上述同步函数返回形状：
 
-- `streamWorksheetXml(rows, { rowCount?, columnCount?, columnWidths?, styles?, batchChars? })`：逐行序列化单个工作表 XML，
+- `streamWorksheetXml(rows, { rowCount?, columnCount?, columnWidths?, styles?, batchChars?, table?, dataValidations? })`：逐行序列化单个工作表 XML，
   每累计约 `batchChars`（默认 8192 字符）产出一块 `Uint8Array`，不缓存全部行；数组输入可自动推导行/列数，异步行迭代器必须声明
   `rowCount` 与列数/列宽（`dimension` 在流首输出），若实际行数或列宽与声明不符会抛错（可能已输出部分块，调用方应丢弃）。
+  可选 `table`/`dataValidations` 仅输出本工作表内的 `tableParts`/`dataValidations`（单表构建默认表格编号 1、无 sheet 关系部件，供包内自行装配）。
 - `streamZip(entries, { compress?, compressStream? })`：条目使用通用标志位 bit 3 的 data descriptor（本地头 CRC/大小写 0，
   中央目录记录实际值），因此无需预缓存整个条目；启用压缩时必须提供异步 `compressStream(source) => AsyncIterable<Uint8Array>`。
 - `streamXlsx(sheets, { styles?, compress?, compressStream?, batchChars? })`：固定 XML 部件（workbook/styles 等）
@@ -172,9 +198,11 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
   `<v>`，同样不含 `<f>`。工作表名与文件名由服务端清洗/固定，不采用用户输入的 sheet 名。
 - 字符串最长保留 32767 字符（Excel 单元格上限），非法 XML 控制字符被移除。
 - 导出接口要求创建者 Bearer；未授权 401、凭证错误 403、不存在 404；不会返回其它系统/表格的名单。
-- 当前导出提供 `.xlsx` 数据工作簿与显式单表扁平 `.csv`（不含汇总工作表），不包含 Excel 交互式「表格对象」（ListObject）、筛选器、数据验证下拉、图表或透视表；
-  如果要把下拉选项/筛选做成 Excel 原生交互表格，需要额外生成 `xl/tables/tableN.xml` 与关系/内容类型条目（当前未实现）。
+- 当前服务端导出已包含交互式表格对象（ListObject）与 AutoFilter，收集表 `select` 列带列表数据验证下拉；仍不包含图表、透视表、
+  条件格式或跨工作表隐藏选项源；浏览器电子表格房间本地导出仍只写出数据网格（未传 `table`/`dataValidations`），不是交互式模板。
   `.csv` 不是 `.xlsx` 的替代品，也不支持批量 ZIP 打包导出；客户端「导出 CSV」按钮在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）先弹窗确认。
+  表格/验证的 OOXML 部件、关系与内容类型由共享层测试与 ZIP 读取校验覆盖；尚未在本环境用桌面 Excel/WPS/LibreOffice 实机打开复核，
+  若 Tablet/WPS 版本对表格样式或验证有差异，可只依赖数据本身或关闭相应配置。
 - 日期时间语义：选课/收集表导出中的有效时间戳写为 Excel 1900 日期系统序列号并带 `numFmtId=22`（日期用 `14`），按 UTC 纪元分量计算，
   不受运行环境时区影响；Excel 中按对应墙上时间显示。无效/超出范围的日期保留可读文本回退（收集表 time 列保留原字符串）；
   非时间文本不会被误转。1900-03-01 之前的日期遵循 Excel 1900 日期系统兼容规则，当前不支持 1904 日期系统。

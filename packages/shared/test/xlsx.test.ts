@@ -6,7 +6,7 @@ import {
   createXlsxStyleTable, estimateXlsx, estimateXlsxExport, sanitizeXlsxFilename,
   streamWorksheetXml, streamXlsx, streamZip, xlsxColumnName, xlsxDateCell,
   xlsxDateSerial, xlsxNumberCell,
-  type XlsxCellValue, type XlsxSheet,
+  type XlsxCellValue, type XlsxSheet, type XlsxStreamSheet,
 } from '../src/xlsx.ts'
 
 interface ZipEntry {
@@ -532,4 +532,358 @@ test('导出估算：行数/列数/非空单元格/大小提示与阈值警告',
   const lazy = estimateXlsxExport([{ name: '懒加载', rows: lazyRows() }])
   assert.equal(lazy.rowCount, 6)
   assert.equal(pulled, 5)
+})
+
+test('xlsx：交互式表格生成 tableN.xml、内容类型、工作表关系与 tableParts 顺序正确', () => {
+  const bytes = buildXlsx([
+    {
+      name: '课程汇总',
+      rows: [
+        ['课程ID', '课程标题', '容量'],
+        ['c1', '课程一', 40],
+        ['c2', '课程二', 30],
+      ],
+      table: true,
+    },
+    {
+      name: '名单',
+      rows: [
+        ['学生标识', '备注 "&"<x>'],
+        ['s1', '正常'],
+        ['s2', '旁听'],
+      ],
+      table: { name: 'RosterTable' },
+    },
+    { name: '空表', rows: [], table: true },
+    {
+      name: '仅表头',
+      rows: [['只有表头']],
+      table: true,
+    },
+    {
+      name: '重复表头',
+      rows: [['Id', 'id'], ['1', '2']],
+      table: true,
+    },
+    {
+      name: '混合表头',
+      rows: [['名称', 42], ['a', 'b']],
+      table: true,
+    },
+    {
+      name: '空表头',
+      rows: [['名称', ''], ['a', 'b']],
+      table: true,
+    },
+  ])
+  const entries = readStoredZip(bytes)
+  const names = [...entries.keys()].sort()
+  for (const expected of [
+    '[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels',
+    'xl/styles.xml', 'xl/tables/table1.xml', 'xl/tables/table2.xml',
+    'xl/worksheets/_rels/sheet1.xml.rels', 'xl/worksheets/_rels/sheet2.xml.rels',
+  ]) {
+    assert.ok(names.includes(expected), `缺少条目 ${expected}`)
+  }
+  assert.equal(names.includes('xl/tables/table3.xml'), false)
+  assert.equal(names.includes('xl/worksheets/_rels/sheet3.xml.rels'), false)
+  assert.equal(names.includes('xl/worksheets/_rels/sheet4.xml.rels'), false)
+  assert.equal(names.includes('xl/worksheets/_rels/sheet5.xml.rels'), false)
+  assert.equal(names.includes('xl/worksheets/_rels/sheet6.xml.rels'), false)
+  assert.equal(names.includes('xl/worksheets/_rels/sheet7.xml.rels'), false)
+
+  const contentTypes = decode(entries.get('[Content_Types].xml')!.data)
+  assert.match(
+    contentTypes,
+    /<Override PartName="\/xl\/tables\/table1\.xml" ContentType="application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.table\+xml"\/>/,
+  )
+  assert.match(contentTypes, /PartName="\/xl\/tables\/table2\.xml"/)
+  assert.equal(contentTypes.includes('table3.xml'), false)
+
+  const table1 = decode(entries.get('xl/tables/table1.xml')!.data)
+  assert.match(
+    table1,
+    /^<\?xml version="1\.0" encoding="UTF-8" standalone="yes"\?><table xmlns="http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main" id="1" name="Table1" displayName="Table1" ref="A1:C3" headerRowCount="1" totalsRowCount="0" totalsRowShown="0">/,
+  )
+  assert.match(table1, /<autoFilter ref="A1:C3"\/>/)
+  assert.match(
+    table1,
+    /<tableColumns count="3"><tableColumn id="1" name="课程ID"\/><tableColumn id="2" name="课程标题"\/><tableColumn id="3" name="容量"\/><\/tableColumns>/,
+  )
+  assert.match(
+    table1,
+    /<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"\/><\/table>$/,
+  )
+
+  const table2 = decode(entries.get('xl/tables/table2.xml')!.data)
+  assert.match(table2, /id="2" name="RosterTable" displayName="RosterTable" ref="A1:B3"/)
+  assert.match(table2, /<autoFilter ref="A1:B3"\/>/)
+  // 列名属性正确转义
+  assert.match(table2, /<tableColumns count="2"><tableColumn id="1" name="学生标识"\/><tableColumn id="2" name="备注 &quot;&amp;&quot;&lt;x&gt;"\/><\/tableColumns>/)
+
+  const rels1 = decode(entries.get('xl/worksheets/_rels/sheet1.xml.rels')!.data)
+  assert.match(
+    rels1,
+    /<Relationship Id="rId1" Type="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships\/table" Target="\.\.\/tables\/table1\.xml"\/>/,
+  )
+  const rels2 = decode(entries.get('xl/worksheets/_rels/sheet2.xml.rels')!.data)
+  assert.match(
+    rels2,
+    /<Relationship Id="rId1" Type="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships\/table" Target="\.\.\/tables\/table2\.xml"\/>/,
+  )
+
+  const sheet1 = decode(entries.get('xl/worksheets/sheet1.xml')!.data)
+  assert.match(sheet1, /<worksheet xmlns="http:\/\/schemas\.openxmlformats\.org\/spreadsheetml\/2006\/main" xmlns:r="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships">/)
+  assert.ok(sheet1.includes('</sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>'))
+  const sheet2 = decode(entries.get('xl/worksheets/sheet2.xml')!.data)
+  assert.ok(sheet2.includes('</sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts></worksheet>'))
+  // 跳过表格的工作表不出现 xmlns:r / tableParts，也不生成关系文件
+  for (let i = 3; i <= 7; i++) {
+    const sheet = decode(entries.get(`xl/worksheets/sheet${i}.xml`)!.data)
+    assert.equal(sheet.includes('tableParts'), false, `sheet${i} 不应包含 tableParts`)
+    assert.equal(sheet.includes('xmlns:r'), false, `sheet${i} 不应声明 xmlns:r`)
+  }
+})
+
+test('xlsx：表格名称全局唯一、自动命名避开显式名称，非法/重复显式名称报错', () => {
+  const twoDefaults = readStoredZip(buildXlsx([
+    { name: '表1', rows: [['A'], ['1']], table: true },
+    { name: '表2', rows: [['B'], ['2']], table: true },
+  ]))
+  assert.match(decode(twoDefaults.get('xl/tables/table1.xml')!.data), /id="1" name="Table1" displayName="Table1"/)
+  assert.match(decode(twoDefaults.get('xl/tables/table2.xml')!.data), /id="2" name="Table2" displayName="Table2"/)
+
+  // 显式名称先占位：自动名称避开被显式使用的 Table1
+  const collision = readStoredZip(buildXlsx([
+    { name: '默认', rows: [['A'], ['1']], table: true },
+    { name: '显式', rows: [['B'], ['2']], table: { name: 'Table1' } },
+  ]))
+  assert.match(decode(collision.get('xl/tables/table1.xml')!.data), /id="1" name="Table2" displayName="Table2"/)
+  assert.match(decode(collision.get('xl/tables/table2.xml')!.data), /id="2" name="Table1" displayName="Table1"/)
+
+  // 合法字符：下划线开头、含点与数字，最多 255 字符
+  const custom = readStoredZip(buildXlsx([
+    { name: '自定义', rows: [['A'], ['1']], table: { name: `_T${'.1'.repeat(40)}` } },
+  ]))
+  assert.match(decode(custom.get('xl/tables/table1.xml')!.data), /name="_T\.1\.1\.1/)
+
+  assert.throws(
+    () => buildXlsx([{ name: '非法', rows: [['A'], ['1']], table: { name: 'Bad Name' } }]),
+    /表格名称不合法/,
+  )
+  assert.throws(
+    () => buildXlsx([{ name: '非法', rows: [['A'], ['1']], table: { name: '1Table' } }]),
+    /表格名称不合法/,
+  )
+  assert.throws(
+    () => buildXlsx([{ name: '非法', rows: [['A'], ['1']], table: { name: 'A'.repeat(256) } }]),
+    /表格名称不合法/,
+  )
+  assert.throws(
+    () => buildXlsx([
+      { name: '一', rows: [['A'], ['1']], table: { name: 'DupName' } },
+      { name: '二', rows: [['B'], ['2']], table: { name: 'dupname' } },
+    ]),
+    /表格名称重复/,
+  )
+})
+
+test('xlsx：列表数据验证的 XML 转义/公式引用/内联引用与非法条目确定性跳过', () => {
+  const rows: XlsxCellValue[][] = [
+    ['ID', '名称', '类型', '数量'],
+    ['r1', '甲', '现场', 1],
+    ['r2', '乙', '线上', 2],
+    ['r3', '丙', '现场', 3],
+  ]
+  const bytes = buildXlsx([{
+    name: '验证',
+    rows,
+    dataValidations: [
+      { sqref: 'c2:c4', options: ['现场', '线上'] },
+      { sqref: 'D2:D4', formula: '=选项!$A$1:$A$5' },
+      { sqref: 'B2:B4', options: ['A"B', 'C<&>'] },
+      { sqref: 'A2', options: ['是', '否'], allowBlank: false },
+      { sqref: 'D3', formula: 'Lists!$A$1:$A$3', allowBlank: false },
+      // 以下均应被跳过
+      { sqref: 'A3', options: ['甲', '乙'], formula: '选项!$A$1:$A$2' },
+      { sqref: 'A4', options: [] },
+      { sqref: 'B4', options: ['换行\n项', '正常'] },
+      { sqref: 'C4', options: ['含,逗号', '正常'] },
+      { sqref: 'D4', options: ['x'.repeat(256)] },
+      { sqref: 'Sheet1!B2:B4', options: ['a'] },
+      { sqref: 'B4:B2', options: ['a'] },
+      { sqref: 'D2:D5', options: ['a'] },
+      { sqref: 'E2:E4', options: ['a'] },
+      { sqref: 'B0:B2', options: ['a'] },
+      { sqref: 'B2:B3 C2:C3', options: ['a'] },
+      { sqref: 'not-a-ref', options: ['a'] },
+    ],
+  }])
+  const entries = readStoredZip(bytes)
+  const sheet = decode(entries.get('xl/worksheets/sheet1.xml')!.data)
+  assert.equal(sheet.includes('tableParts'), false)
+  assert.equal(sheet.includes('xmlns:r'), false, '仅有数据验证时不需要表格关系命名空间')
+  assert.ok(sheet.includes('</sheetData><dataValidations count="5">'))
+  assert.ok(sheet.includes('</dataValidations></worksheet>'))
+  assert.ok(sheet.indexOf('</sheetData>') < sheet.indexOf('<dataValidations'))
+  assert.ok(sheet.indexOf('</dataValidations>') < sheet.indexOf('</worksheet>'))
+
+  // 内联列表小写 sqref 规范化；allowBlank 默认 1
+  assert.match(
+    sheet,
+    /<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="stop" sqref="C2:C4"><formula1>&quot;现场,线上&quot;<\/formula1><\/dataValidation>/,
+  )
+  // 显式公式引用去掉前导 =
+  assert.match(sheet, /sqref="D2:D4"><formula1>选项!\$A\$1:\$A\$5<\/formula1><\/dataValidation>/)
+  // 选项内引号双写，文本与属性 XML 转义
+  assert.match(
+    sheet,
+    /sqref="B2:B4"><formula1>&quot;A&quot;&quot;B,C&lt;&amp;&gt;&quot;<\/formula1><\/dataValidation>/,
+  )
+  // 单格 sqref 与 allowBlank="0"
+  assert.match(sheet, /allowBlank="0" showInputMessage="1" showErrorMessage="1" errorStyle="stop" sqref="A2"><formula1>&quot;是,否&quot;<\/formula1><\/dataValidation>/)
+  assert.match(sheet, /allowBlank="0" showInputMessage="1" showErrorMessage="1" errorStyle="stop" sqref="D3"><formula1>Lists!\$A\$1:\$A\$3<\/formula1><\/dataValidation>/)
+  // 被跳过的条目不应留下痕迹
+  for (const sqref of ['A3', 'A4', 'B4', 'C4', 'D4', 'D2:D5', 'E2:E4', 'B0:B2']) {
+    assert.equal(sheet.includes(`sqref="${sqref}"`), false, `非法条目 ${sqref} 应被跳过`)
+  }
+  assert.equal(sheet.includes('Sheet1!'), false)
+  assert.equal(sheet.includes('换行'), false)
+  assert.equal(sheet.includes('含,逗号'), false)
+  assert.equal(sheet.includes('x'.repeat(100)), false)
+})
+
+test('流式：表格与数据验证的同步/流式部件一致，压缩启用时仍分块输出且不预读全部行', async () => {
+  const styles = createXlsxStyleTable({ integer: true })
+  const syncRowsA: XlsxCellValue[][] = [['序号', '名称', '选择']]
+  for (let i = 0; i < 150; i++) syncRowsA.push([xlsxNumberCell(i + 1, 'integer'), `行-${i}`, i % 2 === 0 ? '是' : '否'])
+  const syncRowsB: XlsxCellValue[][] = [['编号', '分类', '备注', '选择']]
+  for (let i = 0; i < 220; i++) syncRowsB.push([i + 1, `类-${i % 5}`, '重复的说明文字'.repeat(2), '甲'])
+  const widthsA = [10, 16, 10]
+  const widthsB = [10, 12, 32, 10]
+
+  const sync = buildXlsx([
+    {
+      name: '主表',
+      rows: syncRowsA,
+      columnWidths: widthsA,
+      table: true,
+      dataValidations: [{ sqref: 'C2:C151', options: ['是', '否'] }],
+    },
+    {
+      name: '异步表',
+      rows: syncRowsB,
+      columnWidths: widthsB,
+      table: { name: 'AsyncTable' },
+      dataValidations: [{ sqref: 'D2:D221', options: ['甲', '乙'] }],
+    },
+  ], { styles })
+  const syncEntries = readZip(sync, 0)
+
+  function* rowsB(): Generator<XlsxCellValue[], void, void> {
+    for (const row of syncRowsB) yield row
+  }
+  const streamSheets: XlsxStreamSheet[] = [
+    {
+      name: '主表',
+      rows: syncRowsA,
+      rowCount: syncRowsA.length,
+      columnCount: 3,
+      columnWidths: widthsA,
+      table: true,
+      dataValidations: [{ sqref: 'C2:C151', options: ['是', '否'] }],
+    },
+    {
+      name: '异步表',
+      rows: rowsB(),
+      rowCount: syncRowsB.length,
+      columnCount: 4,
+      columnWidths: widthsB,
+      table: { name: 'AsyncTable' },
+      dataValidations: [{ sqref: 'D2:D221', options: ['甲', '乙'] }],
+    },
+  ]
+  async function* compressAll(source: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+    const parts: Uint8Array[] = []
+    for await (const chunk of source) parts.push(chunk)
+    yield deflateRawSync(concatChunks(parts))
+  }
+  const streamChunks: Uint8Array[] = []
+  for await (const chunk of streamXlsx(streamSheets, { styles, compress: true, compressStream: compressAll, batchChars: 1024 })) {
+    streamChunks.push(chunk)
+  }
+  assert.ok(streamChunks.length > 10, `流式工作簿应分多块，实际 ${streamChunks.length}`)
+  const streamBytes = concatChunks(streamChunks)
+  const streamEntries = readZip(streamBytes, 8)
+  assert.deepEqual([...streamEntries.keys()].sort(), [...syncEntries.keys()].sort())
+  for (const [name, entry] of streamEntries) {
+    assert.equal(entry.flags, 0x0008)
+    assert.equal(entry.method, 8)
+    assert.deepEqual(entry.data, syncEntries.get(name)!.data, `${name} 应与同步构建一致`)
+  }
+  // 额外静态/小部件同时存在
+  assert.ok(streamEntries.has('xl/tables/table1.xml'))
+  assert.ok(streamEntries.has('xl/tables/table2.xml'))
+  assert.ok(streamEntries.has('xl/worksheets/_rels/sheet1.xml.rels'))
+  assert.ok(streamEntries.has('xl/worksheets/_rels/sheet2.xml.rels'))
+  // 工作表内顺序：dataValidations 在 tableParts 之前
+  const sheet1 = decode(streamEntries.get('xl/worksheets/sheet1.xml')!.data)
+  assert.ok(sheet1.indexOf('</sheetData>') < sheet1.indexOf('<dataValidations'))
+  assert.ok(sheet1.indexOf('</dataValidations>') < sheet1.indexOf('<tableParts'))
+
+  // 单独流式工作表：异步行源 + 表格，提前停止不会拉取全部行
+  let produced = 0
+  async function* bigSource(): AsyncGenerator<XlsxCellValue[], void, void> {
+    produced += 1
+    yield ['序号', '选择']
+    for (let i = 1; i < 4000; i++) {
+      produced += 1
+      yield [i, i % 2 === 0 ? '是' : '否']
+    }
+  }
+  let chunkCount = 0
+  let firstChunkText = ''
+  for await (const chunk of streamWorksheetXml(bigSource(), {
+    rowCount: 4000,
+    columnCount: 2,
+    columnWidths: [10, 10],
+    styles,
+    batchChars: 512,
+    table: true,
+    dataValidations: [{ sqref: 'B2:B4000', options: ['是', '否'] }],
+  })) {
+    if (chunkCount === 0) firstChunkText = decode(chunk)
+    chunkCount += 1
+    if (chunkCount === 3) break
+  }
+  assert.equal(chunkCount, 3)
+  assert.ok(produced < 100, `提前停止后不应预读全部行，实际产生 ${produced} 行`)
+  assert.match(firstChunkText, /xmlns:r="http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006\/relationships"/)
+})
+
+test('xlsx：未启用表格/数据验证时保持旧版条目集合与工作表 XML（不新增任何部件）', () => {
+  const sheets: XlsxSheet[] = [
+    { name: '普通表', rows: [['名称', '数量'], ['甲', 1]] },
+    { name: '空表', rows: [] },
+  ]
+  const bytes = buildXlsx(sheets)
+  const entries = readStoredZip(bytes)
+  assert.deepEqual([...entries.keys()], [
+    '[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels',
+    'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml',
+  ])
+  const contentTypes = decode(entries.get('[Content_Types].xml')!.data)
+  assert.equal(contentTypes.includes('/xl/tables/'), false)
+  const sheet1 = decode(entries.get('xl/worksheets/sheet1.xml')!.data)
+  assert.ok(sheet1.endsWith('</sheetData></worksheet>'))
+  assert.equal(sheet1.includes('xmlns:r'), false)
+  assert.equal(sheet1.includes('tableParts'), false)
+  assert.equal(sheet1.includes('dataValidation'), false)
+
+  // 显式传 false / 空数组与省略字段输出逐字节一致
+  const same = buildXlsx([
+    { name: '普通表', rows: [['名称', '数量'], ['甲', 1]], table: false, dataValidations: [] },
+    { name: '空表', rows: [], table: false },
+  ])
+  assert.deepEqual(same, bytes)
 })

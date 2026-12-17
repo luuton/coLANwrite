@@ -2,9 +2,9 @@ import { createDeflateRaw, deflateRawSync } from 'node:zlib'
 import { Readable } from 'node:stream'
 import {
   buildXlsx, createXlsxStyleTable, estimateXlsxExport, sanitizeXlsxFilename, streamXlsx,
-  xlsxDateCell, xlsxNumberCell,
-  type XlsxCellValue, type XlsxExportEstimate, type XlsxSheet, type XlsxStylePresence,
-  type XlsxStyleTable, type XlsxStreamSheet,
+  xlsxColumnName, xlsxDateCell, xlsxNumberCell,
+  type XlsxCellValue, type XlsxDataValidation, type XlsxExportEstimate, type XlsxSheet,
+  type XlsxStylePresence, type XlsxStyleTable, type XlsxStreamSheet, type XlsxTableOption,
 } from '@colanwrite/shared/xlsx'
 import { enrollPhaseText, type EnrollAdminState } from '@colanwrite/shared/enroll'
 import {
@@ -123,6 +123,10 @@ interface SheetSpec {
   /** 总行数（含表头）；用于流式 dimension 与一致性校验 */
   rowCount: number
   rows: () => Iterable<ReadonlyArray<XlsxCellValue>>
+  /** 可选：交互式表格 + AutoFilter（首行为表头；空表/非法表头由共享层自动跳过） */
+  table?: XlsxTableOption
+  /** 可选：列表数据验证 */
+  dataValidations?: readonly XlsxDataValidation[]
 }
 
 function* enrollInfoRows(state: EnrollAdminState, exportedAt: number): Generator<XlsxCellValue[], void, void> {
@@ -184,12 +188,14 @@ function enrollSheetSpecs(state: EnrollAdminState, exportedAt: number): SheetSpe
       columnWidths: [14, 32, 10, 12, 12, 10, 20],
       rowCount: 1 + state.courses.length,
       rows: () => enrollSummaryRows(state),
+      table: true,
     },
     {
       name: '选课名单',
       columnWidths: [14, 32, 8, 24, 10],
       rowCount: 1 + rosterCount,
       rows: () => enrollRosterRows(state),
+      table: true,
     },
   ]
 }
@@ -207,6 +213,10 @@ function materializeSheets(specs: readonly SheetSpec[]): XlsxSheet[] {
     name: spec.name,
     rows: Array.from(spec.rows()),
     columnWidths: spec.columnWidths,
+    ...(spec.table !== undefined ? { table: spec.table } : {}),
+    ...(spec.dataValidations && spec.dataValidations.length > 0
+      ? { dataValidations: spec.dataValidations }
+      : {}),
   }))
 }
 
@@ -238,6 +248,10 @@ function createStreamingWorkbook(
       rows: spec.rows(),
       rowCount: spec.rowCount,
       columnWidths: spec.columnWidths,
+      ...(spec.table !== undefined ? { table: spec.table } : {}),
+      ...(spec.dataValidations && spec.dataValidations.length > 0
+        ? { dataValidations: spec.dataValidations }
+        : {}),
     }))
     yield* streamXlsx(sheets, {
       styles,
@@ -367,29 +381,51 @@ function* collectOptionRows(summary: CollectSummary): Generator<XlsxCellValue[],
   }
 }
 
+/** select 列的列表数据验证：数据列从 E 列（索引 4）开始，覆盖第 2..rowCount 行数据区 */
+function collectSelectValidations(form: CollectForm, rowCount: number): XlsxDataValidation[] {
+  if (rowCount < 2) return []
+  const validations: XlsxDataValidation[] = []
+  for (let index = 0; index < form.columns.length; index++) {
+    const column = form.columns[index]!
+    if (column.type !== 'select') continue
+    const columnName = xlsxColumnName(4 + index)
+    validations.push({
+      sqref: `${columnName}2:${columnName}${rowCount}`,
+      options: column.options ?? [],
+    })
+  }
+  return validations
+}
+
 function collectSheetSpecs(form: CollectForm, rows: readonly CollectRowData[], summary: CollectSummary): SheetSpec[] {
   let optionRowCount = 1
   for (const column of summary.columns) {
     if (column.type === 'select') optionRowCount += Object.keys(column.counts ?? {}).length
   }
+  const dataRowCount = 1 + rows.length
+  const dataValidations = collectSelectValidations(form, dataRowCount)
   return [
     {
       name: '填写数据',
       columnWidths: [8, 40, 20, 16, ...form.columns.map(() => 18)],
-      rowCount: 1 + rows.length,
+      rowCount: dataRowCount,
       rows: () => collectDataRows(form, rows),
+      table: true,
+      ...(dataValidations.length > 0 ? { dataValidations } : {}),
     },
     {
       name: '统计汇总',
       columnWidths: [10, 20, 10, 12, 10, 12, 12, 12, 12, 32],
       rowCount: 1 + summary.columns.length,
       rows: () => collectSummaryRows(summary),
+      table: true,
     },
     {
       name: '选项统计',
       columnWidths: [10, 20, 24, 10],
       rowCount: optionRowCount,
       rows: () => collectOptionRows(summary),
+      table: true,
     },
   ]
 }

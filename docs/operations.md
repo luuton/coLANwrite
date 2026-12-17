@@ -174,7 +174,8 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
   响应头包含 ASCII 回退与 UTF-8 `Content-Disposition`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，
   并记录审计事件 `enroll-exported`/`collect-exported`（含 `format: xlsx|csv` 与实际写出字节数）。
   收集表导出只包含未删除行并与汇总同口径；选课导出包含系统信息、课程汇总、完整名单（仅创建者；CSV 为每课每生一行的扁平名单，空课程输出空学号行）。
-  日期/数字在 `.xlsx` 中带 Excel 语义格式。实现细节见 [excel-export.md](./excel-export.md)；后续优化建议见 [optimization-roadmap.md](./optimization-roadmap.md)。
+  日期/数字在 `.xlsx` 中带 Excel 语义格式。服务端 `.xlsx` 导出的相关数据表带交互式表格与 AutoFilter（`xl/tables/tableN.xml` + 工作表关系/内容类型），
+  收集表 `select` 列在 `填写数据` 数据区附带列表数据验证下拉（空表/非法表头自动跳过，内联选项含逗号/换行或超 255 字符时跳过验证）。实现细节见 [excel-export.md](./excel-export.md)；后续优化建议见 [optimization-roadmap.md](./optimization-roadmap.md)。
 - 电子表格房间：与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；房间记录以 `kind='sheet'` 区分，邀请链接带 `type=sheet`。表格上限为 20 个工作表、每表 2000 行 × 100 列、非空单元格 20000、单格 32767 字符。Excel 导入/导出均在浏览器本地完成，不经过服务端 API、不上传文件；只读观察者可导出但不可导入。限制与 ZIP 预检见 [excel-export.md](./excel-export.md) 第 5 节。
 - Word（`.docx`）导入/导出：在文档编辑页侧栏「导入 / 导出」由浏览器本地完成，不经过服务端、不上传文件；导入上限 5 MB 并做 ZIP 预检，导出不抓取外链图片；观察者可导出不可导入。`.doc` 旧格式不支持，会提示另存为 `.docx`。详见 [decisions.md](./decisions.md) ADR-019。
 
