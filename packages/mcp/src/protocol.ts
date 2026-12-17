@@ -22,11 +22,29 @@ function rpcError(id: unknown, code: number, message: string): Record<string, un
   return { jsonrpc: '2.0', id, error: { code, message } }
 }
 
+export interface McpMessageOptions {
+  /** 输出 JSON-RPC 通知（如 notifications/progress）；缺省时不发送进度 */
+  emit?: (message: Record<string, unknown>) => void
+}
+
+function readProgressToken(params: Record<string, unknown>): string | number | null {
+  const meta = params['_meta']
+  if (!isRecord(meta)) return null
+  const token = meta['progressToken']
+  if (typeof token === 'string') return token.length > 0 && token.length <= 256 ? token : null
+  if (typeof token === 'number') return Number.isFinite(token) ? token : null
+  return null
+}
+
 /**
  * 处理单条 MCP JSON-RPC 2.0 消息（stdio 传输，一行一条 JSON）。
  * 通知（无 id 或 notifications/*）返回 null，不写 stdout。
  */
-export async function handleMcpMessage(message: unknown, config: McpConfig): Promise<Record<string, unknown> | null> {
+export async function handleMcpMessage(
+  message: unknown,
+  config: McpConfig,
+  options: McpMessageOptions = {},
+): Promise<Record<string, unknown> | null> {
   if (!isRecord(message)) {
     return rpcError(null, -32600, 'Invalid Request')
   }
@@ -65,7 +83,24 @@ export async function handleMcpMessage(message: unknown, config: McpConfig): Pro
     if (typeof name !== 'string' || name.length === 0) {
       return rpcError(id, -32602, 'tools/call 缺少工具名 name')
     }
-    const ctx: ToolContext = { config }
+    const progressToken = readProgressToken(params)
+    const emit = options.emit
+    let lastProgress = -Infinity
+    const progress = progressToken !== null && emit
+      ? (value: number, total?: number, messageText?: string): void => {
+          if (!Number.isFinite(value) || value < 0 || value < lastProgress) return
+          lastProgress = value
+          const payload: Record<string, unknown> = { progressToken, progress: value }
+          if (typeof total === 'number' && Number.isFinite(total) && total >= 0) payload['total'] = total
+          if (typeof messageText === 'string' && messageText.trim().length > 0) {
+            payload['message'] = redactText(messageText.trim().slice(0, 200), config)
+          }
+          try {
+            emit({ jsonrpc: '2.0', method: 'notifications/progress', params: payload })
+          } catch { /* 进度通知失败不影响工具执行 */ }
+        }
+      : undefined
+    const ctx: ToolContext = progress ? { config, progress } : { config }
     try {
       const result = await callTool(name, params['arguments'] ?? {}, ctx)
       return ok(textResult(redactUnknown(result, config)))

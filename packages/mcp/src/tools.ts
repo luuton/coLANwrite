@@ -17,6 +17,8 @@ export class ToolError extends Error {
 
 export interface ToolContext {
   config: McpConfig
+  /** 可选 MCP 进度回调（由 tools/call 的 `_meta.progressToken` 触发）；progress 应单调递增 */
+  progress?: (progress: number, total?: number, message?: string) => void
 }
 
 export interface McpTool {
@@ -100,6 +102,11 @@ function readObject(args: Record<string, unknown>, key: string, required: boolea
 
 function encode(value: string): string {
   return encodeURIComponent(value)
+}
+
+function reportProgress(ctx: ToolContext, progress: number, total: number, message: string): void {
+  if (!ctx.progress) return
+  try { ctx.progress(progress, total, message) } catch { /* 进度通知失败不影响工具执行 */ }
 }
 
 function requireAdminToken(ctx: ToolContext): string {
@@ -742,17 +749,23 @@ export const TOOLS: McpTool[] = [
       const format = readExportFormat(args)
       const includeSummary = readBoolean(args, 'includeSummary', false) ?? false
       const ownerToken = resolveOwnerToken(ctx, 'collect', id, args)
+      const totalSteps = includeSummary ? 4 : 3
+      let step = 0
       let summary: Record<string, unknown> | undefined
       if (includeSummary) {
+        reportProgress(ctx, ++step, totalSteps, '正在读取脱敏统计摘要')
         const summaryPath = `/api/forms/${encode(id)}/summary`
         const raw = await requestJson<unknown>(ctx.config, 'GET', summaryPath, bearer(ownerToken))
         summary = sanitizeCollectSummaryResponse(raw)
       }
       const extension = format === 'csv' ? 'csv' : 'xlsx'
       const path = `/api/forms/${encode(id)}/export.${extension}`
+      reportProgress(ctx, ++step, totalSteps, `正在下载 ${extension.toUpperCase()} 导出`)
       const result = await requestBuffer(ctx.config, 'GET', path, bearer(ownerToken))
       ensureOk(result, path)
+      reportProgress(ctx, ++step, totalSteps, '正在写入本机导出文件')
       const saved = saveExport(ctx, result, `collect-${id}.${extension}`, args, format)
+      reportProgress(ctx, totalSteps, totalSteps, '导出完成')
       if (summary === undefined) return saved
       return { ...(saved as Record<string, unknown>), summary }
     },
@@ -1114,17 +1127,23 @@ export const TOOLS: McpTool[] = [
       const format = readExportFormat(args)
       const includeSummary = readBoolean(args, 'includeSummary', false) ?? false
       const ownerToken = resolveOwnerToken(ctx, 'enroll', id, args)
+      const totalSteps = includeSummary ? 4 : 3
+      let step = 0
       let summary: Record<string, unknown> | undefined
       if (includeSummary) {
+        reportProgress(ctx, ++step, totalSteps, '正在读取脱敏统计摘要')
         const adminPath = `/api/enroll/systems/${encode(id)}/admin`
         const raw = await requestJson<unknown>(ctx.config, 'GET', adminPath, bearer(ownerToken))
         summary = sanitizeEnrollSummaryResponse(raw)
       }
       const extension = format === 'csv' ? 'csv' : 'xlsx'
       const path = `/api/enroll/systems/${encode(id)}/export.${extension}`
+      reportProgress(ctx, ++step, totalSteps, `正在下载 ${extension.toUpperCase()} 导出`)
       const result = await requestBuffer(ctx.config, 'GET', path, bearer(ownerToken))
       ensureOk(result, path)
+      reportProgress(ctx, ++step, totalSteps, '正在写入本机导出文件')
       const saved = saveExport(ctx, result, `enroll-${id}.${extension}`, args, format)
+      reportProgress(ctx, totalSteps, totalSteps, '导出完成')
       if (summary === undefined) return saved
       return { ...(saved as Record<string, unknown>), summary }
     },

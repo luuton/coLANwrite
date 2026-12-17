@@ -201,7 +201,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 ### 本地 MCP
 
 `npm run mcp` 启动 `packages/mcp` 本地 stdio MCP 服务，将房间/收集表/选课/导出暴露为工具，
-并提供 `owned_resources` 只读发现、标准 `resources`/`prompts` 与可选导出摘要（`includeSummary`）；两个导出工具的 `format` 可选 `xlsx`（默认）或 `csv`。
+并提供 `owned_resources` 只读发现、标准 `resources`/`prompts`、可选导出摘要（`includeSummary`）与导出进度通知（`params._meta.progressToken`）；两个导出工具的 `format` 可选 `xlsx`（默认）或 `csv`。
 配置示例（复制为已被忽略的 `.mcp.json` 并填写本机密钥）、环境变量、工具/资源/提示词清单与权限边界见
 [mcp.md](./mcp.md) 与 [.mcp.example.json](../.mcp.example.json)。MCP 不监听额外端口；
 `COLANWRITE_URL` 指向服务根地址（默认 `https://127.0.0.1:8443`），`COLANWRITE_ADMIN_TOKEN` 只用于 `admin_*` 工具，

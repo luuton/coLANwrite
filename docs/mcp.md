@@ -20,7 +20,7 @@ node --experimental-strip-types packages/mcp/src/index.ts
 
 通常由 MCP 客户端按配置启动，不需要手工运行。stdio 传输规则：
 
-- stdin/stdout 每行一条 JSON-RPC 2.0 消息（`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get`）。通知（无 `id` 或 `notifications/*`）不返回响应；未知方法返回 `-32601`。
+- stdin/stdout 每行一条 JSON-RPC 2.0 消息（`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get`）。通知（无 `id` 或 `notifications/*`）不返回响应；未知方法返回 `-32601`。工具执行期间可按客户端要求输出 `notifications/progress` 通知（见下）。
 - **stdout 只输出协议消息**；诊断日志走 stderr。启动脚本自身不向 stdout 打印任何横幅、提示或安装日志，
   所有错误提示仅写 stderr；`start-mcp.sh` 校验通过后直接 `exec node ...`。设置 `COLANWRITE_MCP_DEBUG=1`
   时服务启动会在 stderr 打印 base URL、工具数与导出目录。
@@ -165,6 +165,17 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 - `savePath` 指向其他路径：视为完整文件路径，父目录会按需创建；目标已存在且位于 `COLANWRITE_EXPORT_DIR` 之外时拒绝覆盖。
 - 符号链接目标一律拒绝；新目录以 `0700`、文件以 `0600` 尽力设置权限（Windows/受限文件系统不支持时忽略 chmod）。
 - MCP 结果只返回路径与大小，不把 `.xlsx`/`.csv` 以 base64 塞进上下文，避免大文件污染对话上下文。
+
+### 进度通知
+
+当 `tools/call` 的 `params._meta.progressToken` 为 1–256 字符的非空字符串或有限数字时，服务端可在返回最终响应前先输出 JSON-RPC 通知：
+
+```json
+{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":"op-1","progress":1,"total":3,"message":"正在下载 XLSX 导出"}}
+```
+
+- 目前 `collect_export_excel` 与 `enroll_export_excel` 按步骤发送进度（`includeSummary: true` 时为 4 步：读取脱敏摘要 → 下载导出 → 写入本机文件 → 完成；否则为 3 步）；`progress` 单调递增，`total` 为总步数，`message` 为中文说明。
+- 未提供或非法的 `progressToken` 不发送进度通知；进度通知与最终响应都按行写 stdout，并同样执行敏感值脱敏；进度输出失败不影响工具执行与最终结果。
 
 ## MCP 资源与提示词
 

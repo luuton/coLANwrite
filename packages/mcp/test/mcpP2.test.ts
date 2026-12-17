@@ -787,6 +787,88 @@ test('MCP 导出 format：csv 走 /export.csv、保留 .csv 文件名与 BOM，�
   assert.equal(mock.requests.length, beforeInvalid, '非法 format 不应发起 HTTP 请求')
 })
 
+test('MCP 进度通知：tools/call 的 _meta.progressToken 触发按序 notifications/progress', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'colanwrite-mcp-progress-'))
+  const csv = String.fromCharCode(0xFEFF) + '列A\r\n值1\r\n'
+  const mock = await startMock((req) => {
+    if (req.url === '/api/forms/FORM12/summary') {
+      return { json: { summary: { formId: 'FORM12', totalRows: 1, authors: 1, columns: [] } } }
+    }
+    if (req.url === '/api/forms/FORM12/export.csv') {
+      return { headers: { 'content-type': 'text/csv; charset=utf-8' }, raw: csv }
+    }
+    return { status: 404, json: { error: 'not found' } }
+  })
+  t.after(async () => {
+    await mock.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const config = loadConfig({
+    COLANWRITE_URL: mock.baseUrl,
+    COLANWRITE_OWNER_TOKENS: JSON.stringify({ 'collect:FORM12': 'owner-secret-progress' }),
+    COLANWRITE_EXPORT_DIR: join(dir, 'exports'),
+  })
+  const notifications: any[] = []
+  let seq = 0
+  const rpc = (method: string, params?: Record<string, unknown>) => handleMcpMessage(
+    { jsonrpc: '2.0', id: ++seq, method, ...(params ? { params } : {}) },
+    config,
+    { emit: (message) => notifications.push(message) },
+  ) as Promise<any>
+
+  const response = await rpc('tools/call', {
+    name: 'collect_export_excel',
+    arguments: { id: 'FORM12', format: 'csv', includeSummary: true },
+    _meta: { progressToken: 'progress-1' },
+  })
+  assert.ok(response.result)
+  assert.equal(response.result.isError, undefined)
+  assert.equal(notifications.length, 4)
+  for (const notification of notifications) {
+    assert.equal(notification.jsonrpc, '2.0')
+    assert.equal(notification.method, 'notifications/progress')
+    assert.equal(notification.params.progressToken, 'progress-1')
+    assert.equal(notification.params.total, 4)
+  }
+  assert.deepEqual(notifications.map((item) => item.params.progress), [1, 2, 3, 4])
+  assert.match(notifications[0].params.message, /摘要/)
+  assert.match(notifications[1].params.message, /下载 CSV/)
+  assert.match(notifications[2].params.message, /写入/)
+  assert.match(notifications[3].params.message, /完成/)
+  assert.equal(JSON.stringify(notifications).includes('owner-secret-progress'), false)
+
+  notifications.length = 0
+  const numeric = await rpc('tools/call', {
+    name: 'collect_export_excel',
+    arguments: { id: 'FORM12', format: 'csv' },
+    _meta: { progressToken: 42 },
+  })
+  assert.ok(numeric.result)
+  assert.deepEqual(notifications.map((item) => item.params.progress), [1, 2, 3])
+  assert.deepEqual(notifications.map((item) => item.params.total), [3, 3, 3])
+  assert.ok(notifications.every((item) => item.params.progressToken === 42))
+
+  notifications.length = 0
+  await rpc('tools/call', { name: 'collect_export_excel', arguments: { id: 'FORM12', format: 'csv' } })
+  assert.equal(notifications.length, 0, '未提供 progressToken 时不发送进度通知')
+
+  await rpc('tools/call', {
+    name: 'collect_export_excel',
+    arguments: { id: 'FORM12', format: 'csv' },
+    _meta: { progressToken: { invalid: true } },
+  })
+  assert.equal(notifications.length, 0, '非法 progressToken 被忽略')
+
+  notifications.length = 0
+  const invalid = await rpc('tools/call', {
+    name: 'collect_export_excel',
+    arguments: { id: 'FORM12', format: 'pdf' },
+    _meta: { progressToken: 'progress-err' },
+  })
+  assert.equal(invalid.result.isError, true)
+  assert.equal(notifications.length, 0, '参数校验失败前不发送进度')
+})
+
 test('MCP TLS/CA：回环自签默认放宽、显式 CA 校验与缺失 CA 报错', { timeout: 25_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'colanwrite-mcp-tls-'))
   const certDir = join(dir, 'certs')
