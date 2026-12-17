@@ -1,29 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CollabMode } from '@colanwrite/shared'
+import { useCallback, useEffect, useState } from 'react'
+import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
-import { snapshotJsonAt } from '../collab/historyRestore.ts'
-import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
+import type { TemplateId } from './templates.ts'
 import { Lobby } from './Lobby.tsx'
-import { EditorPane } from './EditorPane.tsx'
+import { DocWorkspace } from './DocWorkspace.tsx'
+import { SheetWorkspace } from './Sheet/SheetWorkspace.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
-import { PresencePanel } from './PresencePanel.tsx'
-import { OutlinePanel } from './OutlinePanel.tsx'
-import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
-import { PwaPanel } from './PwaPanel.tsx'
-import { HistoryPanel } from './HistoryPanel.tsx'
-import { ExportPanel } from './ExportPanel.tsx'
-import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
+import { EnrollPage } from './Enroll/EnrollPage.tsx'
+import { EnrollAdminPage } from './Enroll/EnrollAdminPage.tsx'
+import { CollectPage } from './Collect/CollectPage.tsx'
 import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 
 const MODE_KEY = 'colanwrite:mode'
@@ -41,11 +37,12 @@ function readInitialMode(): CollabMode {
 
 // 链接里的房间要先经过大厅的入房检查，未确认之前不要连接协同服务。
 type RoomTarget =
-  | { code: string; active: false; rejected?: boolean; requiresPassword?: boolean }
-  | { code: string; active: true; password?: string }
+  | { code: string; active: false; kind: RoomKind; rejected?: boolean; requiresPassword?: boolean }
+  | { code: string; active: true; kind: RoomKind; password?: string; template?: TemplateId }
 
 function readInitialRoom(): RoomTarget | null {
-  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status') return null
+  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status'
+    || location.pathname === '/enroll' || location.pathname === '/enroll/admin' || location.pathname === '/collect') return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
@@ -59,7 +56,8 @@ function readInitialRoom(): RoomTarget | null {
     clientLog.warn('invalid-short-code', raw)
     return null
   }
-  return { code: raw, active: false, requiresPassword: params.get('protected') === '1' }
+  const kind: RoomKind = params.get('type') === 'sheet' ? 'sheet' : 'doc'
+  return { code: raw, active: false, kind, requiresPassword: params.get('protected') === '1' }
 }
 
 export function App() {
@@ -92,33 +90,21 @@ export function App() {
   const canUseServerMode = collabEnabled(capabilities.info)
 
   const isReadOnly = observeOnly || collab.access === 'readonly'
-  const self = useMemo(
-    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: isReadOnly }),
-    [collab.doc, effectiveName, userColor, isReadOnly]
-  )
 
-  // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
-  const [replaying, setReplaying] = useState(false)
-  // 待应用的恢复请求。回放期间编辑器只读，必须等面板退出后再写。
-  const [pendingRestore, setPendingRestore] = useState<number | null>(null)
-
-  const { editor } = useCollaborativeEditor({
-    doc: collab.doc,
-    provider: collab.provider,
-    user: self,
-    editable: !replaying && !isReadOnly,
-  })
-
-  // 恢复到某版本：等回放面板退出、编辑器重新可写之后再写入。
-  // 直接在回放态下写会被只读拦掉，所以这里靠 replaying 变化来触发。
+  // 电子表格的 P2P 兜底：无对端时 status.synced 可能一直为 false，1.5 秒后按本地就绪处理。
+  // 与文档模板注入的就绪条件保持一致；切房、离开或口令重试时复位。
+  const [p2pReady, setP2pReady] = useState(false)
   useEffect(() => {
-    if (pendingRestore === null || replaying) return
-    if (!editor || editor.isDestroyed) return
-    const json = collab.history ? snapshotJsonAt(collab.history, pendingRestore) : null
-    setPendingRestore(null)
-    if (!json) return
-    editor.commands.setContent(json)
-  }, [pendingRestore, replaying, editor, collab.history])
+    setP2pReady(false)
+    if (!target?.active || target.kind !== 'sheet' || mode !== 'p2p') return
+    const timer = window.setTimeout(() => setP2pReady(true), 1500)
+    return () => window.clearTimeout(timer)
+  }, [mode, target?.active, target?.code, target?.kind])
+
+  const sheetReady = collab.persistence === 'ready'
+    && (collab.status.synced || (mode === 'p2p' && p2pReady))
+
+  const activeRoomKind = target?.active ? target.kind : null
 
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
@@ -128,32 +114,37 @@ export function App() {
     if (room) url.searchParams.set('room', room)
     else url.searchParams.delete('room')
     url.searchParams.set('mode', mode)
+    if (activeRoomKind === 'sheet') url.searchParams.set('type', 'sheet')
+    else url.searchParams.delete('type')
     if (observeOnly) url.searchParams.set('observe', '1')
     else url.searchParams.delete('observe')
     if (protectedP2p) url.searchParams.set('protected', '1')
     else url.searchParams.delete('protected')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode, protectedP2p, observeOnly])
+  }, [room, mode, protectedP2p, observeOnly, activeRoomKind])
 
-  const enterRoom = useCallback((code: string, password?: string, readOnly = false) => {
-    // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
-    if (password) rememberRoomProtection(code, true)
-    setObserveOnly(readOnly)
-    setTarget({ code, active: true, password })
-  }, [])
+  const enterRoom = useCallback(
+    (code: string, password?: string, readOnly = false, template?: TemplateId, kind: RoomKind = 'doc') => {
+      // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
+      if (password) rememberRoomProtection(code, true)
+      setObserveOnly(readOnly)
+      setTarget({
+        code, active: true, password, kind,
+        // 模板只属于富文本文档房间；电子表格不使用文档模板。
+        template: kind === 'doc' && template && template !== 'blank' ? template : undefined,
+      })
+    }, []
+  )
 
   const leaveRoom = useCallback(() => {
     setTarget(null)
     setObserveOnly(false)
-    setReplaying(false)
-    setPendingRestore(null)
   }, [])
 
   const reenterP2pPassword = (): void => {
     if (!target?.active) return
-    setTarget({ code: target.code, active: false, requiresPassword: true })
-    setReplaying(false)
+    setTarget({ code: target.code, active: false, kind: target.kind, requiresPassword: true })
   }
 
   const changeMode = (next: CollabMode): void => {
@@ -174,8 +165,7 @@ export function App() {
   // 包括离线打开文档后恢复联网、服务端要求重新提供口令的情况。
   useEffect(() => {
     if (target?.active && collab.status.phase === 'auth-failed') {
-      setTarget({ code: target.code, active: false, rejected: true })
-      setReplaying(false)
+      setTarget({ code: target.code, active: false, kind: target.kind, rejected: true })
     }
   }, [target, collab.status.phase])
 
@@ -200,6 +190,32 @@ export function App() {
     return (
       <div className="app-shell">
         <StatusPage />
+      </div>
+    )
+  }
+
+  // 管理后台与选课前端分开：/enroll/admin 独立路由，仅创建者凭证可用
+  if (location.pathname === '/enroll/admin') {
+    return (
+      <div className="app-shell">
+        <EnrollAdminPage />
+      </div>
+    )
+  }
+
+  // 收集表 / 选课系统是独立页面，不进入房间或协同编辑器流程
+  if (location.pathname === '/enroll') {
+    return (
+      <div className="app-shell">
+        <EnrollPage />
+      </div>
+    )
+  }
+
+  if (location.pathname === '/collect') {
+    return (
+      <div className="app-shell">
+        <CollectPage />
       </div>
     )
   }
@@ -233,11 +249,12 @@ export function App() {
             <span>coLANwrite</span>
           </h1>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
-            requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
+            requiresPassword={!!target.password} roomKind={target.kind}
+            onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
-            serverDisabled={!canUseServerMode} serverDisabledReason="当前后端仅提供 P2P 信令，不支持服务器模式" />
+            serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
           <input
             className="name-input"
             value={userName}
@@ -257,46 +274,31 @@ export function App() {
         serverOrigin={collab.backend?.origin}
         onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
 
-      <main className="app-main">
-        <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
-        <aside className="app-sidebar">
-          <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} selfReadOnly={isReadOnly} />
-          <OutlinePanel editor={editor} synced={collab.status.synced} />
-          <BackendPanel backend={collab.backend} />
-          <TrafficPanel
-            lastUpdateBytes={collab.lastUpdateBytes}
-            totalUpdateBytes={collab.totalUpdateBytes}
-            persistence={collab.persistence}
-          />
-          <HistoryPanel
-            history={collab.history}
-            historySize={collab.historySize}
-            onReplayModeChange={setReplaying}
-            onRestore={setPendingRestore}
-            canRestore={!isReadOnly}
-          />
-          <ExportPanel editor={editor} room={target.code} />
-          <PwaPanel />
-          <section className="help-panel">
-            <header className="panel-header"><h2>提示</h2></header>
-            <ul>
-              <li>P2P 演示请等状态显示"已同步"后再关闭服务器。</li>
-              <li>超过 13 人建议切回服务器模式。</li>
-              <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
-              <li>
-                <a className="inline-link" href="/guide">使用指南</a>
-                <span aria-hidden="true"> · </span>
-                <a className="inline-link" href="/status">连接诊断</a>
-                <span aria-hidden="true"> · </span>
-                <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
-                  GitHub
-                </a>
-                <span className="help-version">v{__APP_VERSION__}</span>
-              </li>
-            </ul>
-          </section>
-        </aside>
-      </main>
+      {target.kind === 'sheet' ? (
+        <SheetWorkspace
+          key={`sheet:${target.code}`}
+          collab={collab}
+          room={target.code}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+          ready={sheetReady}
+          seedInitial={!isReadOnly}
+        />
+      ) : (
+        <DocWorkspace
+          key={`doc:${target.code}:${target.template ?? 'none'}`}
+          collab={collab}
+          room={target.code}
+          mode={mode}
+          template={target.template}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+        />
+      )}
     </div>
   )
 }

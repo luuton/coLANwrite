@@ -107,6 +107,9 @@ packages/shared/        ← 三人共用的契约层
   src/provider/base.ts    共用状态机（phase / synced / 事件分发）
   src/protocol.ts         短码规则等纯函数（服务端也用它，故不可引 Yjs）
   src/awareness.ts        在线用户读取、颜色生成
+  src/xlsx.ts             零依赖真正 XLSX（STORED ZIP + OOXML）生成与文件名清洗
+  src/enroll.ts           学生标识正则校验/规范化纯函数（服务端与前端共用）
+  src/collect.ts          收集表列校验/行结构/汇总纯函数
 
 packages/server/
   src/stack.ts            单端口 TLS 服务，复用 页面/collab/signaling/api
@@ -116,12 +119,25 @@ packages/server/
   src/http-api.ts         /api/rooms 等
   src/discovery.ts        UDP 局域网通告，scripts/discover.ts 接收并显示入口
   src/tls.ts              证书加载与 SAN 校验
+  src/feature-api.ts      /api/forms*、/api/enroll*、identity-config 与 .xlsx 导出路由
+  src/forms.ts            收集表 v2（ownerHash/分片/汇总/exportData）
+  src/enroll.ts           选课多系统权威状态（生命周期/串行队列/身份占位/学生标识正则规则）
+  src/excel-export.ts     选课与收集表工作簿组装
+  src/enroll-ws.ts        /enroll-ws?system= 脱敏广播
+
+packages/mcp/
+  src/index.ts            stdio 入口（stdin 逐行 JSON-RPC，stdout 仅协议，stderr 诊断）
+  src/config.ts           环境变量加载（URL/管理令牌/owner 映射/导出目录/TLS）
+  src/http.ts             node:http/https 客户端（兼容本地自签 CA）
+  src/protocol.ts         initialize/notifications/ping/tools/list/tools/call
+  src/tools.ts            房间/收集表/选课/管理/导出工具定义
 
 packages/client/
   src/collab/useCollab.ts        会话生命周期（唯一创建 Y.Doc 的地方）
   src/editor/useCollaborativeEditor.ts  TipTap + Yjs 绑定
   src/ui/                        页面与面板
   src/pwa/register.ts            Service Worker 注册与状态
+  src/storage/webdav.ts          用户自有 WebDAV 备份客户端（凭据只存 localStorage）
 
 scripts/                启动器与工具（serve-full / serve-p2p / gen-cert / stop）
 *.cmd                   Windows 一键启停
@@ -135,7 +151,8 @@ scripts/                启动器与工具（serve-full / serve-p2p / gen-cert /
 npm run dev:full      # 方案 B（完整服务），默认 8443
 npm run dev:p2p       # 方案 A（仅信令）
 npm run build:client  # 构建前端
-npm test              # 31 个单元测试
+npm test              # 全量单元/集成测试（含 shared/server/mcp/client）
+npm run mcp           # 启动本地 stdio MCP 服务（通常由 MCP 客户端调用）
 npm run typecheck     # 两个 tsconfig 都检查
 npm run stop          # 清理端口（支持 PORT=8443,8447）
 npm run cert          # 生成覆盖本机全部 IP 的证书
@@ -159,6 +176,9 @@ Windows 用户可直接双击 `start.cmd` / `stop.cmd` / `rebuild.cmd`。
 | **CRDT 不能保证配额约束** | 并发选课会超额。名额类业务必须服务端裁决 |
 | **API 不能被 Service Worker 缓存** | 已加入 denylist，否则显示过期房间列表 |
 | **单字增量约 20 字节** | 6238 字文档实测；含帧头约 30-40 字节 |
+| **MCP 的 stdout 只能写协议 JSON** | 日志/诊断走 stderr；否则 MCP 客户端会解析失败。stdio 按行分隔 JSON-RPC |
+| **学生标识规则是整串匹配且不回改旧名单** | 修改 `studentIdPattern` 只影响新识别/新选课；旧学生仍可退课。`drop` 不要重新校验新规则 |
+| **Excel 导出是真正 OOXML，不靠第三方库** | 生成器在 `shared/xlsx.ts`；保持零依赖、文本用 inlineStr（避免公式注入）、数字列用原生数值单元格 |
 | **HTTPS 页面不能连 ws:// 或 http 后端** | 混合内容拦截，且不报明确错误 |
 | **跨源 WSS 可用** | 实测 HTTPS 静态站可直连另一主机的 wss |
 
@@ -188,9 +208,10 @@ npm run build:client
 
 | 功能 | 状态 |
 | --- | --- |
-| WebDAV 云备份 | 未开始 |
-| 在线收集表 | 未开始 |
-| 选课配额裁决 | 未开始（设计见 project.md §4.5） |
+| WebDAV 云备份 | 已实现：`storage/webdav.ts` + `ui/BackupPanel.tsx`。配置/凭据只存 localStorage，PUT 原始 Yjs 快照（可选 JSON 副本），GET 后先校验再 `Y.applyUpdate` 合并；错误区分 401/404/409/405/超时/CORS，需目标 WebDAV 开 CORS |
+| 在线收集表（F14） | 已实现且默认私有：`/collect` + `ui/Collect/*`（`CollectWorkspace` 创建者视图、`CollectFillPage` 填写者视图）、`api/forms.ts`、`shared/ownedFeatures.ts`；服务端 `forms.ts`（v2 ownerHash/遗留存档、公开表头、HTTP 响应提交串行分片、Hocuspocus `DirectConnection` 写入、汇总）、`feature-api.ts`、`collab-factory.ts appendCollectRow`、`stack.ts passwordOf/rowWriter`；创建者凭证仅本机 localStorage，服务端只存摘要；`collect-*` 受管命名空间且要求 ownerHash；创建者视图强制服务器协同模式，填写者不连接 Y.Doc；「新建房间」含收集表入口（预填标题）；大厅「加入房间」经统一 `GET /api/join/:code` 解析进入（去除主页工具分块与页面互跳）；服务端后台 `/admin` 列出收集表摘要并可删除（断开分片连接、抑制延迟落盘并清理全部 `.ydoc`，失败回滚）；旧 v1 无凭证数据仅后台可见并可清理 |
+| 选课配额裁决（F15） | 已实现且多系统隔离：`/enroll` 学生端与 `/enroll/admin` 独立管理后台 + `ui/Enroll/*`（`EnrollPage`、`EnrollAdminPage`、`useEnrollEvents`、`enrollOptimistic`）、`api/enroll.ts`、`shared/ownedFeatures.ts`；服务端 `enroll.ts`（v2 `{systems,nonces}`、按系统串行队列、nonce 幂等、公开/管理快照、`EnrollIdentityVerifier`/`LocalPlaceholderIdentityVerifier` 与内存 identityToken）、`feature-api.ts` 多系统路由、`enroll-ws.ts?system=` 按系统广播脱敏快照；课程 CRUD 仅创建者；学生端只显示名额与本人状态，不信任请求体自报学号；旧 v1 迁移隐藏短码 `ARCH24`；「新建房间」含选课系统入口并直达管理后台；「加入房间」统一入口在无本机凭证时进入学生端、有凭证进入管理后台；创建者后台与 `/admin` 可删除整个系统（清理课程/名单/nonce/身份 token、关闭 `/enroll-ws` 连接，持久化失败回滚）；`/enroll/admin` 我创建的选课系统列表支持单条与全选批量删除（404 清理本地记录、失败保留）且悬停/长内容不再产生横向滚动条；生命周期 `phase/startAt/startedAt/closedAt` 持久化（旧 v2 缺字段按 open，新系统默认 pending），创建者接口 `POST .../{start,schedule,close}`，250ms 扫描到点自动开始并广播，未开始/已结束返回 NOT_STARTED/CLOSED、仍可查看课程，结束后学生可识别查看个人选课结果；单实例权威 |
+| 本地 MCP 与 Excel 导出 | 已实现：`packages/mcp`（stdio JSON-RPC、零第三方依赖、房间/收集表/选课/规则配置/导出工具）、`shared/src/xlsx.ts` 与 `server/src/excel-export.ts`（真实 `.xlsx`，创建者导出接口 `GET .../export.xlsx`），文档见 `docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md` |
 | 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |
 | 局域网跨设备验收 | 命令行接收与二维码已完成，仍需使用同网段真机复测 |
 

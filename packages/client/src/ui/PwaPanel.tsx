@@ -3,9 +3,9 @@ import { onPwaStateChange, type PwaState } from '../pwa/register.ts'
 
 const STATUS_TEXT: Record<PwaState['status'], { text: string; cls: string }> = {
   registered: { text: '页面已缓存，可离线打开', cls: 'is-ready' },
-  insecure: { text: '需 HTTPS + 可信证书才能离线缓存', cls: 'is-error' },
+  insecure: { text: '需要安全连接（HTTPS）才能启用离线缓存', cls: 'is-error' },
   unsupported: { text: '此浏览器不支持离线缓存', cls: 'is-error' },
-  failed: { text: '离线缓存注册失败', cls: 'is-error' },
+  failed: { text: '离线缓存启用失败', cls: 'is-error' },
 }
 
 /**

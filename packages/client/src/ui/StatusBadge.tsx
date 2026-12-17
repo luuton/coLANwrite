@@ -56,8 +56,8 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
       {showSyncHint && !slow && (
         <span className="status-hint">
           {mode === 'p2p'
-            ? '已发现对端但数据通道未建立，若长时间如此请检查网络'
-            : 'P2P 演示请等"已同步"再关服务器'}
+            ? '已发现协作者，但连接尚未建立，请检查网络'
+            : '正在同步数据，请稍候'}
         </span>
       )}
 
@@ -98,14 +98,14 @@ function ServerCheck({ origin }: { origin: string }) {
   }
   return (
     <div className="server-check">
-      <span>当前修改尚未确认同步。服务端 <strong>{origin}</strong></span>
+      <span>当前修改尚未确认同步。服务 <strong>{origin}</strong></span>
       <button className="btn-reconnect" type="button" disabled={result === 'checking'} onClick={check}>
         {result === 'checking' ? '检测中…' : '检测连接'}
       </button>
-      {result === 'ok' && <span role="status">服务端接口可达。若仍未同步，请确认主机已启动完整服务，并检查 WebSocket 连接。</span>}
+      {result === 'ok' && <span role="status">服务可以访问。若仍未同步，请确认主机上的服务正常运行后重试。</span>}
       {result === 'unavailable' && <span role="status">
-        当前页面无法访问服务端。请核对主机地址、证书和浏览器本地网络权限。
-        <a href={origin + '/api/health'} target="_blank" rel="noreferrer">在新窗口检查服务端</a>
+        当前页面无法访问服务。请检查服务地址、证书和网络连接。
+        <a href={origin + '/api/health'} target="_blank" rel="noreferrer">在新窗口检查服务</a>
       </span>}
     </div>
   )

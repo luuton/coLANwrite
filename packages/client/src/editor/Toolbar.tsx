@@ -2,6 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
+import { altFromUrl, normalizeImageUrl } from './image.ts'
+import { CODE_LANGUAGES } from './codeLanguages.ts'
+import { PAGE_THEMES, pageThemeValue, type PageThemeId } from '../ui/pageTheme.ts'
+
+/** 文字颜色：深色系，白底上足够清晰 */
+const TEXT_COLORS = [
+  { name: '红色', value: '#dc2626' },
+  { name: '橙色', value: '#ea580c' },
+  { name: '绿色', value: '#16a34a' },
+  { name: '蓝色', value: '#2563eb' },
+  { name: '紫色', value: '#7c3aed' },
+  { name: '灰色', value: '#475569' },
+] as const
 
 /** 高亮可选颜色。取值偏柔和，避免正文里出现刺眼的荧光色。 */
 const HIGHLIGHT_COLORS = [
@@ -17,6 +30,9 @@ interface ToolbarProps {
   editor: Editor | null
   /** 只读模式下禁用全部按钮 */
   disabled?: boolean
+  /** 页面底色（本机偏好，由外部保存，工具栏只负责选择） */
+  paper?: string
+  onPaperChange?: (id: PageThemeId) => void
 }
 
 interface ToolButton {
@@ -27,7 +43,7 @@ interface ToolButton {
   enabled?: () => boolean
 }
 
-export function Toolbar({ editor, disabled = false }: ToolbarProps) {
+export function Toolbar({ editor, disabled = false, paper, onPaperChange }: ToolbarProps) {
   const dialog = useDialog()
   // TipTap 不会因光标或远端更新让 React 自动重绘工具栏。
   // 订阅事务，令当前格式、表格上下文和撤销状态跟随实际选区。
@@ -37,9 +53,14 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
       bold: current.isActive('bold'), italic: current.isActive('italic'),
       strike: current.isActive('strike'), underline: current.isActive('underline'),
       highlight: current.isActive('highlight'),
+      textColor: (current.getAttributes('textStyle')['color'] as string | undefined) ?? '',
+      textAlign: (current.getAttributes('paragraph')['textAlign']
+        ?? current.getAttributes('heading')['textAlign']
+        ?? 'left') as string,
       heading: current.getAttributes('heading').level,
       bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'),
       quote: current.isActive('blockquote'), code: current.isActive('codeBlock'),
+      codeLanguage: (current.getAttributes('codeBlock')['language'] as string | undefined) ?? '',
       table: current.isActive('table'), task: current.isActive('taskList'),
       link: current.isActive('link'), from: current.state.selection.from, to: current.state.selection.to,
       undo: current.can().undo?.() ?? false, redo: current.can().redo?.() ?? false,
@@ -99,15 +120,29 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     if (!editor.isDestroyed) editor.commands.focus()
   }
 
+  const openImage = async () => {
+    if (blocked || !editor.isEditable) return
+    await dialog.custom({
+      title: '插入图片',
+      render: ({ close }) => <ImageForm editor={editor} close={close} />,
+    })
+    if (!editor.isDestroyed) editor.commands.focus()
+  }
+
   const buttons: ToolButton[] = [
     { label: 'B', title: '加粗 (Ctrl+B)', isActive: () => editor.isActive('bold'), run: () => editor.chain().focus().toggleBold().run() },
     { label: 'I', title: '斜体 (Ctrl+I)', isActive: () => editor.isActive('italic'), run: () => editor.chain().focus().toggleItalic().run() },
     { label: 'S', title: '删除线', isActive: () => editor.isActive('strike'), run: () => editor.chain().focus().toggleStrike().run() },
     { label: 'U', title: '下划线 (Ctrl+U)', isActive: () => state?.underline ?? false, run: () => editor.chain().focus().toggleUnderline().run() },
     { label: '高亮', title: '高亮标记', isActive: () => state?.highlight ?? false, run: () => applyHighlight() },
+    // 由 map 里的分支渲染成颜色菜单（开关 + ▾ 调色板）
+    { label: '文字颜色', title: '文字颜色', isActive: () => false, run: () => {} },
     { label: 'H1', title: '一级标题', isActive: () => editor.isActive('heading', { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
     { label: 'H2', title: '二级标题', isActive: () => editor.isActive('heading', { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
     { label: 'H3', title: '三级标题', isActive: () => editor.isActive('heading', { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { label: '左', title: '左对齐', isActive: () => (state?.textAlign ?? 'left') === 'left', run: () => editor.chain().focus().setTextAlign('left').run() },
+    { label: '中', title: '居中对齐', isActive: () => state?.textAlign === 'center', run: () => editor.chain().focus().setTextAlign('center').run() },
+    { label: '右', title: '右对齐', isActive: () => state?.textAlign === 'right', run: () => editor.chain().focus().setTextAlign('right').run() },
     { label: '•', title: '无序列表', isActive: () => editor.isActive('bulletList'), run: () => editor.chain().focus().toggleBulletList().run() },
     { label: '1.', title: '有序列表', isActive: () => editor.isActive('orderedList'), run: () => editor.chain().focus().toggleOrderedList().run() },
     { label: '☑', title: '任务列表', isActive: () => editor.isActive('taskList'), run: () => editor.chain().focus().toggleTaskList().run() },
@@ -115,12 +150,35 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
     { label: '</>', title: '代码块', isActive: () => editor.isActive('codeBlock'), run: () => editor.chain().focus().toggleCodeBlock().run() },
     { label: '—', title: '分隔线', isActive: () => false, run: () => editor.chain().focus().setHorizontalRule().run() },
     { label: '链接', title: '设置链接', isActive: () => editor.isActive('link'), run: () => { void openLink() } },
+    { label: '图片', title: '插入图片链接', isActive: () => false, run: () => { void openImage() } },
     { label: '表格', title: '插入表格', isActive: () => false, enabled: () => !state?.table, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   ]
 
   return (
     <div className="toolbar" role="toolbar" aria-label="编辑工具栏">
       {buttons.map((b) => {
+        if (b.label === '文字颜色') {
+          return (
+            <ColorMenu
+              key={b.label}
+              label="A"
+              title="文字颜色"
+              colors={TEXT_COLORS}
+              activeColor={state?.textColor ?? ''}
+              disabled={blocked || !editor.isEditable}
+              swatchSuffix="文字"
+              clearLabel="清除文字颜色"
+              onPick={(color) => {
+                if (blocked || !editor.isEditable) return
+                editor.chain().focus().setColor(color).run()
+              }}
+              onClear={() => {
+                if (blocked || !editor.isEditable) return
+                editor.chain().focus().unsetColor().run()
+              }}
+            />
+          )
+        }
         if (b.label !== '高亮') {
           return (
             <button
@@ -237,6 +295,27 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
           ))}
         </div>
       )}
+      {state?.code && (
+        <div className="code-tools" role="group" aria-label="代码块">
+          <span className="table-tools-label">语言</span>
+          <select
+            className="code-language"
+            aria-label="代码块语言"
+            value={state.codeLanguage}
+            disabled={blocked || !editor.isEditable}
+            onChange={(e) => {
+              if (blocked || !editor.isEditable) return
+              const language = e.target.value || null
+              editor.chain().focus().updateAttributes('codeBlock', { language }).run()
+            }}
+          >
+            <option value="">纯文本</option>
+            {CODE_LANGUAGES.map((language) => (
+              <option key={language.id} value={language.id}>{language.label}</option>
+            ))}
+          </select>
+        </div>
+      )}
       {state?.task && (
         <div className="table-tools" role="group" aria-label="任务层级">
           <button type="button" className="tool-btn" aria-label="缩进任务" title="缩进任务 (Tab)"
@@ -246,6 +325,9 @@ export function Toolbar({ editor, disabled = false }: ToolbarProps) {
             disabled={blocked || !editor.can().liftListItem('taskItem')} onMouseDown={e => e.preventDefault()}
             onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().liftListItem('taskItem').run() }}>减少缩进</button>
         </div>
+      )}
+      {paper && onPaperChange && (
+        <PageThemeMenu paper={paper as PageThemeId} disabled={blocked} onPick={onPaperChange} />
       )}
     </div>
   )
@@ -288,5 +370,217 @@ function LinkForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => 
         <button type="submit" className="btn-primary">保存链接</button>
       </div>
     </form>
+  )
+}
+
+
+function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => void }) {
+  const [address, setAddress] = useState('')
+  const [alt, setAlt] = useState('')
+  const [error, setError] = useState('')
+  const [broken, setBroken] = useState(false)
+  const src = normalizeImageUrl(address)
+
+  const apply = () => {
+    const url = normalizeImageUrl(address)
+    if (!url) {
+      setError('请输入以 http:// 或 https:// 开头的图片地址')
+      return
+    }
+    if (editor.isDestroyed || !editor.isEditable) {
+      setError('当前为只读模式，无法插入图片')
+      return
+    }
+    editor.chain().focus().setImage({ src: url, alt: alt.trim() || altFromUrl(url) }).run()
+    close(true)
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); apply() }}>
+      <label className="link-field">图片地址
+        <input className="dialog-input" aria-label="图片地址" placeholder="https://example.com/chart.png"
+          value={address} autoFocus
+          onChange={(e) => { setAddress(e.target.value); setError(''); setBroken(false) }}
+          aria-invalid={!!error} aria-describedby="editor-image-hint" />
+      </label>
+      <label className="link-field">替代文字（可留空）
+        <input className="dialog-input" aria-label="替代文字" placeholder="例如：采样曲线"
+          value={alt} onChange={(e) => setAlt(e.target.value)} />
+      </label>
+      <p id="editor-image-hint" className="dialog-desc">
+        只支持图片链接。图片不会上传到服务器，也不支持粘贴内嵌图片——那样会让文档体积暴涨。
+      </p>
+      {src && !broken && (
+        <img className="image-preview" src={src} alt="预览" onError={() => setBroken(true)} />
+      )}
+      {src && broken && <p className="field-error" role="alert">图片无法加载，请检查地址是否正确</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="btn-ghost" onClick={() => close()}>取消</button>
+        <button type="submit" className="btn-primary">插入图片</button>
+      </div>
+    </form>
+  )
+}
+
+
+interface ColorMenuProps {
+  /** 触发按钮上的文字，如 A / ▤ */
+  label: string
+  title: string
+  colors: readonly { name: string; value: string }[]
+  activeColor: string
+  disabled: boolean
+  /** 色块读屏后缀：区分"红色文字"与"红色背景" */
+  swatchSuffix: string
+  clearLabel: string
+  onPick: (color: string) => void
+  onClear: () => void
+}
+
+/**
+ * 文字颜色 / 背景色的开关按钮 + 色板。
+ *
+ * 与高亮调色板同一套交互：点 ▾ 展开，选色应用后自动收起，点外部关闭。
+ * 注意按钮在选中文字后点击，所以同样需要 onMouseDown preventDefault 保住选区。
+ */
+function ColorMenu({
+  label, title, colors, activeColor, disabled, swatchSuffix, clearLabel, onPick, onClear,
+}: ColorMenuProps) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [open])
+
+  return (
+    <div className="color-menu" ref={rootRef}>
+      <button
+        type="button"
+        className={activeColor ? 'tool-btn is-active' : 'tool-btn'}
+        title={title}
+        aria-label={title}
+        aria-pressed={!!activeColor}
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="color-menu-glyph">{label}</span>
+      </button>
+      <button
+        type="button"
+        className="tool-btn tool-btn-caret"
+        title={title}
+        aria-label={title + '色板'}
+        aria-expanded={open}
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((v) => !v)}
+      >
+        ▾
+      </button>
+      {open && (
+        <div className="highlight-palette" role="group" aria-label={title}>
+          {colors.map((color) => (
+            <button
+              key={color.value}
+              type="button"
+              className={activeColor === color.value ? 'swatch is-active' : 'swatch'}
+              style={{ background: color.value }}
+              title={color.name}
+              aria-label={color.name + swatchSuffix}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onPick(color.value)
+                setOpen(false)
+              }}
+            />
+          ))}
+          <button
+            type="button"
+            className="swatch swatch-clear"
+            title={clearLabel}
+            aria-label={clearLabel}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onClear()
+              setOpen(false)
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+interface PageThemeMenuProps {
+  paper: PageThemeId
+  disabled: boolean
+  onPick: (id: PageThemeId) => void
+}
+
+/**
+ * 页面底色选择（本机偏好，不写入文档）。
+ *
+ * 放在工具栏最右：它是"看起来怎样"的设置，与文字格式不是一类，
+ * 用 margin-left:auto 推到右侧，避免夹在格式按钮中间被误点。
+ */
+function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [open])
+
+  return (
+    <div className="page-theme-menu" ref={rootRef}>
+      <button
+        type="button"
+        className="tool-btn page-theme-btn"
+        title="页面底色（仅本机显示）"
+        aria-label="页面底色"
+        aria-expanded={open}
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="page-theme-dot" style={{ background: pageThemeValue(paper) }} />
+        页面 ▾
+      </button>
+      {open && (
+        <div className="highlight-palette page-theme-palette" role="group" aria-label="页面底色">
+          {PAGE_THEMES.map((theme) => (
+            <button
+              key={theme.id}
+              type="button"
+              className={paper === theme.id ? 'swatch is-active' : 'swatch'}
+              style={{ background: theme.value }}
+              title={theme.name}
+              aria-label={theme.name + '页面底色'}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onPick(theme.id)
+                setOpen(false)
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

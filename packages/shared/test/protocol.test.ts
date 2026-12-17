@@ -6,6 +6,7 @@ import {
   normalizeShortCode,
   SHORT_CODE_LENGTH,
   makeNonce,
+  isRoomKind,
 } from '../src/protocol.ts'
 
 test('短码长度为约定值', () => {
@@ -47,4 +48,13 @@ test('nonce 足够长且每次不同', () => {
   const b = makeNonce()
   assert.ok(a.length >= 12)
   assert.notEqual(a, b)
+})
+
+test('isRoomKind 只接受 doc 与 sheet', () => {
+  assert.equal(isRoomKind('doc'), true)
+  assert.equal(isRoomKind('sheet'), true)
+  assert.equal(isRoomKind('slides'), false)
+  assert.equal(isRoomKind(''), false)
+  assert.equal(isRoomKind(null), false)
+  assert.equal(isRoomKind(1), false)
 })

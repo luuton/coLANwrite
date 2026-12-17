@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom, verifyAdminToken,
+  adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom,
+  adminRemoveCollectForm, adminRemoveEnrollSystem, verifyAdminToken,
   loadAdminToken, saveAdminToken,
-  type AdminRoom, type AdminStats, type AdminRuntime,
+  type AdminRoom, type AdminCollectForm, type AdminEnrollSystem, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
 import { useDialog } from './Dialog.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
@@ -11,7 +12,8 @@ import { clientLog } from '../log.ts'
 /**
  * 后端管理面板（/admin）。
  *
- * 能力：查看全部房间（含已关闭）、强制关闭任意房间、删除记录、查看运行时指标。
+ * 能力：查看全部文档房间（含已关闭）、强制关闭/删除房间，查看并删除收集表与选课系统，
+ * 以及运行时指标。收集表/选课系统属于统一短码命名空间下的「应用房间」。
  * 鉴权：管理接口需要 ADMIN_TOKEN；令牌存在 localStorage 仅为本机方便。
  */
 export function AdminPanel() {
@@ -22,6 +24,8 @@ export function AdminPanel() {
   const [authError, setAuthError] = useState<string | null>(null)
 
   const [rooms, setRooms] = useState<AdminRoom[]>([])
+  const [collectForms, setCollectForms] = useState<AdminCollectForm[]>([])
+  const [enrollSystems, setEnrollSystems] = useState<AdminEnrollSystem[]>([])
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [runtime, setRuntime] = useState<AdminRuntime | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -35,6 +39,8 @@ export function AdminPanel() {
     try {
       const d = await adminRooms(t)
       setRooms(d.rooms)
+      setCollectForms(d.collectForms ?? [])
+      setEnrollSystems(d.enrollSystems ?? [])
       setStats(d.stats)
       setRuntime(d.runtime)
       setError(null)
@@ -44,7 +50,7 @@ export function AdminPanel() {
       clientLog.warn('admin-refresh-failed', msg)
       if (msg.includes('401')) {
         setAuthed(false)
-        setAuthError('令牌无效或已过期（服务重启后随机令牌会变化）')
+        setAuthError('令牌无效或已过期，请重新输入')
       } else {
         setError(msg)
       }
@@ -81,6 +87,8 @@ export function AdminPanel() {
     setToken('')
     setAuthed(false)
     setRooms([])
+    setCollectForms([])
+    setEnrollSystems([])
     setStats(null)
     setRuntime(null)
   }
@@ -107,7 +115,7 @@ export function AdminPanel() {
   const remove = async (code: string): Promise<void> => {
     const ok = await dialog.confirm({
       title: '删除房间 ' + code + '？',
-      description: '将从列表移除该房间，并同时删除服务器上的文档文件，此操作不可恢复。',
+      description: '将从列表移除该房间，并同时删除对应的文档数据，此操作不可恢复。',
       confirmText: '删除',
       danger: true,
     })
@@ -119,6 +127,44 @@ export function AdminPanel() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       clientLog.warn('admin-remove-failed', msg)
+      setError(msg)
+    } finally { setBusy(null) }
+  }
+
+  const removeCollect = async (form: AdminCollectForm): Promise<void> => {
+    const ok = await dialog.confirm({
+      title: '删除收集表 ' + form.id + '？',
+      description: `将删除「${form.title}」的全部填写数据，此操作不可恢复。`,
+      confirmText: '删除收集表',
+      danger: true,
+    })
+    if (!ok) return
+    setBusy('collect:' + form.id)
+    try {
+      await adminRemoveCollectForm(form.id, token)
+      await refresh(token)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-collect-remove-failed', msg)
+      setError(msg)
+    } finally { setBusy(null) }
+  }
+
+  const removeEnroll = async (system: AdminEnrollSystem): Promise<void> => {
+    const ok = await dialog.confirm({
+      title: '删除选课系统 ' + system.id + '？',
+      description: `将删除「${system.title}」的全部课程、已选名单与名额状态（${system.courseCount} 门课程、${system.enrolledCount} 条选课记录），此操作不可恢复。`,
+      confirmText: '删除选课系统',
+      danger: true,
+    })
+    if (!ok) return
+    setBusy('enroll:' + system.id)
+    try {
+      await adminRemoveEnrollSystem(system.id, token)
+      await refresh(token)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-enroll-remove-failed', msg)
       setError(msg)
     } finally { setBusy(null) }
   }
@@ -166,11 +212,11 @@ export function AdminPanel() {
   if (!authed) {
     return (
       <div className="admin-panel">
-        <header className="admin-header"><h1>后端管理</h1></header>
+        <header className="admin-header"><h1>管理后台</h1></header>
         <section className="lobby-card">
           <h2>管理令牌</h2>
           <p className="lobby-hint">
-            服务启动时会打印令牌；也可以用 <code>ADMIN_TOKEN</code> 环境变量或启动参数 <code>--admin-token</code> 自定义。令牌至少 8 个字符。
+            请输入管理令牌（至少 8 个字符）。管理令牌由服务启动时提供。
           </p>
           <div className="lobby-row">
             <input
@@ -193,7 +239,7 @@ export function AdminPanel() {
   return (
     <div className="admin-panel">
       <header className="admin-header">
-        <h1>后端管理</h1>
+        <h1>管理后台</h1>
         <div className="admin-actions">
           <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
             title="GitHub 开源仓库">
@@ -219,8 +265,10 @@ export function AdminPanel() {
           <div><dt>活跃</dt><dd className="is-ok">{stats.active}</dd></div>
           <div><dt>已关闭</dt><dd className="is-muted">{stats.closed}</dd></div>
           <div><dt>在线总人数</dt><dd>{stats.users}</dd></div>
+          <div><dt>收集表</dt><dd>{stats.collectForms}</dd></div>
+          <div><dt>选课系统</dt><dd>{stats.enrollSystems}</dd></div>
           {runtime && <div><dt>运行时长</dt><dd>{fmtUptime(runtime.uptimeSec)}</dd></div>}
-          {runtime && <div><dt>内存 RSS</dt><dd>{runtime.rssMB} MB</dd></div>}
+          {runtime && <div><dt>内存占用</dt><dd>{runtime.rssMB} MB</dd></div>}
           {runtime && <div><dt>磁盘占用</dt><dd>{fmtBytes(runtime.diskBytes)}</dd></div>}
         </dl>
       )}
@@ -230,7 +278,7 @@ export function AdminPanel() {
           <thead>
             <tr>
               <th>短码</th><th>标题</th><th>状态</th><th>在线</th>
-              <th>磁盘</th><th>口令</th><th>创建</th><th>更新</th><th>操作</th>
+              <th>占用</th><th>口令</th><th>创建</th><th>更新</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -238,7 +286,10 @@ export function AdminPanel() {
               <tr><td colSpan={9} className="admin-empty">暂无房间</td></tr>
             ) : rooms.map((r) => (
               <tr key={r.code} className={r.closed ? 'is-closed' : ''}>
-                <td className="mono">{r.code}</td>
+                <td className="mono">
+                  {r.code}
+                  {r.kind === 'sheet' && <> <span className="chip">表格</span></>}
+                </td>
                 <td className="admin-title" title={r.title}>
                   <button
                     type="button"
@@ -286,9 +337,85 @@ export function AdminPanel() {
         </table>
       </div>
 
+      <section className="admin-app-section" aria-label="收集表管理">
+        <h2>收集表</h2>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>短码</th><th>标题</th><th>字段</th><th>占用</th>
+                <th>创建</th><th>更新</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collectForms.length === 0 ? (
+                <tr><td colSpan={7} className="admin-empty">暂无收集表</td></tr>
+              ) : collectForms.map((form) => (
+                <tr key={form.id}>
+                  <td className="mono">{form.id}</td>
+                  <td className="admin-title" title={form.title}>{form.title}</td>
+                  <td className="mono">{form.columnCount}</td>
+                  <td className="mono">{fmtBytes(form.diskBytes)}</td>
+                  <td className="mono">{fmtDateTime(form.createdAt)}</td>
+                  <td className="mono">{fmtDateTime(form.updatedAt)}</td>
+                  <td className="admin-ops">
+                    <button
+                      type="button"
+                      className="admin-op admin-op-danger"
+                      disabled={busy === 'collect:' + form.id}
+                      onClick={() => void removeCollect(form)}
+                    >
+                      {busy === 'collect:' + form.id ? '…' : '删除'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="admin-app-section" aria-label="选课系统管理">
+        <h2>选课系统</h2>
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th>短码</th><th>标题</th><th>课程</th><th>已选人数</th>
+                <th>创建</th><th>更新</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {enrollSystems.length === 0 ? (
+                <tr><td colSpan={7} className="admin-empty">暂无选课系统</td></tr>
+              ) : enrollSystems.map((system) => (
+                <tr key={system.id}>
+                  <td className="mono">{system.id}</td>
+                  <td className="admin-title" title={system.title}>{system.title}</td>
+                  <td className="mono">{system.courseCount}</td>
+                  <td className="mono">{system.enrolledCount}</td>
+                  <td className="mono">{fmtDateTime(system.createdAt)}</td>
+                  <td className="mono">{fmtDateTime(system.updatedAt)}</td>
+                  <td className="admin-ops">
+                    <button
+                      type="button"
+                      className="admin-op admin-op-danger"
+                      disabled={busy === 'enroll:' + system.id}
+                      onClick={() => void removeEnroll(system)}
+                    >
+                      {busy === 'enroll:' + system.id ? '…' : '删除'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <p className="admin-note">
-        强制关闭会断开该房间所有在线用户；删除只移除注册记录，磁盘上的文档数据保留。
-        管理接口需令牌，令牌不会泄露给普通接口。
+        强制关闭会断开该房间所有在线用户。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
+        管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
     </div>
   )

@@ -21,11 +21,74 @@
 | --- | --- | --- |
 | 首次双击提示 `npm.cmd` 不存在 | Node/npm 未在 PATH，或 npm 只有 shim | 安装 Node.js 22 LTS 后重开窗口；`where npm` 应能找到 |
 | `EADDRINUSE ... 8443` | 旧进程未退出 | `npm run stop`，或 `PORT=8444 npm run dev:full` |
-| `未找到证书` | 首次运行或换网络后 IP 变化 | `npm run cert` |
+| `未找到证书` | 首次运行且证书目录不可写，自动生成失败 | 确认 `packages/server/certs/` 可写后运行 `npm run cert` |
+| 校园网每次启动 IP 不同 | DHCP 重新分配地址 | 无需操作：启动及运行期间自动用同一本地 CA 重签证书；首次信任 `ca.pem` 即可 |
 | 页面 404 / 空白 | 前端未构建 | `npm run build:client` |
-| 证书警告 | 自签名证书未被信任 | 导入证书，见下节 |
+| 证书警告 | 本地 CA 未被信任 | 导入 `ca.pem`，见下节 |
 | 方案 A 下服务器模式显示已离线 | 方案 A 只有信令，没有协同服务 | 用 P2P 模式，或改用 `dev:full` |
 | P2P 一直同步中 | 对端未进入同一房间，或被 mDNS 混淆 | 确认短码一致；见下节 |
+| `/collect` 无法创建或打开收集表 | 当前后端只有信令，或 `/api/forms` 不可达 | 使用完整服务（`dev:full`）；确认 `/api/forms` 可达。P2P 模式也只同步数据行，元数据仍需 HTTP |
+| `/collect` 添加行报分片错误 | 多客户端并发分配分片时索引过期（409） | 页面会自动刷新分片数并重试；仍失败时刷新页面后重试 |
+| 大厅“加入房间”输入短码后直接跳到收集表/选课页面 | 服务端统一解析短码类型，客户端按类型跳转（房间/收集表/选课） | 属正常行为：收集表有本机凭证进入创建者工作区，否则进入填写者视图；选课系统有本机创建者凭证进入 `/enroll/admin`，否则进入学生端。P2P 模式不解析服务端应用，需切到完整服务 |
+| 创建者后台删除选课系统后提示系统不存在 | 删除是彻底的，短码、课程、名单、nonce 与身份 token 均失效；本机会移除对应创建者凭证 | 属预期；需要保留数据请先备份 `data/enroll.json`。若其他窗口仍显示旧页面，刷新后会得到不存在提示 |
+| `/admin` 列表看不到收集表/选课系统或删除失败 | 后端未启用 `/api/forms` / `/api/enroll`（仅信令模式）；或数据文件不可写导致持久化 503 | 确认使用完整服务并带管理令牌；持久化失败时不会删除内存数据，检查 `data/` 写权限与磁盘空间后重试 |
+| 收集表后台删除后仍看到填写者能打开 | 旧页面可能缓存了旧状态；服务端公开接口应返回 404 | 刷新填写页面确认；若仍可访问，检查是否运行了多个共写同一数据目录的服务实例 |
+| 清除浏览器数据/换浏览器后看不到自己创建的收集表或选课后台 | 创建者凭证只在创建时返回一次并保存在本机 `localStorage`，服务端只存 SHA-256 摘要且无找回接口 | 无法恢复创建者视图；可继续用填写链接/学生端，或重新创建新应用 |
+| `/collect?form=<短码>` 直接显示“填写者视图”而非创建者表格 | 本机没有该表的创建者凭证（或该浏览器是填写者） | 属预期：只有保存凭证的浏览器能进入创建者工作区；填写者只能提交表头表单 |
+| 管理后台显示“仅创建者可见”或凭证无效 | 本机没有对应系统的创建者凭证；或服务端数据目录已重置 | 回到创建时的浏览器/本机配置；凭证不提供找回，必要时重新创建选课系统 |
+| 学生端提示“请先完成身份识别”或收到 401 | `identityToken` 只存在服务端内存（2 小时有效），重启服务或换系统后失效 | 在 `/enroll?system=<短码>` 重新点击“验证身份”；课程、名单和已选状态不会丢失 |
+| 旧版收集表/选课数据看不到或无法管理 | v1 数据没有 `ownerHash`，加载为隐藏存档（旧选课短码 `ARCH24`） | 旧数据不公开、创建者接口也不可管理；请创建新的收集表/选课系统；残留旧数据可由管理员在 `/admin` 中以“旧版无凭证”识别并删除，不要手工改数据文件 |
+| `/enroll` 实时推送一直重连 | `/enroll-ws?system=<短码>` 被代理丢弃、缺少/写错系统短码，或后端不是完整服务 | 检查代理是否转发 WebSocket 且保留查询参数；确认打开的是有效系统短码；HTTP「刷新名额」仍可读取权威快照，不影响选课/退课 |
+| 学生端看不到完整名单 | 管理后台与学生端已分离，公开接口/WS 广播均脱敏 | 这是默认隐私设置：使用创建时的浏览器打开 `/enroll/admin?system=<短码>` 查看完整名单并管理课程 |
+| 学生看到课程但按钮显示“选课尚未开始/选课已结束” | 新建系统默认未开始；定时时间未到或创建者已关闭选课 | 在 `/enroll/admin?system=<短码>` 手动开始、等待定时开始或检查是否已关闭；关闭后不可重新开始，只能查看个人结果。接口返回 `NOT_STARTED`/`CLOSED` |
+| 定时开始没有在预期秒数触发 | 服务端使用 250ms 轮询并需要能写 `data/enroll.json`；服务时间/重启后以持久化 `startAt` 为准 | 确认服务运行且时间设置晚于当前时间（管理端会校验）；若持久化失败会回滚并在下一轮重试，检查 `data/` 写权限 |
+| 选课结束后学生看不到个人选课结果 | 需要在学生端完成身份识别；`identityToken` 只存内存且可能已过期 | 打开 `/enroll?system=<短码>` 重新点击“验证身份”，结束后仍可识别并查看本人已选课程与座位；名单不会公开 |
+| 选课提示名额已满但页面曾显示成功 | 乐观占位尚未被服务端确认（并发抢最后名额） | 正常现象：页面已回滚并刷新权威名单；以服务端返回结果为准 |
+| 学生端提示学号格式不正确，但符合旧规则 | 创建者可能已保存新的学生标识校验规则；自定义提示会随错误一起显示 | 学生按管理后台卡片展示的当前规则填写；旧规则下的已选学生仍可在学生端退课，但不能按旧学号重新选课 |
+| 管理后台保存校验规则时提示“正则规则包含嵌套或重复量词”或语法错误 | 规则最长 120 字符、按整串匹配；`(a+)+`、`(\w*)*`、`(a|aa)+` 等被保守拒绝 | 使用预设或简化正则（如需 6-10 位数字用 `^\d{6,10}$`，邮箱等用预设）；用卡片中的“测试输入”确认示例能匹配后再保存 |
+| 导出 Excel 点击后没有下载或显示失败 | 需要当前浏览器保存对应创建者凭证；接口需完整服务 `/api/forms` / `/api/enroll` 可达；弹窗拦截下载 | 在创建者后台/工作区点击“导出 Excel”，检查网络面板中 `/export.xlsx` 是否为 200；凭证无效时回到创建时的浏览器；授权后接口返回真正 `.xlsx`（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`） |
+| 打开导出的 `.xlsx` 显示文件过大/打开较慢 | 导出使用零依赖未压缩 ZIP（STORED）并在内存一次构造，适合中小规模数据；Excel 单元格文本上限 32767 字 | 大数据量建议先按分片导出或减少不必要列；后续压缩/流式导出方向见 [optimization-roadmap.md](./optimization-roadmap.md) |
+| 导出的 Excel 中时间不能按日期排序，或需要图表/筛选 | 当前时间列按可读文本写入，不生成 Excel 日期序列、表格对象或数据验证 | 属当前边界，详见 [excel-export.md](./excel-export.md)；可在 Excel 中手动调整格式，后续增强见路线图 |
+| 导入 Excel 提示仅支持 `.xlsx` / 不支持 `.xls` 或 `.xlsm` | 电子表格导入只接受 `.xlsx`，不支持旧版 `.xls` 和 `.xlsm` 宏工作簿 | 在 Excel/WPS 中“另存为 `.xlsx`”后重试；文件需 ≤ 5 MB，ZIP 预检还限制条目 ≤ 500、解压总量 ≤ 20 MB 与异常压缩比 |
+| 导入 Excel 后工作表没有替换，或提示工作表/单元格上限 | 当前工作簿存在非空单元格时导入会追加工作表而不是替换；上限为 20 个工作表、每表 2000 行 × 100 列、全工作簿非空单元格 20000、单格 32767 字符 | 用空工作簿导入可整体替换；超限时先删除多余工作表/清洗数据或拆分工作簿后再导入，失败时不会写入部分数据 |
+| 导入的 Excel 公式没有重新计算 | 本版本不计算公式，只保留导入文件中的公式结果值；以 `=` 开头的内容按普通文本保存 | 属当前边界，见 [excel-export.md](./excel-export.md) 第 5 节；需要在 Excel/WPS 中计算后再导入，或直接填写结果值 |
+| 导入 Word 提示暂不支持旧版 `.doc` / 文件已加密 | 旧版 `.doc` 是 OLE 二进制格式，当前只解析 `.docx`；被改名为 `.docx` 的旧格式或加密文档也会被拒绝 | 在 Word/WPS 中另存为 `.docx` 后重试；去掉加密/损坏文件后重新导出 |
+| Word 导入/导出缺少图片，或导入后表格合并单元格消失 | 导入不保留 `.docx` 内嵌图片（保留替代文字并提示数量）；导出不抓取外链图片，降级为文字/链接提示；合并单元格按普通单元格降级 | 属当前边界，见 [decisions.md](./decisions.md) ADR-019；需要图片时在导入后手动插入图片链接 |
+| 导入 Word/Excel 失败或提示文件过大 | 浏览器本地处理，单个文件上限 5 MB；Word 还会预检 ZIP（条目 ≤ 2048、总解压 ≤ 64 MB、大条目压缩比 > 200 拒绝） | 压缩/拆分文件后重试，或另存为无宏 `.docx` / `.xlsx`；如动态加载前端资源失败可刷新页面后重试 |
+| 通过短码加入电子表格却进入了文档界面 | 服务器模式以服务端房间类型为准；P2P 手动输入短码默认按文档房间处理，新建电子表格或邀请链接才携带类型 | 使用邀请链接扫码/打开，或在大厅「新建房间或应用 → 电子表格」创建；服务器模式可让 `/api/join/<短码>` 解析正确类型 |
+| 重启后收集表或名额丢失 | 多实例共写同一数据目录，或数据目录未持久化 | 保持单实例；备份/迁移时复制整个 `data/`（含 `forms.json`、`enroll.json` 与分片 `.ydoc`） |
+| MCP 客户端报 `HTTP 502：无法连接 coLANwrite 服务` | `COLANWRITE_URL` 错误、服务未启动、自签证书未被信任或端口不可达 | 先用 `curl -sk https://<主机>:8443/api/health` 验证；设置 `COLANWRITE_CA_FILE` 指向本地 `ca.pem`（本机回环默认放宽） |
+| MCP 工具报 `缺少管理令牌` / `缺少创建者凭证` | 管理工具需要 `COLANWRITE_ADMIN_TOKEN`；创建者工具需要 `ownerToken` 参数或 `COLANWRITE_OWNER_TOKENS` / 映射文件 | 参考 [mcp.md](./mcp.md)；映射键写成 `room:短码` / `collect:短码` / `enroll:短码` 或短码；不要将管理令牌写入映射文件 |
+| MCP 工具无响应或 stdout 出现非 JSON 行 | 客户端误把 stderr 当协议、或配置了 `COLANWRITE_MCP_DEBUG=1` 但混读日志；stdin 必须每行一条 JSON-RPC | 协议输出只在 stdout；stderr 仅诊断。客户端启动命令应为 `node --experimental-strip-types packages/mcp/src/index.ts` 且 `cwd` 为仓库根目录 |
+
+## 电子表格房间与 Word 文档导入导出
+
+- 电子表格房间是独立房间类型（`kind='sheet'`），与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；服务器模式短码入房由服务端判定类型，P2P 手动输入短码默认文档，邀请链接带 `type=sheet`。
+- 电子表格的 Excel 导入/导出与文档的 Word 导入/导出都在当前浏览器本地完成，文件不会上传服务器，也不依赖额外服务端接口；观察者可以导出，但不能导入或编辑。
+- Excel 导入仅接受 `.xlsx`（≤ 5 MB，解压后 ≤ 20 MB、条目 ≤ 500，并做压缩比预检）；不支持 `.xls`/`.xlsm`，不执行公式/宏，公式只保留导入时的结果值，不重新计算；导出使用浏览器生成真正 `.xlsx`（文本按文本写入防公式注入，数字/布尔原生）。
+- Word 导入仅接受 `.docx`（≤ 5 MB，ZIP 预检），旧版 `.doc` 需在 Word/WPS 中另存为 `.docx`；内嵌图片不保留（保留替代文字并提示），导出外链图片降级为文字提示；链接仅允许 http/https/mailto，不执行宏/脚本，不加载远程资源。
+- 具体限制与未做项见 [excel-export.md](./excel-export.md) 第 5 节与 [decisions.md](./decisions.md) ADR-018 / ADR-019；第三方组件许可见 [third-party.md](./third-party.md)。
+
+## 创建者凭证、身份识别与旧数据
+
+- 收集表和选课系统创建时，服务端只返回一次 `ownerToken`，随后只保存摘要；浏览器把它存在
+  `localStorage`（`colanwrite:ownedCollectForms` / `colanwrite:ownedEnrollSystems`）。更换浏览器、无痕窗口或清除站点数据后，
+  服务端无法证明你是创建者，因此不会显示完整内容、汇总或管理后台。这不是故障，也不存在后门绕过。
+- 收集表填写者不需要创建者凭证：打开创建者复制的 `/collect?form=<短码>` 链接只显示最小表头表单；
+  提交由服务端校验并写入分片，填写者浏览器不会收到行内容、汇总或协同口令。填写者提交需要完整服务的 `/api/forms` 可达。
+- 选课学生端 `/enroll?system=<短码>` 不必登录创建者后台。身份识别占位实现只按创建者配置的学生标识正则校验格式（默认规则兼容旧学号，页面标注“占位实现”），
+  `POST /api/enroll/systems/:id/identify` 返回的 `identityToken` 只存服务端内存 2 小时，重启后重新识别即可；
+  选课与退课请求不信任客户端自报学号。后续接入统一认证/SSO 由 `EnrollIdentityVerifier` 替换，不影响名额裁决。
+- `forms.json` / `enroll.json` 为 v2 格式，包含创建者凭证摘要；请把整个 `data/` 当作敏感目录备份，不要手工把 `ownerHash` 改成
+  `null` 或伪造。旧 v1 数据的 `ownerHash` 为 `null`，只能作为存档保留在文件中，所有公开/管理/选课接口均不暴露它。
+
+## 统一入房入口与后台删除
+
+- 主页不再提供“局域网协作小工具”直达分块，收集表与选课页面也不互相转跳；创建仍走大厅「新建房间」，进入已有资源在大厅「加入房间」输入 6 位短码。
+- 统一入口由 `GET /api/join/<短码>` 解析：文档房间沿用口令/观察者流程；收集表跳转 `/collect?form=<短码>`；选课系统在没有本机创建者凭证时跳转 `/enroll?system=<短码>`，有凭证时进入 `/enroll/admin?system=<短码>`。
+- `/admin` 的服务端后台同时列出文档房间、收集表、选课系统（旧版无凭证存档标记为“旧版无凭证”）。删除收集表会清理全部分片 `.ydoc` 与填写数据；删除选课系统会清理课程、名单、nonce 与实时订阅。两类删除均不可恢复，操作前请确认短码并备份 `data/`。
+- 创建者可在选课系统独立管理后台点击“删除选课系统”，二次确认会显示将被删除的课程数与已选名单数；删除成功后本机创建记录自动移除。`/enroll/admin` 列表页可逐条删除或全选批量删除，服务端返回 404 的记录会清理本机残留记录，失败项保留并显示原因。
+- 若选课列表条目在鼠标悬停时出现横向滚动条，是旧版 hover 位移样式与 `overflow-y:auto` 容器叠加导致；现已移除位移、限制横向溢出并让长标题换行，更新前端构建后刷新即可。
 
 ## 双击脚本提示 npm.cmd 或 npm 不存在
 
@@ -84,16 +147,44 @@ msedge.exe --disable-features=WebRtcHideLocalIpsWithMdns
 
 不导入也能用（手动点过警告页），但每次重启浏览器都会再提示，且无法注册 Service Worker。
 
+首次运行服务会自动生成**本地 CA** `ca.pem` 和由它签发的服务器证书 `cert.pem`。
+只需信任 `ca.pem` 一次：
+
 ```bash
 # Windows（当前用户，无需管理员）
-certutil -user -addstore Root "packages/server/certs/cert.pem"
+certutil -user -addstore Root "packages/server/certs/ca.pem"
 
 # macOS
 sudo security add-trusted-cert -d -r trustRoot \
-  -k /Library/Keychains/System.keychain packages/server/certs/cert.pem
+  -k /Library/Keychains/System.keychain packages/server/certs/ca.pem
+
+# Debian / Ubuntu
+sudo cp packages/server/certs/ca.pem /usr/local/share/ca-certificates/colanwrite-ca.crt
+sudo update-ca-certificates
+
+# Fedora
+sudo trust anchor --store packages/server/certs/ca.pem
+
+# Linux 上的 Chrome / Chromium（使用 NSS 数据库）
+certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "coLANwrite Local CA" \
+  -i packages/server/certs/ca.pem
 ```
 
-导入后重启浏览器。证书文件在 `packages/server/certs/`，私钥不要外发。
+之后换网络/IP（校园网 DHCP、休眠唤醒、切换 Wi-Fi）时，服务会用同一张 CA 在 15 秒内自动重签
+`cert.pem` 并热替换 TLS 上下文，`ca.pem` 不变，因此**不需要重新导入或运行 `npm run cert`**。
+启动时也会检测当前用户的信任库：如果 `ca.pem` 尚未导入，会提示对应平台的导入命令。
+
+- 旧版本导入过 `cert.pem` 的，请改为导入 `ca.pem`（旧的 `cert.pem` 已升级为由本地 CA 签发）。
+  确认无误后可删除旧的自签名信任记录：
+  - Windows：`certutil -user -delstore Root "colanwrite.local"`（或按旧证书 SHA-1 指纹删除）
+  - macOS：在「钥匙串访问」中搜索 `colanwrite.local` 并删除
+- 补签失败或目录只读时，可手动执行 `npm run cert`（保留 CA）或 `npm run cert -- --reset-ca`
+  （重置 CA，所有设备需重新导入）。手动 `npm run cert` 会强制重签并覆盖 `cert.pem`，
+  外部证书（Let's Encrypt 等）部署不要执行。
+- `start.cmd` / `start.sh` 只在 `cert.pem` 或 `key.pem` 缺失时生成证书，不会覆盖外部证书
+  （如挂载的 Let's Encrypt）；外部证书由部署方自行轮换。
+- 证书文件在 `packages/server/certs/`（便携版在根目录 `certs/`，可用 `COLANWRITE_CERT_DIR`
+  覆盖），`ca-key.pem` 与 `key.pem` 私钥不要外发。
 
 ## 跨源后端不弹证书提示
 
@@ -116,6 +207,24 @@ sudo security add-trusted-cert -d -r trustRoot \
 
 更稳妥的做法是给后端签发 Let's Encrypt 证书，并让该子域保持 **DNS only（灰云）**。
 实测橙色云代理到大陆源站可能返回 Cloudflare 525；灰云 + 公共证书可以正常通过严格 TLS。
+
+## 云备份（WebDAV）失败
+
+云备份在编辑页侧栏「云备份」设置，由浏览器直接请求你填写的 WebDAV，不经过 coLANwrite 服务端；
+地址、用户名、密码/令牌只保存在本机浏览器的 `localStorage`。可在「设置」里清除配置。
+
+| 提示 | 常见原因与处理 |
+| --- | --- |
+| HTTP 401 / 403 | 用户名、密码或应用令牌不对，或账号没有目标目录的读写权限 |
+| HTTP 404 | 恢复时文件不存在（先备份），或地址/目标路径错误 |
+| HTTP 409 | 目标路径的父目录不存在。默认路径在 WebDAV 根目录；要写到子目录请先在 WebDAV 中创建目录 |
+| HTTP 405 | 填写的地址不是支持 PUT/GET 的 WebDAV 目录 |
+| 网络失败（提示 CORS） | 浏览器无法区分网络不通与 CORS 拦截。确认地址可达，并让 WebDAV 返回 `Access-Control-Allow-Origin`（当前页面来源）、`Access-Control-Allow-Methods: PUT, GET, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type` |
+| 当前页面 HTTPS 但 WebDAV 填了 http:// | 浏览器按混合内容拦截。改用 https:// 的 WebDAV；本地演示可在 http 页面测试 |
+
+恢复操作是 CRDT 合并而不是覆盖：远端快照会与当前文档合并，不会删除本地已有内容；如果远端文件损坏
+会先校验失败并保持当前文档不变。恢复的修改会同步给在线协作者。观察者可以备份，但不能恢复。
+密码/令牌使用 Basic 认证，仅在 HTTPS（或本机 http 调试）下使用；HTTP 会明文传输凭据。
 
 ## 安全问题
 

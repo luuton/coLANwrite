@@ -15,6 +15,8 @@ export interface ServiceInfo {
     readonly?: boolean
     persistence?: boolean
     export?: string[]
+    enroll?: boolean
+    forms?: boolean
   }
   endpoints?: Record<string, string | null>
 }
@@ -89,7 +91,7 @@ export function signalingEnabled(info: ServiceInfo | null): boolean {
 
 export const MODE_LABEL: Record<string, string> = {
   full: '完整服务',
-  backend: '服务器后端',
-  p2p: 'P2P 信令 + 页面',
-  signaling: '仅 P2P 信令',
+  backend: '服务器模式',
+  p2p: 'P2P 直连 + 页面',
+  signaling: '仅 P2P 直连',
 }

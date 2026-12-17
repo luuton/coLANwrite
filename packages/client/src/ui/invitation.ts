@@ -1,4 +1,4 @@
-import type { CollabMode } from '@colanwrite/shared'
+import type { CollabMode, RoomKind } from '@colanwrite/shared'
 
 export function needsLanAddress(origin: string): boolean {
   const host = new URL(origin).hostname
@@ -15,7 +15,7 @@ export function isShareableAddress(value: string): boolean {
 /** 从两个 origin 重新构造邀请。丢弃原链接的口令、哈希及无关参数。 */
 export function invitationUrl(
   page: string, backend: string, room: string, mode: CollabMode, address: string,
-  requiresPassword = false, observeOnly = false
+  requiresPassword = false, observeOnly = false, roomKind: RoomKind = 'doc'
 ): string | null {
   const entry = new URL(new URL(page).origin)
   const server = new URL(new URL(backend).origin)
@@ -26,6 +26,8 @@ export function invitationUrl(
   }
   entry.searchParams.set('room', room)
   entry.searchParams.set('mode', mode)
+  if (roomKind === 'sheet') entry.searchParams.set('type', 'sheet')
+  else entry.searchParams.delete('type')
   if (observeOnly) entry.searchParams.set('observe', '1')
   // 未注册的 P2P 房间没有可查询的口令状态，仅传递需要提示的标记。
   if (mode === 'p2p' && requiresPassword) entry.searchParams.set('protected', '1')

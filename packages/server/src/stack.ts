@@ -7,7 +7,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createCollaboration } from './collab-factory.ts'
 import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
-import { loadTls, localIPv4 } from './tls.ts'
+import { EnrollService, type EnrollIdentityVerifier } from './enroll.ts'
+import { createEnrollEvents, isEnrollRequest } from './enroll-ws.ts'
+import { CollectService } from './forms.ts'
+import { readCollectRows } from './collect-rows.ts'
+import { DATA_DIR } from './data-dir.ts'
+import { CERT_DIR, ensureTlsMaterial, loadTls, localIPv4, localIPv4Entries } from './tls.ts'
 import { registry } from './room.ts'
 import { RoomPersistenceError } from './room-store.ts'
 import { printAdminTokenOnce } from './adminAuth.ts'
@@ -43,6 +48,18 @@ export interface StackOptions {
   api?: boolean
   /** 是否使用 TLS。无证书时可临时关闭用于本机调试 */
   tls?: boolean
+  /** 运行期间是否自动检测 IP 变化并续签服务器证书（默认开启） */
+  autoCert?: boolean
+  /** 证书自动检测间隔（毫秒），默认 15 秒；测试可调小 */
+  certCheckIntervalMs?: number
+  /** 证书目录，默认 packages/server/certs（便携版可用环境变量覆盖） */
+  certDir?: string
+  /** 选课状态持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/enroll.json */
+  enrollFile?: string | null
+  /** 收集表索引持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/forms.json */
+  formsFile?: string | null
+  /** 预留的身份识别实现；省略时使用本机占位实现（仅校验学号格式） */
+  enrollIdentityVerifier?: EnrollIdentityVerifier
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
@@ -150,6 +167,8 @@ export async function startStack(opts: StackOptions = {}) {
       readonly: wantCollab,
       persistence: wantCollab,
       export: ['md', 'html', 'pdf'],
+      enroll: wantApi,
+      forms: wantApi,
     },
     endpoints: {
       info: '/api/info',
@@ -157,6 +176,9 @@ export async function startStack(opts: StackOptions = {}) {
       api: wantApi ? '/api' : null,
       collab: wantCollab ? '/collab' : null,
       signaling: wantSignaling ? '/signaling' : null,
+      enroll: wantApi ? '/api/enroll' : null,
+      enrollEvents: wantApi ? '/enroll-ws' : null,
+      forms: wantApi ? '/api/forms' : null,
     },
     auth: {
       roomPassword: wantCollab && wantApi,
@@ -167,10 +189,33 @@ export async function startStack(opts: StackOptions = {}) {
     },
   }
 
+  // F15 选课权威状态与 F14 收集表索引：只在提供 API 的模式下启用。
+  // 文件不存在时不立即写盘；第一次成功变更才创建，避免只读/临时部署产生空文件。
+  // 统一短码命名空间：文档房间、收集表、选课系统共用 6 位短码，分配时互相避让
+  let formsRef: CollectService | null = null
+  let enrollRef: EnrollService | null = null
+  const enroll = wantApi
+    ? new EnrollService({
+        file: opts.enrollFile !== undefined ? opts.enrollFile : join(DATA_DIR, 'enroll.json'),
+        identityVerifier: opts.enrollIdentityVerifier,
+        codeTaken: (code) => registry.get(code) !== undefined || formsRef?.hasCode(code) === true,
+      })
+    : null
+  enrollRef = enroll
+  const forms = wantApi
+    ? new CollectService({
+        file: opts.formsFile !== undefined ? opts.formsFile : join(DATA_DIR, 'forms.json'),
+        documentExists: (docName) => existsSync(join(DATA_DIR, `${encodeURIComponent(docName)}.ydoc`)),
+        codeTaken: (code) => registry.get(code) !== undefined || enrollRef?.hasCode(code) === true,
+      })
+    : null
+  formsRef = forms
+
   const collab = wantCollab
     ? await createCollaboration({
         // 把文档连接数同步给房间注册表，使 /api/rooms 的 users 反映真实在线人数
         onConnectionCountChange: (documentName, count) => {
+          if (forms?.looksLikeDocument(documentName)) return
           if (count > 0 && !registry.has(documentName)) {
             try { registry.ensure(documentName) } catch (error) {
               if (!(error instanceof RoomPersistenceError)) throw error
@@ -179,17 +224,33 @@ export async function startStack(opts: StackOptions = {}) {
           }
           registry.setUsers(documentName, count)
         },
-        // 房间口令校验：从注册表读摘要，由 collab 层比对
-        passwordOf: (documentName) => registry.passwordOf(documentName),
-        roomExists: (documentName) => registry.has(documentName),
-        // 旧文档缺少原来的鉴权记录，显式开启匿名建房也不能将它当作全新房间。
-        isRoomClosed: (documentName) => registry.isClosed(documentName) || registry.hasOrphanedDocument(documentName),
+        // 房间口令校验：收集表分片只允许创建者凭证连接（旧版无凭证表单由哨兵拒绝）
+        passwordOf: (documentName) => forms?.looksLikeDocument(documentName)
+          ? forms.ownerCredentialForDocument(documentName)
+          : registry.passwordOf(documentName),
+        roomExists: (documentName) => registry.has(documentName) || (forms?.hasDocument(documentName) ?? false),
+        // 旧文档缺少原来的鉴权记录，显式开启匿名建房也不能将它当作全新房间；
+        // 收集表分片文档不是房间，不受房间关闭/孤儿判断影响。
+        isRoomClosed: (documentName) => forms?.looksLikeDocument(documentName)
+          ? false
+          : registry.isClosed(documentName) || registry.hasOrphanedDocument(documentName),
+        // collect-* 属于受管命名空间：即使 ALLOW_ANON_ROOM=1 也必须在服务端登记过
+        mustExist: (documentName) => forms?.looksLikeDocument(documentName) ?? false,
         // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
         // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
         allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
       })
     : null
+  if (forms) {
+    // 汇总/分片行数：活跃文档读内存，未连接分片回退磁盘 .ydoc
+    forms.setRowSource((docName) => readCollectRows(docName, collab?.activeDocument(docName)))
+    if (collab) {
+      // 填写者 HTTP 提交由服务端 DirectConnection 写入分片文档
+      forms.setRowWriter((docName, row) => collab.appendCollectRow(docName, row))
+    }
+  }
   const signaling = wantSignaling ? createSignalingServer() : null
+  const enrollEvents = enroll ? createEnrollEvents(enroll) : null
 
   const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -206,7 +267,11 @@ export async function startStack(opts: StackOptions = {}) {
         return
       }
       if (wantApi) {
-        if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom)) return
+        if (await handleApi(req, res, pathname, collab?.connectionCount, collab?.disconnectRoom, {
+          enroll,
+          forms,
+          dropDocument: collab ? (documentName) => collab.dropDocument(documentName) : undefined,
+        })) return
       } else if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'API disabled in signaling-only mode' })
         return
@@ -219,6 +284,11 @@ export async function startStack(opts: StackOptions = {}) {
 
       if (signaling && isSignalingRequest(req.url, signaling.path)) {
         // 普通 HTTP 请求打到信令路径，给个明确回应而不是挂起
+        res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
+          .end('此路径需要 WebSocket 升级')
+        return
+      }
+      if (enrollEvents && isEnrollRequest(req.url, enrollEvents.path)) {
         res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
           .end('此路径需要 WebSocket 升级')
         return
@@ -245,9 +315,65 @@ export async function startStack(opts: StackOptions = {}) {
   }
 
   let server: HttpsServer | HttpServer
+  let certTimer: NodeJS.Timeout | undefined
+  const certDir = opts.certDir ?? CERT_DIR
   if (useTls) {
-    const { key, cert } = loadTls()
+    const autoCert = opts.autoCert ?? true
+    // 直接调用 startStack 的库使用者也要能自动获得/续签证书
+    if (autoCert) {
+      const prepared = await ensureTlsMaterial({ dir: certDir })
+      if (!prepared.writable && !prepared.coverage.ok) {
+        log.warn('tls-prepare-failed', { reason: prepared.error })
+      } else if (prepared.caCreated || prepared.leafCreated) {
+        log.info('tls-prepared', {
+          reason: prepared.reason,
+          caCreated: prepared.caCreated,
+          addresses: localIPv4(),
+        })
+      }
+    }
+    const { key, cert } = loadTls(certDir)
     server = createServer({ key, cert }, requestListener)
+
+    // 校园网/DHCP 可能在运行中换 IP（休眠唤醒、切换 Wi-Fi）。
+    // 定期检查 SAN，必要时用同一本地 CA 重签并热替换 TLS 上下文，避免重启服务。
+    // 密钥在 libuv 线程池中异步生成，续签不会卡住请求处理。
+    if (autoCert) {
+      const intervalMs = opts.certCheckIntervalMs ?? 15_000
+      let checking = false
+      certTimer = setInterval(() => {
+        if (checking) return
+        checking = true
+        void (async () => {
+          try {
+            const result = await ensureTlsMaterial({ dir: certDir })
+            if (!result.writable) {
+              // 只读挂载等场景不可能自动更新证书，停止轮询避免重复报错
+              if (certTimer) clearInterval(certTimer)
+              certTimer = undefined
+              if (!result.coverage.ok) log.warn('tls-renew-skipped', { reason: result.error })
+              return
+            }
+            if (!result.leafCreated) return
+            const material = loadTls(certDir)
+            ;(server as HttpsServer).setSecureContext({ key: material.key, cert: material.cert })
+            const addresses = localIPv4()
+            log.info('tls-renewed', {
+              reason: result.reason,
+              caCreated: result.caCreated,
+              addresses,
+              interfaces: localIPv4Entries().map(({ address, name }) => `[${name}] ${address}`),
+              urls: addresses.map((ip) => `https://${ip}:${port}/`),
+            })
+          } catch (error) {
+            log.debug('tls-renew-check-failed', { error })
+          } finally {
+            checking = false
+          }
+        })()
+      }, intervalMs)
+      certTimer.unref?.()
+    }
   } else {
     server = createHttpServer(requestListener)
   }
@@ -270,6 +396,10 @@ export async function startStack(opts: StackOptions = {}) {
     try {
       if (signaling && isSignalingRequest(url, signaling.path)) {
         signaling.handleUpgrade(req, socket as any, head)
+        return
+      }
+      if (enrollEvents && isEnrollRequest(url, enrollEvents.path)) {
+        enrollEvents.handleUpgrade(req, socket as any, head)
         return
       }
       if (collab && (url.split('?')[0] === '/collab' || url.startsWith('/collab/'))) {
@@ -302,6 +432,10 @@ export async function startStack(opts: StackOptions = {}) {
   let closing: Promise<void> | undefined
   const shutdown = async (): Promise<void> => {
     log.info('shutdown', { port })
+    if (certTimer) {
+      clearInterval(certTimer)
+      certTimer = undefined
+    }
     // 先停止监听，避免浏览器在关闭期间重连。超时只回收传输连接，
     // 不给文档落盘设超时，必须等 Hocuspocus 清空待写入队列。
     const stopped = new Promise<void>((resolve) => {
@@ -315,6 +449,8 @@ export async function startStack(opts: StackOptions = {}) {
       })
     })
     signaling?.close()
+    enrollEvents?.close()
+    enroll?.close()
     await Promise.all([stopped, collab?.destroy()])
     log.info('stopped', { port })
   }
@@ -324,15 +460,20 @@ export async function startStack(opts: StackOptions = {}) {
     server,
     collab,
     signaling,
+    enroll,
+    forms,
+    enrollEvents,
     urls,
     wsUrls: {
       collab: `${wsScheme}://<host>:${port}/collab`,
       signaling: `${wsScheme}://<host>:${port}/signaling`,
+      enroll: `${wsScheme}://<host>:${port}/enroll-ws`,
     },
     stats() {
       return {
         collab: collab?.stats() ?? null,
         signaling: signaling?.stats() ?? null,
+        enroll: enrollEvents?.stats() ?? null,
       }
     },
     close(): Promise<void> {

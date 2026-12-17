@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { HistoryRecorder, HistoryFrame } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
 
@@ -40,7 +40,7 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
       setIndex(f.length > 0 ? f.length - 1 : 0)
       setError(null)
     } catch (e) {
-      setError(`无法生成历史快照：${e instanceof Error ? e.message : String(e)}`)
+      setError(`无法生成历史记录预览：${e instanceof Error ? e.message : String(e)}`)
       setFrames([])
     }
   }, [open, history, historySize])
@@ -62,8 +62,7 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
     if (!frame || !onRestore) return
     const ok = await dialog.confirm({
       title: `恢复到第 ${index + 1} 步？`,
-      description: '当前正文会被这一步的内容覆盖。被覆盖的文字仍留在协作历史里，'
-        + '其他人依旧能回放看到；恢复本身也会记录为一次修改，因此还能再恢复回去。',
+      description: '当前正文会被这一步的内容覆盖。仍可回放查看其他版本，恢复后也可以再次恢复回来。',
       confirmText: '覆盖并恢复',
       danger: true,
     })
@@ -76,12 +75,6 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
       setRestoring(false)
     }
   }, [dialog, frames, index, onRestore])
-
-  const stats = useMemo(() => {
-    if (frames.length === 0) return null
-    const total = frames.reduce((s, f) => s + f.bytes, 0)
-    return { total, count: frames.length, avg: Math.round(total / frames.length) }
-  }, [frames])
 
   return (
     <section className="history-panel" aria-label="版本历史">
@@ -115,7 +108,7 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
               第 {index + 1} / {frames.length} 步
             </span>
             <span>
-              {current?.text.length ?? 0} 字 · {current?.bytes ?? 0} B
+              {current?.text.length ?? 0} 字
             </span>
           </div>
 
@@ -161,12 +154,9 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
             </button>
           </div>
 
-          {stats && (
-            <p className="metric-note">
-              累计 {stats.count} 次修改、{stats.total} B，平均 {stats.avg} B/次。
-              回放本身只读；恢复会把该步内容写回文档，并记为新的一次修改。
-            </p>
-          )}
+          <p className="metric-note">
+            回放只读；恢复会把该步内容写回文档，并记为新的一次修改。
+          </p>
         </>
       )}
 

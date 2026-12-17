@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { checkCertCoverage, localIPv4 } from './tls.ts'
+import { checkCertCoverage, localIPv4Entries } from './tls.ts'
 
 /** 只有在服务机器上打开 localhost 时才需要把回环地址换成局域网地址。 */
 export function handleLanAddresses(req: IncomingMessage, res: ServerResponse): void {
@@ -20,5 +20,8 @@ export function handleLanAddresses(req: IncomingMessage, res: ServerResponse): v
   }
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
   const missing = scheme === 'https' ? checkCertCoverage().missing : []
-  res.end(JSON.stringify({ addresses: localIPv4(), missing }))
+  const entries = localIPv4Entries().map(({ address, name }) => ({ address, name }))
+  // addresses 字段保留给旧前端；entries 携带网卡名，便于邀请时识别可用地址
+  const addresses = entries.map((entry) => entry.address)
+  res.end(JSON.stringify({ addresses, entries, missing }))
 }

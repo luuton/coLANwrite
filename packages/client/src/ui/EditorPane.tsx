@@ -1,6 +1,10 @@
+import { useEffect, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
+import { FindBar } from './FindBar.tsx'
+import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
+import { loadPageTheme, pageThemeValue, savePageTheme, type PageThemeId } from './pageTheme.ts'
 
 interface EditorPaneProps {
   editor: Editor | null
@@ -23,9 +27,50 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
     },
   })
 
+  // 查找替换条的开/关（Ctrl+F 或页脚「查找」按钮打开）
+  const [findOpen, setFindOpen] = useState(false)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!editor) return
+      if (event.key.toLowerCase() !== 'f' || !(event.ctrlKey || event.metaKey) || event.altKey) return
+      event.preventDefault()
+      setFindOpen(true)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [editor])
+
+  // 页面底色是本机偏好：只在本地保存，不写入协同文档
+  const [paper, setPaper] = useState<PageThemeId>(() => loadPageTheme())
+  const changePaper = (id: PageThemeId): void => {
+    setPaper(id)
+    savePageTheme(id)
+  }
+
+  // 图片被拦时在底栏提示一次，避免用户以为"粘贴没反应"
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    const onBlocked = (event: Event): void => {
+      const detail = (event as CustomEvent<ImageBlockedDetail>).detail
+      setNotice(detail?.reason === 'file'
+        ? '已忽略图片文件：只支持图片链接'
+        : '已忽略内嵌图片：只支持图片链接')
+    }
+    document.addEventListener(IMAGE_BLOCKED_EVENT, onBlocked)
+    return () => document.removeEventListener(IMAGE_BLOCKED_EVENT, onBlocked)
+  }, [])
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(null), 5000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
   return (
-    <div className="editor-pane">
-      <Toolbar editor={editor} disabled={!editable} />
+    <div className="editor-pane" style={{ '--paper': pageThemeValue(paper) } as CSSProperties}>
+      <Toolbar editor={editor} disabled={!editable} paper={paper} onPaperChange={changePaper} />
+      {findOpen && editor && (
+        <FindBar editor={editor} editable={editable} onClose={() => setFindOpen(false)} />
+      )}
       <div className="editor-scroll">
         {loading && (
           <div className="editor-loading" role="status">
@@ -35,7 +80,18 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
         <EditorContent editor={editor} />
       </div>
       <div className="editor-footer">
-        <span className="editor-count" aria-live="polite">{characters} 字</span>
+        <button
+          type="button"
+          className="editor-find-open"
+          title="查找替换 (Ctrl+F)"
+          disabled={!editor}
+          onClick={() => setFindOpen(true)}
+        >
+          查找
+        </button>
+        {notice
+          ? <span className="editor-notice" role="status">{notice}</span>
+          : <span className="editor-count" aria-live="polite">{characters} 字</span>}
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">

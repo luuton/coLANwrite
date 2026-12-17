@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
-import type { CollabMode } from '@colanwrite/shared'
+import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { invitationUrl, isShareableAddress, needsLanAddress } from './invitation.ts'
 import { clientLog } from '../log.ts'
 
@@ -10,13 +10,14 @@ interface InvitationProps {
   requiresPassword: boolean
   readOnly: boolean
   backend: string
+  roomKind?: RoomKind
   onClose: () => void
 }
 
-export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly, onClose }: InvitationProps) {
+export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly, roomKind = 'doc', onClose }: InvitationProps) {
   const localPage = needsLanAddress(location.origin)
   const needAddress = localPage || needsLanAddress(backend)
-  const [addresses, setAddresses] = useState<string[]>([])
+  const [hosts, setHosts] = useState<Array<{ address: string; name: string }>>([])
   const [missing, setMissing] = useState<string[]>([])
   const [address, setAddress] = useState('')
   const [loading, setLoading] = useState(localPage)
@@ -32,12 +33,21 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
     fetch('/api/lan-addresses', { signal: controller.signal, cache: 'no-store' })
       .then(async res => {
         if (!res.ok) return
-        const data = await res.json() as { addresses: string[]; missing?: string[] }
+        const data = await res.json() as {
+          addresses?: string[]
+          entries?: Array<{ address: string; name: string }>
+          missing?: string[]
+        }
         if (disposed) return
-        const ips = data.addresses.filter(isShareableAddress)
+        const rawEntries = Array.isArray(data.entries) && data.entries.length > 0
+          ? data.entries
+          : (data.addresses ?? []).map(address => ({ address, name: '' }))
+        const nextHosts = rawEntries
+          .filter(entry => isShareableAddress(entry.address))
+          .map(entry => ({ address: entry.address, name: typeof entry.name === 'string' ? entry.name : '' }))
         setMissing(data.missing ?? [])
-        setAddresses(ips)
-        setAddress(ips[0] ?? '')
+        setHosts(nextHosts)
+        setAddress(nextHosts[0]?.address ?? '')
       })
       .catch((error) => {
         // 旧服务端或离线时由用户手填，不影响邀请流程
@@ -47,7 +57,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
   }, [localPage])
 
-  const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly)
+  const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly, roomKind)
   const qr = useMemo(() => {
     if (!url) return { src: "", error: false }
     try {
@@ -78,10 +88,11 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
     <div className="room-invite">
       <div className="invite-summary">
         <code className="room-code">{room}</code>
+        {roomKind === 'sheet' && <span className="chip">电子表格</span>}
         <span>{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</span>
         {readOnly && <span className="readonly-chip">观察者</span>}
       </div>
-      {loading && <p className="dialog-desc">正在读取本机局域网地址…</p>}
+      {loading && <p className="dialog-desc">正在获取局域网地址…</p>}
       {qr.src && <img className="invite-qr" src={qr.src} alt="加入房间二维码" />}
       {qr.error && (
         <p className="field-error" role="alert">二维码生成失败，请复制下方链接发送给对方。</p>
@@ -89,13 +100,17 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
       {needAddress && !loading && (
         <label className="invite-host">
           局域网地址
-          {addresses.length > 0 ? (
+          {hosts.length > 0 ? (
             <select className="dialog-input" value={address}
               onChange={e => { setAddress(e.target.value); setFeedback('') }}>
-              {addresses.map(ip => <option key={ip}>{ip}</option>)}
+              {hosts.map(host => (
+                <option key={host.address} value={host.address}>
+                  {host.name ? `[${host.name}] ${host.address}` : host.address}
+                </option>
+              ))}
             </select>
           ) : (
-            <input className="dialog-input" placeholder="填写服务终端显示的 IPv4 地址"
+            <input className="dialog-input" placeholder="填写服务启动时显示的局域网地址"
               value={address} onChange={e => { setAddress(e.target.value); setFeedback('') }} />
           )}
         </label>
@@ -113,7 +128,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
           )}
           {observeOnly && <p className="dialog-desc">链接默认以只读模式打开。对方仍可用短码自行选择身份。</p>}
           {missing.includes(address) && (
-            <p className="field-error" role="alert">本机证书未覆盖此地址。请换用同网段的有效地址，或更新开发证书后再扫码。</p>
+            <p className="field-error" role="alert">这个地址尚未配置安全证书，请换用其他局域网地址，或重启服务后再试。</p>
           )}
           <p className="dialog-desc">
             {needAddress ? '选择与对方同一网络的地址，再扫码加入。' : '扫码或打开链接加入。'}

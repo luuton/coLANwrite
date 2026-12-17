@@ -32,19 +32,29 @@ release/coLANwrite-portable-win-x64.zip
 
 解压后双击 `coLANwrite.cmd`：
 
-- 首次运行会生成 TLS 证书
+- 首次运行会在根目录 `certs/` 生成本地 CA（`ca.pem`）与服务器证书
+- 运行 `trust-cert.cmd` 一次即可信任本地 CA
 - 自动创建 `config/admin-token.txt`
 - 自动打开 `https://localhost:8443/`
-- 数据保存在 `data/`
+- 数据保存在 `data/`，证书保存在 `certs/`（与 `app/` 分离）
 
 其他文件：
 
-| 文件 | 作用 |
+| 文件/目录 | 作用 |
 | --- | --- |
-| `trust-cert.cmd` | 把自签名证书导入当前用户信任库 |
-| `renew-cert.cmd` | 换网络/IP 后重新生成证书 |
+| `trust-cert.cmd` | 把本地 CA（`certs\ca.pem`）导入当前用户信任库，只需一次 |
+| `renew-cert.cmd` | 强制重签服务器证书（保留 CA）；加 `--reset-ca` 可重置 CA |
 | `config/port.txt` | 可选，修改端口，例如 `9090` |
 | `config/admin-token.txt` | `/admin` 管理令牌 |
+| `certs/` | 本地 CA 与服务器证书；升级时保留，避免所有设备重新信任 |
+| `data/` | 房间数据；升级时保留 |
+
+校园网每次启动 IP 不同时无需手动操作：服务启动及运行期间会自动用同一 CA 重签服务器证书，
+`ca.pem` 不变，已信任的设备无需重新导入。
+
+**升级便携版**：只替换 `app/`、`coLANwrite.cmd`、`trust-cert.cmd` 等程序文件，保留根目录的
+`certs/`、`data/`、`config/`。旧版把证书放在 `app/packages/server/certs/` 的，新版启动器会在
+首次运行时自动把其中的 CA 与证书复制到根目录 `certs/`。
 
 停止服务：关闭启动窗口或 `Ctrl+C`。
 
@@ -54,7 +64,7 @@ release/coLANwrite-portable-win-x64.zip
 - 不再依赖 junction，可放在 NTFS、exFAT 或 FAT32 磁盘
 - 首次运行需要可写目录（证书、配置、数据）
 - 未签名 `node.exe`，SmartScreen 可能提示一次
-- 自签名证书仍需要客户端信任；正式部署建议用受信任证书
+- 本地 CA 仍需要客户端信任一次；正式部署建议用受信任证书
 - 便携版默认是完整服务（页面 + 协同 + 信令 + API），不是仅信令模式
 
 ## GitHub Actions 自动发行

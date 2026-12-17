@@ -1,0 +1,119 @@
+import { useState } from 'react'
+import { TEMPLATES, type TemplateId } from './templates.ts'
+
+/** 新建房间的选项：文档模板或局域网应用 */
+export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll' | 'tool:sheet'
+
+const APP_TOOL_IDS: readonly NewRoomChoice[] = ['tool:collect', 'tool:enroll', 'tool:sheet']
+
+export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
+  return !APP_TOOL_IDS.includes(choice)
+}
+
+interface TemplatePickerProps {
+  initial: NewRoomChoice
+  onChange: (id: NewRoomChoice) => void
+  onCancel: () => void
+  onConfirm: () => void
+}
+
+interface AppToolOption {
+  id: 'tool:collect' | 'tool:enroll' | 'tool:sheet'
+  name: string
+  summary: string
+  sections: string
+}
+
+const APP_TOOLS: readonly AppToolOption[] = [
+  {
+    id: 'tool:collect',
+    name: '收集表',
+    summary: '默认仅创建者可见全部内容与汇总；填写者只提交表单。',
+    sections: '私密填写 · 实时查看 · 一键导出',
+  },
+  {
+    id: 'tool:enroll',
+    name: '选课系统',
+    summary: '创建者使用独立管理后台，学生端只显示名额与本人结果。',
+    sections: '独立后台 · 身份验证 · 定时开始 · 导出 Excel',
+  },
+  {
+    id: 'tool:sheet',
+    name: '电子表格',
+    summary: '新建可多人协作的电子表格，支持导入与导出 Excel。',
+    sections: '多人协作 · 导入 Excel · 导出 Excel',
+  },
+]
+
+/**
+ * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
+ * 默认停在「空白」，与旧行为一致。
+ */
+export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: TemplatePickerProps) {
+  const [selected, setSelected] = useState<NewRoomChoice>(initial)
+  const choose = (choice: NewRoomChoice): void => {
+    setSelected(choice)
+    onChange(choice)
+  }
+  const confirmLabel = selected === 'tool:collect'
+    ? '下一步：配置收集表'
+    : selected === 'tool:enroll'
+      ? '创建选课系统'
+      : selected === 'tool:sheet'
+        ? '创建电子表格'
+        : '创建房间'
+  const description = selected === 'tool:collect'
+    ? '创建收集表时只需填写标题与列标题；管理权限保存在当前浏览器，填写者只会看到填写表单。'
+    : selected === 'tool:enroll'
+      ? '将创建一个独立的选课系统并保存管理权限到当前浏览器，随后进入管理后台添加课程；学生端不显示完整名单。'
+      : selected === 'tool:sheet'
+        ? '将创建一个可多人协作的电子表格，进入后可填写数据，并支持导入与导出 Excel 文件。'
+        : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
+
+  return (
+    <div className="template-picker">
+      <div className="template-grid" role="radiogroup" aria-label="文档模板">
+        {TEMPLATES.map((template) => (
+          <button
+            key={template.id}
+            type="button"
+            role="radio"
+            aria-checked={selected === template.id}
+            className={selected === template.id ? 'template-card is-selected' : 'template-card'}
+            onClick={() => choose(template.id)}
+          >
+            <span className="template-name">{template.name}</span>
+            <span className="template-summary">{template.summary}</span>
+            <span className="template-sections">
+              {template.sections.length > 0 ? template.sections.join(' · ') : '不写入任何内容'}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="template-tool-section">
+        <span className="template-tool-heading">局域网应用</span>
+        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
+          {APP_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              role="radio"
+              aria-checked={selected === tool.id}
+              className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
+              onClick={() => choose(tool.id)}
+            >
+              <span className="template-name">{tool.name}</span>
+              <span className="template-summary">{tool.summary}</span>
+              <span className="template-sections">{tool.sections}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="dialog-desc">{description}</p>
+      <div className="dialog-actions">
+        <button type="button" className="btn-ghost" onClick={onCancel}>取消</button>
+        <button type="button" className="btn-primary" onClick={onConfirm}>{confirmLabel}</button>
+      </div>
+    </div>
+  )
+}

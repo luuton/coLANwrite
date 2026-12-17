@@ -40,6 +40,17 @@ test('观察者邀请保留模式和口令提示，普通邀请不继承当前�
   }
 })
 
+test('电子表格邀请带 type=sheet，文档邀请清除该参数', () => {
+  const page = 'https://app.example.test/?type=sheet'
+  const backend = 'https://api.example.test'
+  const sheet = new URL(invitationUrl(page, backend, 'ABC234', 'ws', '', false, false, 'sheet')!)
+  assert.equal(sheet.searchParams.get('type'), 'sheet')
+  const doc = new URL(invitationUrl(page, backend, 'ABC234', 'ws', '', false, false, 'doc')!)
+  assert.equal(doc.searchParams.has('type'), false)
+  const legacy = new URL(invitationUrl(page, backend, 'ABC234', 'p2p', '')!)
+  assert.equal(legacy.searchParams.has('type'), false)
+})
+
 test('缺少可分享地址时不生成误导性二维码', () => {
   for (const ip of ['', 'localhost', '127.0.0.1', '0.0.0.0', '255.255.255.255', '192.0.2.999', '192.0.2.5/path']) {
     assert.equal(invitationUrl('https://localhost/', 'https://localhost/', 'ABC234', 'ws', ip), null)

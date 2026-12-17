@@ -400,6 +400,7 @@ async function exercise(url: string): Promise<void> {
   const b = await launch(url, '编辑乙')
   async function newRoom(): Promise<void> {
     await button(a, '新建房间').click()
+    await button(a, '创建房间').click()
     await ready(a)
     await b.goto(a.url())
     await ready(b)

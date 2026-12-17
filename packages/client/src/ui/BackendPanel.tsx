@@ -12,9 +12,9 @@ interface BackendPanelProps {
 }
 
 const SOURCE_TEXT: Record<ResolvedBackend['source'], string> = {
-  query: '来自链接参数',
+  query: '来自邀请链接',
   stored: '已保存',
-  'same-origin': '与本页同源',
+  'same-origin': '与当前页面相同',
 }
 
 /** 顶层打开后端健康检查页，让浏览器有机会显示并接受证书 */
@@ -41,8 +41,8 @@ export function BackendPanel({ backend }: BackendPanelProps) {
 
   const openSettings = async (): Promise<void> => {
     await dialog.custom({
-      title: '服务端地址',
-      description: '页面在静态站而协同服务在另一台机器时，在这里填写服务端地址。终端启动时会打印。',
+      title: '服务地址',
+      description: '如果页面与服务不在同一地址，请在这里填写服务地址。地址由管理员提供。',
       render: ({ close }) => (
         <BackendForm
           initial={backend?.origin ?? ''}
@@ -54,9 +54,9 @@ export function BackendPanel({ backend }: BackendPanelProps) {
   }
 
   return (
-    <section className="backend-panel" aria-label="服务端地址">
+    <section className="backend-panel" aria-label="服务地址">
       <header className="panel-header">
-        <h2>服务端</h2>
+        <h2>服务</h2>
         <button
           type="button"
           className="btn-ghost"
@@ -66,26 +66,26 @@ export function BackendPanel({ backend }: BackendPanelProps) {
         </button>
       </header>
       <p className="persistence-note" title={backend?.origin}>
-        {backend ? backend.origin : '未解析到服务端地址'}
+        {backend ? backend.origin : '未找到服务地址'}
       </p>
       {backend && <p className="metric-note">{SOURCE_TEXT[backend.source]}</p>}
       {capabilities.info && (
         <p className="metric-note">
-          后端：{MODE_LABEL[capabilities.info.mode] ?? capabilities.info.mode}
+          服务：{MODE_LABEL[capabilities.info.mode] ?? capabilities.info.mode}
           {' · '}协同 {capabilities.info.capabilities.collab === false ? '未提供' : '可用'}
         </p>
       )}
       {Capacitor.isNativePlatform() && (
-        <p className="metric-note">Android App：先在这里填写后端地址，保存后会自动重载。</p>
+        <p className="metric-note">Android App：请先在这里填写服务地址，保存后会自动重新加载。</p>
       )}
       <button
         type="button"
         className="backend-open-btn"
         onClick={() => { if (backend) openBackendForTrust(backend.origin) }}
         disabled={!backend || backend.origin === location.origin}
-        title={!backend ? '尚未解析到服务端地址' : '在新窗口打开后端，处理证书信任'}
+        title={!backend ? '尚未找到服务地址' : '在新窗口打开服务地址，信任证书'}
       >
-        打开服务器地址（信任证书）
+        打开服务地址（信任证书）
       </button>
     </section>
   )
@@ -121,7 +121,7 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
     // HTTPS 页面连 http 后端会被浏览器按混合内容拦截，
     // 提前告知，避免用户以为是「填错了」或「服务没起来」。
     if (isSecurePage && normalized.startsWith('http://')) {
-      setError('当前是 HTTPS 页面，只能连接 HTTPS 后端（浏览器会拦截 http 请求）')
+      setError('当前页面使用 HTTPS，只能连接 https:// 的服务地址')
       return
     }
     setError(null)
@@ -144,7 +144,7 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
         onChange={(e) => { setInput(e.target.value); setError(null) }}
         onKeyDown={(e) => { if (e.key === 'Enter') save() }}
         placeholder="192.168.1.104:8443"
-        aria-label="服务端地址"
+        aria-label="服务地址"
         aria-invalid={error ? 'true' : 'false'}
         autoFocus
       />
@@ -152,7 +152,7 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
       {error && <p className="field-error" role="alert">{error}</p>}
 
       <p className="metric-note">
-        填写主机与端口即可。保存后会更新链接中的服务端地址。「恢复同源」会使用当前页面所在的地址。
+        填写主机与端口即可。保存后会更新链接中的服务地址。「恢复同源」会使用当前页面所在的地址。
       </p>
 
       <button
@@ -160,13 +160,12 @@ function BackendForm({ initial, isSecurePage, onDone }: BackendFormProps) {
         className="btn-secondary backend-open-btn"
         onClick={() => { if (preview) openBackendForTrust(preview) }}
         disabled={!preview || preview === location.origin}
-        title={preview ? '在新窗口打开后端，处理证书信任' : '先填写合法的服务端地址'}
+        title={preview ? '在新窗口打开服务地址，信任证书' : '请先填写合法的服务地址'}
       >
-        打开服务器地址（检查证书）
+        打开服务地址（检查证书）
       </button>
       <p className="metric-note">
-        浏览器不会为后台请求弹出证书警告。若服务器使用自签名证书，先在上面新窗口中继续访问，
-        再回来保存。部分浏览器仍会拒绝后台请求，最可靠的是给后端配受信任证书。
+        如果服务使用自签名证书，请先在上面的新窗口中继续访问并信任证书，再回来保存。
       </p>
 
       <div className="dialog-actions">

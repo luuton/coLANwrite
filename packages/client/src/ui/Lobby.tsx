@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CollabMode, RoomSummary } from '@colanwrite/shared'
+import type { CollabMode, RoomKind, RoomSummary } from '@colanwrite/shared'
 import {
-  listRooms, createRoom, checkServer, checkRoomAccess, closeRoom, renameRoom,
+  listRooms, createRoom, checkServer, resolveJoinCode, closeRoom, renameRoom,
   rememberRoomProtection, wasRoomProtected,
 } from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
@@ -11,15 +11,19 @@ import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { SiteFooter } from './SiteFooter.tsx'
+import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
+import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
+import { getOwnedFeatureToken, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
+import { createEnrollSystem } from '../api/enroll.ts'
 
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string, password?: string, readOnly?: boolean) => void
+  onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId, kind?: RoomKind) => void
   initialObserveOnly: boolean
   mode: CollabMode
-  invite: { code: string; rejected?: boolean; requiresPassword?: boolean } | null
+  invite: { code: string; rejected?: boolean; requiresPassword?: boolean; kind?: RoomKind } | null
   onCancelInvite: () => void
 }
 
@@ -69,7 +73,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
 
   const handleRename = useCallback(async (code: string, current: string) => {
     const token = getOwnerToken(code)
-    if (!token) { setError('本机没有该房间的创建凭证，无法修改'); return }
+    if (!token) { setError('当前浏览器没有该房间的管理权限，无法修改'); return }
     const next = await dialog.prompt({
       title: '修改房间标题',
       defaultValue: current,
@@ -91,7 +95,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
   const handleClose = useCallback(async (code: string) => {
     const token = getOwnerToken(code)
     if (!token) {
-      setError('本机没有该房间的创建凭证，无法关闭')
+      setError('当前浏览器没有该房间的管理权限，无法关闭')
       return
     }
     const ok = await dialog.confirm({
@@ -116,11 +120,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
     }
   }, [refresh, refreshOwned])
 
-  const handleCreate = async (): Promise<void> => {
-    if (nameInvalid) {
-      setError('名字不能为空，请先填写名字')
-      return
-    }
+  const createWithTemplate = useCallback(async (template: TemplateId): Promise<void> => {
     setCreating(true)
     setError(null)
     try {
@@ -128,18 +128,93 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         // P2P 房间不需要服务端分配短码；本地生成后由信令发现对端
         const code = randomShortCode()
         if (password.trim()) rememberRoomProtection(code, true)
-        onEnterRoom(code, password.trim() || undefined, observeOnly)
+        onEnterRoom(code, password.trim() || undefined, observeOnly, template)
         return
       }
       const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-      onEnterRoom(room.code, password.trim() || undefined, observeOnly)
+      onEnterRoom(room.code, password.trim() || undefined, observeOnly, template)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setCreating(false)
     }
+  }, [mode, observeOnly, onEnterRoom, password, userName])
+
+  const handleCreate = async (): Promise<void> => {
+    if (nameInvalid) {
+      setError('名字不能为空，请先填写名字')
+      return
+    }
+    // 观察者身份创建的房间里写不进内容，直接跳过模板选择
+    if (observeOnly) {
+      await createWithTemplate('blank')
+      return
+    }
+    // dialog.custom 只能回传「是否确认」，选中的模板/应用先记在闭包里
+    const chosen = { id: 'blank' as NewRoomChoice }
+    const ok = await dialog.custom({
+      title: '新建房间或应用',
+      render: ({ close }) => (
+        <TemplatePicker
+          initial={chosen.id}
+          onChange={(choice) => { chosen.id = choice }}
+          onCancel={() => close(false)}
+          onConfirm={() => close(true)}
+        />
+      ),
+    })
+    if (!ok) return
+    if (chosen.id === 'tool:collect') {
+      setCreating(true)
+      const title = `${userName.trim().slice(0, 40) || '我的'} 的收集表`
+      window.location.assign(`/collect?new=1&title=${encodeURIComponent(title)}`)
+      return
+    }
+    if (chosen.id === 'tool:enroll') {
+      setCreating(true)
+      setError(null)
+      try {
+        const title = `${userName.trim().slice(0, 40) || '我的'} 的选课系统`
+        const created = await createEnrollSystem(title)
+        rememberOwnedFeature('enroll', {
+          id: created.system.id,
+          token: created.ownerToken,
+          title: created.system.title,
+          createdAt: created.system.createdAt,
+        })
+        window.location.assign(`/enroll/admin?system=${encodeURIComponent(created.system.id)}`)
+      } catch (e) {
+        setError(`创建选课系统失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setCreating(false)
+      }
+      return
+    }
+    if (chosen.id === 'tool:sheet') {
+      setCreating(true)
+      setError(null)
+      try {
+        const title = `${userName.trim().slice(0, 40) || '我的'} 的电子表格`
+        const secret = password.trim() || undefined
+        if (mode === 'p2p') {
+          const code = randomShortCode()
+          rememberRoomProtection(code, !!secret)
+          onEnterRoom(code, secret, observeOnly, undefined, 'sheet')
+          return
+        }
+        const room = await createRoom(title, secret, 'sheet')
+        if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
+        onEnterRoom(room.code, secret, observeOnly, undefined, 'sheet')
+      } catch (e) {
+        setError(`创建电子表格失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setCreating(false)
+      }
+      return
+    }
+    if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id)
   }
 
   // 邀请、刷新、短码和列表共用入房检查。只有服务端能最终判定口令是否正确。
@@ -164,35 +239,51 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         if (!invite) setError('该房间需要口令，请输入后点「加入」')
         return
       }
-      onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+      onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, invite?.kind ?? 'doc')
       return
     }
 
     const id = ++checkId.current
     setChecking(true)
     setError(null)
-    const access = await checkRoomAccess(normalized)
+    const resolved = await resolveJoinCode(normalized)
     if (id !== checkId.current) return
     setChecking(false)
-    // 纯 P2P 房间可以没有注册记录。断网时也要允许先加载本地文档。
-    if (access === 'closed' || (access === 'missing' && mode === 'ws')) {
+    if (resolved.kind === 'collect' || resolved.kind === 'enroll') {
       setRoomNeedsPassword(false)
-      setError(access === 'closed' ? '该房间已关闭' : '该房间不存在，请确认短码')
+      const encoded = encodeURIComponent(resolved.code)
+      if (resolved.kind === 'collect') {
+        window.location.assign(`/collect?form=${encoded}`)
+      } else if (getOwnedFeatureToken('enroll', resolved.code)) {
+        window.location.assign(`/enroll/admin?system=${encoded}`)
+      } else {
+        window.location.assign(`/enroll?system=${encoded}`)
+      }
       return
     }
-    if (rejected || (access === 'protected' && !secret.trim())) {
+    if (resolved.kind === 'unavailable') {
+      // 断网时也允许先加载本地文档（与原入房预检一致）。
+      onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, invite?.kind ?? 'doc')
+      return
+    }
+    if (resolved.kind === 'missing' || resolved.closed) {
+      setRoomNeedsPassword(false)
+      setError(resolved.kind === 'missing' ? '该房间不存在，请确认短码' : '该房间已关闭')
+      return
+    }
+    if (rejected || (resolved.hasPassword && !secret.trim())) {
       setCode(normalized)
       setRoomNeedsPassword(true)
       if (rejected) setError('无法加入，请检查口令或稍后重试')
       else if (!invite) setError('该房间需要口令，请输入后点「加入」')
       return
     }
-    if (mode === 'ws' && access === 'public') {
+    if (!resolved.hasPassword) {
       rememberRoomProtection(normalized, false)
-      onEnterRoom(normalized, undefined, observeOnly)
+      onEnterRoom(normalized, undefined, observeOnly, undefined, resolved.roomKind)
       return
     }
-    onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+    onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, resolved.roomKind)
   }, [invite, mode, onEnterRoom, observeOnly])
 
   useEffect(() => {
@@ -239,9 +330,10 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         </header>
         <section className="lobby-card">
           <h2>加入房间 <code className="room-code">{code}</code>
+            {invite.kind === 'sheet' && <span className="chip">电子表格</span>}
             {observeOnly && <span className="readonly-chip">观察者</span>}
           </h2>
-          <p className="lobby-hint">{mode === 'p2p' ? 'P2P 直连' : '服务器模式'} · {resolveBackend()?.origin}</p>
+          <p className="lobby-hint">{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</p>
           {checking && <p className="lobby-hint" role="status">正在检查房间…</p>}
           {roomNeedsPassword && passwordInput}
           {error && <p className="field-error" role="alert">{error}</p>}
@@ -270,7 +362,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         </p>
         <ul className="lobby-badges" aria-label="核心特性">
           <li>无需公网</li>
-          <li>CRDT 实时合并</li>
+          <li>多人实时协作</li>
           <li>离线可用</li>
           <li>开源</li>
         </ul>
@@ -347,13 +439,12 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         </button>
         <p className="lobby-hint">
           {mode === 'p2p'
-            ? 'P2P 模式会在本机生成房间短码，不需要服务器分配。'
+            ? 'P2P 直连会直接生成房间短码，无需服务分配。'
             : '上方口令框同时用于加入与新建：留空则创建公开房间。'}
         </p>
         {serverOk === false && (
           <p className="lobby-hint">
-            未连接到协同服务。方案 A（P2P）下请直接输入短码加入，
-            或使用 <code>npm run dev:full</code> 启动完整服务。
+            未连接到服务。可改用 P2P 直连直接输入短码加入，或联系管理员启动服务。
           </p>
         )}
       </section>
@@ -370,12 +461,12 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
           )}
         </header>
         {mode === 'p2p' ? (
-          <p className="lobby-hint">P2P 模式不使用服务器房间列表，直接新建或输入短码。</p>
+          <p className="lobby-hint">P2P 直连不使用房间列表，请直接新建或输入短码。</p>
         ) : loading ? (
           <p className="lobby-hint">正在加载…</p>
         ) : rooms.length === 0 ? (
           <p className="lobby-hint">
-            {serverOk === false ? '服务端未就绪，无法列出房间。' : '暂无活跃房间，创建一个吧。'}
+            {serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无活跃房间，创建一个吧。'}
           </p>
         ) : (
           <ul className="room-list">
@@ -384,6 +475,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
                 <button type="button" className="room-item" onClick={() => handleJoin(r.code)}
                   disabled={checking || creating}>
                   <span className="room-item-code">{r.code}</span>
+                  {r.kind === 'sheet' && <span className="chip">表格</span>}
                   <span className="room-item-title">{r.title}</span>
                   <span className="room-item-users">
                     {r.hasPassword && <span title="需要口令">🔒 </span>}

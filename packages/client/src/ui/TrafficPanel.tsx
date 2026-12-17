@@ -14,7 +14,7 @@ const PERSISTENCE_TEXT = {
   idle: '本地存储未启用',
   loading: '读取本地缓存…',
   ready: '已加载本地缓存',
-  error: '本地存储不可用（隐私模式？）',
+  error: '本地存储不可用（可能是隐私模式）',
 } as const
 
 /**
@@ -42,7 +42,7 @@ export function TrafficPanel({ lastUpdateBytes, totalUpdateBytes, persistence }:
       </dl>
 
       <p className="metric-note">
-        统计口径：CRDT 增量字节数，不含 WebSocket 帧头与 TLS 开销。
+        仅统计文档编辑产生的数据量，不含连接与加密开销。
       </p>
       <p className={`persistence-note is-${persistence}`}>
         {PERSISTENCE_TEXT[persistence]}

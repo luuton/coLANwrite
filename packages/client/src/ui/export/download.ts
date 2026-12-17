@@ -45,6 +45,22 @@ export function buildFileName(options: FileNameOptions): string {
   return `${parts.join('-')}.${options.extension}`
 }
 
+/** 触发浏览器下载一个 Blob；与 downloadText 共用 object URL 回收策略 */
+export function downloadBlob(fileName: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  try {
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = fileName
+    anchor.rel = 'noopener'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000)
+  }
+}
+
 /** 触发浏览器下载；创建的 object URL 用完即回收，避免长期占用内存 */
 export function downloadText(fileName: string, text: string, mime: string): void {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` })

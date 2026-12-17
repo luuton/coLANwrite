@@ -1,4 +1,4 @@
-import { resolveBackend, type RoomSummary } from '@colanwrite/shared'
+import { isRoomKind, resolveBackend, type RoomKind, type RoomSummary } from '@colanwrite/shared'
 
 /**
  * API 基地址。
@@ -30,11 +30,30 @@ export interface RoomDetail {
   code: string
   name: string
   title: string
+  /** 房间类型，创建时确定且不可更改 */
+  kind: RoomKind
   users?: number
   /** 是否需要口令才能进入 */
   hasPassword?: boolean
   /** 仅创建时返回一次，客户端应存入 localStorage */
   ownerToken?: string
+}
+
+type RawRoomDetail = Omit<RoomDetail, 'kind'> & { kind?: unknown }
+type RawRoomSummary = Omit<RoomSummary, 'kind'> & { kind?: unknown }
+type RawAdminRoom = Omit<AdminRoom, 'kind'> & { kind?: unknown }
+
+/** 旧服务端没有 kind 字段时按普通文档房间处理。 */
+function normalizeRoomKind(value: unknown): RoomKind {
+  return isRoomKind(value) ? value : 'doc'
+}
+
+function normalizeRoomDetail(raw: RawRoomDetail): RoomDetail {
+  return { ...raw, kind: normalizeRoomKind(raw.kind) }
+}
+
+function normalizeRoomSummary(raw: RawRoomSummary): RoomSummary {
+  return { ...raw, kind: normalizeRoomKind(raw.kind) }
 }
 
 /** 保留 HTTP 状态码，让界面区分房间不存在、已关闭和网络暂时不可用。 */
@@ -68,8 +87,8 @@ export async function listRooms(): Promise<RoomSummary[]> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    const data = await getJson<{ rooms: RoomSummary[] }>('/api/rooms', { signal: controller.signal })
-    return data.rooms ?? []
+    const data = await getJson<{ rooms?: RawRoomSummary[] }>('/api/rooms', { signal: controller.signal })
+    return (data.rooms ?? []).map(normalizeRoomSummary)
   } catch {
     return []
   } finally {
@@ -77,15 +96,27 @@ export async function listRooms(): Promise<RoomSummary[]> {
   }
 }
 
-export async function createRoom(title?: string, password?: string): Promise<RoomDetail> {
-  return getJson<RoomDetail>('/api/rooms', {
+export async function createRoom(
+  title?: string,
+  password?: string,
+  kind: RoomKind = 'doc'
+): Promise<RoomDetail> {
+  // 文档房间保持旧请求体；电子表格必须显式声明类型，由服务端固定下来。
+  const body: { title?: string; password?: string; kind?: RoomKind } = {
+    title,
+    password: password || undefined,
+  }
+  if (kind === 'sheet') body.kind = kind
+  const room = await getJson<RawRoomDetail>('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ title, password: password || undefined }),
+    body: JSON.stringify(body),
   })
+  return normalizeRoomDetail(room)
 }
 
 export async function getRoom(code: string, signal?: AbortSignal): Promise<RoomDetail> {
-  return getJson<RoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+  const room = await getJson<RawRoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+  return normalizeRoomDetail(room)
 }
 
 type RoomAccess = 'public' | 'protected' | 'closed' | 'missing' | 'unavailable'
@@ -133,6 +164,8 @@ export async function closeRoom(code: string, ownerToken: string): Promise<void>
 export interface AdminRoom {
   code: string
   title: string
+  /** 房间类型；旧服务端缺省时按文档房间处理 */
+  kind: RoomKind
   users: number
   updatedAt: number
   hasPassword: boolean
@@ -149,6 +182,30 @@ export interface AdminStats {
   active: number
   closed: number
   users: number
+  collectForms: number
+  enrollSystems: number
+}
+
+export interface AdminCollectForm {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  shardCount: number
+  columnCount: number
+  hasOwner: boolean
+  diskBytes: number
+}
+
+export interface AdminEnrollSystem {
+  id: string
+  title: string
+  createdAt: number
+  updatedAt: number
+  stateVersion: number
+  courseCount: number
+  enrolledCount: number
+  hasOwner: boolean
 }
 
 export interface AdminRuntime {
@@ -162,6 +219,8 @@ export interface AdminRuntime {
 
 export interface AdminData {
   rooms: AdminRoom[]
+  collectForms: AdminCollectForm[]
+  enrollSystems: AdminEnrollSystem[]
   stats: AdminStats
   runtime: AdminRuntime
 }
@@ -184,7 +243,13 @@ export async function verifyAdminToken(token: string): Promise<boolean> {
 
 /** 后端管理面板数据。需要管理令牌 */
 export async function adminRooms(token: string): Promise<AdminData> {
-  return getJson<AdminData>('/api/admin/rooms', { headers: adminHeaders(token) })
+  const data = await getJson<Omit<AdminData, 'rooms'> & { rooms?: RawAdminRoom[] }>('/api/admin/rooms', {
+    headers: adminHeaders(token),
+  })
+  return {
+    ...data,
+    rooms: (data.rooms ?? []).map((room) => ({ ...room, kind: normalizeRoomKind(room.kind) })),
+  }
 }
 
 /** 管理端强制关闭任意房间 */
@@ -206,6 +271,28 @@ export async function adminRemoveRoom(code: string, token: string): Promise<void
     try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
     throw new Error(detail)
   }
+}
+
+async function adminDelete(path: string, token: string): Promise<void> {
+  const res = await fetch(`${apiBase()}${path}`, {
+    method: 'DELETE',
+    headers: adminHeaders(token),
+  })
+  if (!res.ok) {
+    let detail = `${res.status}`
+    try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
+    throw new Error(detail)
+  }
+}
+
+/** 管理端删除收集表（同时清理全部分片文档与填写数据） */
+export async function adminRemoveCollectForm(id: string, token: string): Promise<void> {
+  await adminDelete(`/api/admin/collect-forms/${encodeURIComponent(id)}`, token)
+}
+
+/** 管理端删除选课系统（清理课程、名单与名额状态） */
+export async function adminRemoveEnrollSystem(id: string, token: string): Promise<void> {
+  await adminDelete(`/api/admin/enroll-systems/${encodeURIComponent(id)}`, token)
 }
 
 /** 管理令牌本地读写：仅方便本机使用，不写入任何服务端 */
@@ -235,4 +322,47 @@ export async function adminRenameRoom(code: string, title: string, token: string
     headers: { Authorization: `Bearer ${token}` },
     body: JSON.stringify({ title }),
   })
+}
+
+export type JoinResolution =
+  | { kind: 'room'; code: string; title: string; roomKind: RoomKind; hasPassword: boolean; closed: boolean }
+  | { kind: 'collect'; code: string; title: string }
+  | { kind: 'enroll'; code: string; title: string }
+  | { kind: 'missing' }
+  | { kind: 'unavailable' }
+
+/**
+ * 统一短码入房预检：服务端按同一命名空间解析文档房间、收集表或选课系统。
+ * 找不到返回 missing；网络/超时/非预期状态返回 unavailable，允许后续离线回退。
+ */
+export async function resolveJoinCode(code: string): Promise<JoinResolution> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
+  try {
+    const res = await fetch(`${apiBase()}/api/join/${encodeURIComponent(code)}`, {
+      signal: controller.signal,
+      cache: 'no-store',
+    })
+    if (res.ok) {
+      const data = await res.json() as Record<string, unknown>
+      if (typeof data.code !== 'string' || typeof data.title !== 'string') return { kind: 'unavailable' }
+      if (data.kind === 'room') {
+        return {
+          kind: 'room', code: data.code, title: data.title,
+          roomKind: isRoomKind(data.roomKind) ? data.roomKind : 'doc',
+          hasPassword: data.hasPassword === true, closed: data.closed === true,
+        }
+      }
+      if (data.kind === 'collect' || data.kind === 'enroll') {
+        return { kind: data.kind, code: data.code, title: data.title }
+      }
+      return { kind: 'unavailable' }
+    }
+    if (res.status === 404 || res.status === 400) return { kind: 'missing' }
+    return { kind: 'unavailable' }
+  } catch {
+    return { kind: 'unavailable' }
+  } finally {
+    clearTimeout(timer)
+  }
 }

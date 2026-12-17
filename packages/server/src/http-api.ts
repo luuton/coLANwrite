@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registry } from './room.ts'
-import { normalizeShortCode } from '@colanwrite/shared/protocol'
+import { isRoomKind, normalizeShortCode, type RoomKind } from '@colanwrite/shared/protocol'
+import { collectShardDocName } from '@colanwrite/shared/collect'
 import { hashPassword, validatePassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
 import { verifyAdmin } from './adminAuth.ts'
@@ -8,6 +9,9 @@ import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
 import { handleLanAddresses } from './lan-addresses.ts'
+import { handleEnrollApi, handleFormsApi } from './feature-api.ts'
+import { EnrollNotFoundError, EnrollPersistenceError, type EnrollService } from './enroll.ts'
+import { CollectPersistenceError, type CollectService } from './forms.ts'
 import { RoomPersistenceError } from './room-store.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
@@ -79,7 +83,7 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     'Content-Length': Buffer.byteLength(payload),
     // 同源部署时其实不需要，但便于本机调试与独立前端
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Cache-Control': 'no-store',
   })
@@ -115,6 +119,13 @@ function logBadBody(req: IncomingMessage, pathname: string, error: unknown): voi
  * 房间相关 API。
  * 返回 true 表示已处理，false 表示不是本模块负责的路径。
  */
+export interface ApiFeatureServices {
+  enroll?: EnrollService | null
+  forms?: CollectService | null
+  /** 由 stack 注入：安全断连、卸载并删除 Hocuspocus 文档（收集表后台删除分片时使用） */
+  dropDocument?: (documentName: string) => Promise<boolean>
+}
+
 export async function handleApi(
   req: IncomingMessage,
   res: ServerResponse,
@@ -122,12 +133,14 @@ export async function handleApi(
   /** 查询某文档当前的实时连接数；未提供时回退到注册表缓存 */
   countOf?: (documentName: string) => number,
   /** 断开某房间的全部在线连接；关闭房间时使用 */
-  disconnectRoom?: (documentName: string) => number
+  disconnectRoom?: (documentName: string) => number,
+  /** F14/F15 业务接口；未提供时对应路径落入 404 */
+  features?: ApiFeatureServices
 ): Promise<boolean> {
   if (!pathname.startsWith('/api/')) return false
 
   try {
-    return await handleRoomApi(req, res, pathname, countOf, disconnectRoom)
+    return await handleRoomApi(req, res, pathname, countOf, disconnectRoom, features)
   } catch (error) {
     const fields = {
       method: req.method,
@@ -154,7 +167,8 @@ async function handleRoomApi(
   res: ServerResponse,
   pathname: string,
   countOf?: (documentName: string) => number,
-  disconnectRoom?: (documentName: string) => number
+  disconnectRoom?: (documentName: string) => number,
+  features?: ApiFeatureServices
 ): Promise<boolean> {
   if (pathname === '/api/lan-addresses') {
     handleLanAddresses(req, res)
@@ -163,6 +177,43 @@ async function handleRoomApi(
 
   if (req.method === 'OPTIONS') {
     json(res, 204, null)
+    return true
+  }
+
+  // 选课配额与收集表业务接口（F14/F15）
+  if (await handleEnrollApi(req, res, pathname, features?.enroll)) return true
+  if (await handleFormsApi(req, res, pathname, features?.forms)) return true
+
+  // 统一短码解析：「加入房间」入口据此区分文档房间 / 收集表 / 选课系统
+  const joinMatch = /^\/api\/join\/([^/]+)$/.exec(pathname)
+  if (joinMatch && req.method === 'GET') {
+    let decoded: string
+    try { decoded = decodeURIComponent(joinMatch[1]!) } catch { json(res, 400, { error: '短码格式不合法' }); return true }
+    const code = normalizeShortCode(decoded)
+    if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
+    const room = registry.get(code)
+    if (room) {
+      json(res, 200, {
+        kind: 'room',
+        roomKind: room.kind,
+        code: room.code,
+        title: room.title,
+        hasPassword: room.passwordHash !== null,
+        closed: room.closed,
+      })
+      return true
+    }
+    const form = features?.forms?.publicForm(code)
+    if (form) {
+      json(res, 200, { kind: 'collect', code: form.id, title: form.title })
+      return true
+    }
+    const system = features?.enroll?.getSystem(code)
+    if (system) {
+      json(res, 200, { kind: 'enroll', code: system.id, title: system.title })
+      return true
+    }
+    json(res, 404, { error: '未找到该短码对应的房间、收集表或选课系统' })
     return true
   }
 
@@ -181,15 +232,20 @@ async function handleRoomApi(
   if (pathname === '/api/rooms' && req.method === 'POST') {
     let title: string | undefined
     let password: string | undefined
+    let kind: RoomKind = 'doc'
     try {
       const raw = await readBody(req)
       if (raw) {
-        const body = JSON.parse(raw) as { title?: unknown; password?: unknown }
+        const body = JSON.parse(raw) as { title?: unknown; password?: unknown; kind?: unknown }
         if (typeof body.title === 'string') title = body.title.slice(0, 80)
         if (typeof body.password === 'string' && body.password.length > 0) {
           const err = validatePassword(body.password)
           if (err) { json(res, 400, { error: err }); return true }
           password = body.password
+        }
+        if (body.kind !== undefined) {
+          if (!isRoomKind(body.kind)) { json(res, 400, { error: '房间类型不合法' }); return true }
+          kind = body.kind
         }
       }
     } catch (error) {
@@ -203,7 +259,8 @@ async function handleRoomApi(
     const ownerToken = generateOwnerToken()
     const ownerHash = await hashPassword(ownerToken, 'owner')
 
-    const room = registry.allocate(title, hash, ownerHash)
+    const room = registry.allocate(title, hash, ownerHash, (code) =>
+      features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true, kind)
     if (!room) {
       log.warn('room-limit', { ip: requestIp(req) })
       json(res, 503, { error: '房间数量已达上限' })
@@ -212,6 +269,7 @@ async function handleRoomApi(
 
     audit.info('room-created', {
       room: room.code,
+      kind: room.kind,
       ip: requestIp(req),
       hasPassword: hash !== null,
     })
@@ -220,6 +278,7 @@ async function handleRoomApi(
       code: room.code,
       name: room.name,
       title: room.title,
+      kind: room.kind,
       // 只回传「是否设了口令」，绝不回传口令或摘要
       hasPassword: room.passwordHash !== null,
       // 仅此一次返回；客户端应存入 localStorage
@@ -288,6 +347,71 @@ async function handleRoomApi(
     })
     json(res, 401, { error: '需要管理令牌（Authorization: Bearer <token>）' })
     return false
+  }
+
+  // 管理端删除收集表：清理全部已登记分片文档与填写数据
+  const adminRemoveCollect = /^\/api\/admin\/collect-forms\/([^/]+)$/.exec(pathname)
+  if (adminRemoveCollect && req.method === 'DELETE') {
+    if (!requireAdmin()) return true
+    let decoded: string
+    try { decoded = decodeURIComponent(adminRemoveCollect[1]!) } catch { json(res, 400, { error: '短码格式不合法' }); return true }
+    const formId = normalizeShortCode(decoded)
+    if (!formId) { json(res, 400, { error: '短码格式不合法' }); return true }
+    const forms = features?.forms
+    if (!forms) { json(res, 404, { error: '收集表服务未启用' }); return true }
+    let removed: { id: string; shardCount: number } | null
+    try {
+      removed = await forms.deleteForm(formId)
+    } catch (error) {
+      if (error instanceof CollectPersistenceError) {
+        log.error('collect-remove-persist-failed', { form: formId, error })
+        json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
+        return true
+      }
+      throw error
+    }
+    if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
+    let filesRemoved = 0
+    for (let index = 0; index < removed.shardCount; index++) {
+      const docName = collectShardDocName(removed.id, index)
+      if (features?.dropDocument) {
+        if (await features.dropDocument(docName)) filesRemoved += 1
+      } else {
+        disconnectRoom?.(docName)
+        if (removeRoomFile(docName)) filesRemoved += 1
+      }
+    }
+    audit.info('collect-form-removed', {
+      form: removed.id, actor: 'admin', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
+    })
+    json(res, 200, { ok: true, id: removed.id, shards: removed.shardCount, filesRemoved })
+    return true
+  }
+
+  // 管理端删除选课系统：清理课程、名单、幂等状态并断开实时订阅
+  const adminRemoveEnroll = /^\/api\/admin\/enroll-systems\/([^/]+)$/.exec(pathname)
+  if (adminRemoveEnroll && req.method === 'DELETE') {
+    if (!requireAdmin()) return true
+    let decoded: string
+    try { decoded = decodeURIComponent(adminRemoveEnroll[1]!) } catch { json(res, 400, { error: '短码格式不合法' }); return true }
+    const systemId = normalizeShortCode(decoded)
+    if (!systemId) { json(res, 400, { error: '短码格式不合法' }); return true }
+    const enroll = features?.enroll
+    if (!enroll) { json(res, 404, { error: '选课服务未启用' }); return true }
+    try {
+      const deleted = await enroll.deleteSystem(systemId)
+      audit.info('enroll-system-deleted', { system: deleted.id, actor: 'admin', ip: requestIp(req) })
+      json(res, 200, { ok: true, id: deleted.id })
+    } catch (error) {
+      if (error instanceof EnrollNotFoundError) { json(res, 404, { error: error.message }); return true }
+      if (error instanceof EnrollPersistenceError) {
+        log.error('enroll-remove-persist-failed', { system: systemId, error })
+        json(res, 503, { error: '选课系统暂时无法删除，请稍后重试' })
+        return true
+      }
+      throw error
+    }
+    return true
   }
 
   // 创建者修改房间标题：需 ownerToken
@@ -372,12 +496,27 @@ async function handleRoomApi(
       // 磁盘占用按房间附上，便于发现异常增长的文档
       return { ...withUsers, diskBytes: usage.get(r.code) ?? 0 }
     })
+    const collectUsage = (formId: string): number => {
+      const prefix = `collect-${formId}-shard-`
+      let bytes = 0
+      for (const [docName, size] of usage) {
+        if (docName.startsWith(prefix)) bytes += size
+      }
+      return bytes
+    }
+    const collectForms = (features?.forms?.adminList() ?? []).map((form) => ({
+      ...form,
+      diskBytes: collectUsage(form.id),
+    }))
+    const enrollSystems = features?.enroll?.adminList() ?? []
     const mem = process.memoryUsage()
     const stats = {
       total: rooms.length,
       active: rooms.filter((r) => !r.closed).length,
       closed: rooms.filter((r) => r.closed).length,
       users: rooms.reduce((n, r) => n + r.users, 0),
+      collectForms: collectForms.length,
+      enrollSystems: enrollSystems.length,
     }
     // 运行时指标：判断服务健康与是否需要扩容
     const runtime = {
@@ -387,7 +526,7 @@ async function handleRoomApi(
       nodeVersion: process.version,
       diskBytes: totalDiskUsage(),
     }
-    json(res, 200, { rooms, stats, runtime, ts: Date.now() })
+    json(res, 200, { rooms, collectForms, enrollSystems, stats, runtime, ts: Date.now() })
     return true
   }
 
@@ -452,6 +591,7 @@ async function handleRoomApi(
       code: room.code,
       name: room.name,
       title: room.title,
+      kind: room.kind,
       users: live ?? room.users,
       hasPassword: room.passwordHash !== null,
     })

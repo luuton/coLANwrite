@@ -18,10 +18,14 @@ y-webrtc 的是布尔值），必须在适配器里归一化，否则切换模�
 
 ## ADR-003：证书必须被系统信任
 
-**决策**：`npm run cert` 生成 SAN 覆盖本机所有 IPv4 的自签名证书，并要求人工导入信任库。
+**决策**：首次运行自动生成本地 CA（`ca.pem`）与由它签发的服务器证书；服务器证书 SAN 覆盖
+本机所有 IPv4、`localhost`、`127.0.0.1`、主机名与 `PUBLIC_HOST`，并要求人工把 CA 导入信任库一次。
+换 IP 时自动用同一 CA 重签服务器证书（运行期间也会热替换），客户端无需重新导入。
 
 **理由**：实测确认——HTTPS 下若证书未被信任，`crypto.subtle` 可用但 **Service Worker 注册抛 SecurityError**，
 PWA 离线能力完全失效。这是项目"服务器退场"叙事的前提，不能省。
+校园网 DHCP 会让 IP 每次启动变化，如果每次重签都换一张自签名证书，就必须反复导入信任；
+使用固定本地 CA 后，只需信任一次，之后 IP 变化对证书而言是透明的。
 
 ## ADR-004：自建 wss 信令
 
@@ -87,3 +91,169 @@ PWA 离线能力完全失效。这是项目"服务器退场"叙事的前提，�
 Hocuspocus 内部自建 http 服务且无 https 选项，
 解法是把它绑在内网回环随机端口，由外层 TLS 服务转发 `request` 与 `upgrade`。
 实测确认两种模式在同一端口下均可正常工作。
+
+## ADR-011：F15 名额状态单进程串行 + 原子持久化
+
+**决策**：名额状态不进入 Yjs；由单进程内的 `EnrollService` 按**选课系统**（多系统，独立短码）维护 Promise 串行队列，
+在队列内原子判定容量与名单，成功后同步原子写入 `enroll.json` 再广播快照。
+nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每系统上限 2000、TTL 24 小时，加载时跳过过期条目）。
+写操作只走 HTTP；`/enroll-ws?system=<短码>` 只做只读**脱敏公开快照**广播（无名单、无他人学号，`viewer:null`，
+按系统过滤客户端），路径刻意避开页面 `/enroll`。文件升级为 v2：每个系统保存 `ownerHash`；
+旧版 v1 数据迁移为无凭证存档短码 `ARCH24`（`ownerHash:null`），默认不公开、不可管理。
+
+**理由**：CRDT 无法表达"最多 N 个"的全局约束（见 ADR-008）。串行队列实现简单且并发安全；
+把落盘放在广播之前，失败时回滚内存、名单与 nonce 并返回 503，客户端不会看到未持久化的成功。
+`/enroll-ws` 若复用 `/enroll` 会与 SPA 页面路由/开发代理冲突。客户端用 pending 叠加 +
+按课程 `version` 合并快照实现乐观展示与回滚，脱敏 WS 帧的 `viewer:null` 不覆盖本机身份状态；
+传输层重试复用同一 nonce 保证网络重试幂等。
+**限制**：多实例部署不共享名额，需单实例运行或未来外置共享存储。
+
+## ADR-012：F14 收集表的列 ID、分片与汇总边界
+
+**决策**：
+- 列定义由服务端分配不可变 ID（`c1…`），元数据保存于 `forms.json`；数据行只存在分片 Y.Doc 的
+  `Y.Array('rows')`（每行 `Y.Map`），避免元数据与行争用同一文档。
+- 主分片 3000 行，追加分片目标 500 行（最多 1000 片）；分片文档名 `collect-<短码>-shard-<n>`。
+- 分片分配走 `POST /api/forms/:id/shards/next`（`afterIndex`）：并发竞态时共享同一新分片，
+  过期索引返回 409 + `shardCount` 让客户端刷新重试。
+- 删除用 `_deleted` 墓碑而非物理删除；显示按 `_createdAt` 升序、`_id` 兜底，不信任 Y.Array 物理顺序。
+- 客户端只按需懒加载分片（虚拟表格滚动到底部触发）；跨全部分片的汇总统计由服务端
+  `/api/forms/:id/summary` 读取活跃文档或 `.ydoc` 完成，不要求客户端加载全部分片。
+- `collect-*` 是受管 Hocuspocus 命名空间（`mustExist`）：仅登记表单且已开放的分片可连接，
+  不进入房间注册表、在线人数、口令/关闭与孤儿回收逻辑。
+- **默认私有（v2 更新）**：`forms.json` v2 每条记录增加 `ownerHash`（只存创建者 token 的 SHA-256 摘要）；
+  创建响应是唯一一次返回明文 `ownerToken` 的时机，客户端仅存本机 `localStorage`。
+  `GET /api/forms` 列表默认 403；创建者读取表定义、分片清单/分配、汇总均在服务端校验 `Authorization: Bearer <ownerToken>`。
+  填写者只能访问 `GET /api/forms/:id/public`（只含 `id/title/columns`）和 `POST /api/forms/:id/responses`
+  （服务端复用单元格校验、串行分配分片，经 Hocuspocus `DirectConnection` 写入 `rows`，返回回执）。
+  Hocuspocus 协同连接的口令校验改用 `ownerHash`；旧 v1 无 `ownerHash` 的表单加载为遗留存档，
+  使用不可匹配哨兵拒绝协同连接，且不可公开/管理。创建者管理视图强制服务器协同模式。
+
+**理由**：列 ID 稳定可避免改表头导致行数据错位；分片保持单文档增量大小可控；
+墓碑在大表删除时避免 Y.Array 物理索引变化引发的并发错位；服务端汇总让客户端无需承载全量数据。
+默认私有避免局域网内任何人凭短码读取填写内容或汇总；填写者走 HTTP 提交无需持有协同口令或接触 Y.Doc。
+**限制**：创建/加入收集表需要 HTTP 元数据接口；P2P 模式仅同步行数据，元数据仍需可达的 HTTP 服务；
+创建者凭证不提供找回，清除浏览器数据后无法恢复管理视图。
+
+
+## ADR-013：收集表与选课默认私有、创建者凭证本机保存
+
+**决策**：两项应用默认采用"只有创建者可见全部内容，参与者只获得必要信息"：
+- 服务端只为新创建的资源生成一次 64 位 hex 创建者 token，返回给调用方后只保存 `hashPassword(token)` 摘要；
+  客户端把 `{id, token, title, createdAt}` 存本机 `localStorage`（收集表 `colanwrite:ownedCollectForms`、
+  选课系统 `colanwrite:ownedEnrollSystems`），管理接口统一用 `Authorization: Bearer`。
+- 旧版数据没有创建者凭证：v1 收集表 / v1 选课状态加载为 `ownerHash:null` 的隐藏存档，保留文件内容但不对公开/创建者接口列出、
+  不公开、不可管理、不可协同/选课（选课存档短码为 `ARCH24`），新的写操作会把文件升级为 v2；仅服务端后台 `/admin` 会以
+  `hasOwner:false` 摘要列出以便管理员清理。
+- 隐私默认在 UI 同步表达：收集表创建者工作区带"创建者视图 · 仅你可见全部内容"标识并只展示复制填写链接；
+  填写页无 Y.Doc/无表格/无汇总；选课学生端不显示管理入口、他人学号或完整名单，管理后台路由 `/enroll/admin` 独立。
+
+**理由**：短码/房间号只适合定位资源，不应等价于读取全部填写内容或名单的权限；服务端只存摘要可避免数据目录泄漏即拿到管理权。
+将凭证保存在本机与现有房间所有者凭证模型一致，无需账号系统即可立即落地私密默认。
+**限制**：创建者凭证丢失后无法找回（故意设计，不提供后门）；多设备管理需要后续导出/导入或账号体系。
+采用完整服务并需要 `/api/forms`、`/api/enroll/systems`，P2P-only 模式无法创建/管理这两类应用。
+
+## ADR-014：选课系统多系统隔离、管理后台/学生端分离与身份识别接口
+
+**决策**：
+- `/api/enroll/systems` 创建独立系统（6 位短码 + 标题 + 可选初始课程），每个系统独立课程、名单、版本与串行队列，
+  WebSocket 为 `/enroll-ws?system=<短码>`，只向同系统连接推送 `publicSnapshot`（脱敏），未知系统升级请求 404。
+- 管理接口 `/api/enroll/systems/:id/admin` 与课程 CRUD（添加/编辑/移除；容量不能低于已选人数；仅空名单课程可移除）
+  必须通过创建者凭证；完整名单只在管理接口返回。学生端 `/enroll?system=<短码>` 只调用公开接口，`viewer` 仅包含
+  当前身份自己的学号、显示名与已选课程，不包含其他学生。
+- 预留身份识别接口：`EnrollIdentityVerifier { name, provisional, verify(context) }`，
+  可由 `StackOptions.enrollIdentityVerifier` 注入替换；默认 `LocalPlaceholderIdentityVerifier` 仅校验学号格式并标记
+  `provisional:true`。`POST /api/enroll/systems/:id/identify` 成功返回短效 `identityToken`；选课/退课必须携带
+  `identityToken`（服务端从 token 解析学号，忽略请求体自报 `studentId`），带身份的公开查询用 `Authorization: Bearer`。
+  身份 token 只存服务端内存（TTL 2 小时、最多 5000 个、按系统绑定），不落盘，重启后需重新识别。
+- 前端把身份 token 存 `sessionStorage`、学号输入存 `localStorage`；收到 401 时清掉本机会话身份并回到识别表单。
+  管理后台 `/enroll/admin?system=<短码>` 在浏览器缺少本机创建者凭证时只显示"仅创建者可见"，不请求管理接口。
+
+**理由**：把完整名单从学生端与广播帧移除，使公开短码只能用于选课和看名额；身份接口抽象让占位实现可平滑替换为
+校园统一认证/SSO，同时不改变选课裁决或前端协议；短效内存 token 避免把学号或认证票据长期持久化。
+**限制**：占位实现不验证真实身份，仅用于局域网演示/联调；接入真实认证需要实现 verifier 并在识别请求中提供相应票据字段。
+
+## ADR-015：统一短码入房入口、应用房间纳入服务端后台与选课系统删除
+
+**决策**：
+- 大厅主页不再展示“局域网协作小工具”直达分块，收集表/选课页面之间不互相转跳；所有 6 位短码统一从“加入房间”输入。
+  服务端 `GET /api/join/:code` 按同一命名空间解析并返回 `kind`（`room` / `collect` / `enroll`）与最小标题信息（房间另含
+  `hasPassword`/`closed`），不返回列定义、名单或凭证。客户端按类型跳转：文档房间沿用口令/观察者流程；收集表跳转
+  `/collect?form=<短码>`（由本机凭证决定创建者工作区或填写者视图）；选课系统本机有创建者凭证时进入 `/enroll/admin?system=`，
+  否则进入 `/enroll?system=` 学生端。服务端分配文档房间、收集表、选课系统短码时互相检查已占用集合，避免跨类型撞码；
+  旧数据可能已存在的撞码由解析优先级处理（房间/收集表/选课系统）。
+- 服务端后台 `/api/admin/rooms` 响应扩展为 `{ rooms, collectForms, enrollSystems, stats, runtime }`，管理令牌可查看两类应用摘要
+  （旧版无凭证存档以 `hasOwner:false` 显示），`stats` 增加 `collectForms`/`enrollSystems` 计数；新增管理删除路由
+  `DELETE /api/admin/collect-forms/:id` 与 `DELETE /api/admin/enroll-systems/:id`。`/admin` 增加两张管理表与确认删除操作。
+- 删除收集表由 `CollectService.deleteForm` 与填写提交共用表单队列，先移除记录并原子持久化（失败回滚），成功后逐个调用
+  Hocuspocus `dropDocument(分片文档名)`：断开连接、抑制延迟落盘、卸载内存文档并删除 `.ydoc`，避免残留数据或短码复用时旧内容复活。
+- 删除选课系统由 `EnrollService.deleteSystem` 与选课/课程变更共用系统队列，整体清理课程、名单、状态版本、该系统 nonce 与
+  内存身份 token 并持久化（失败回滚），成功后通知监听者：`/enroll-ws` 广播逻辑发现系统不存在时主动关闭对应连接。
+- 创建者独立后台增加系统删除：`POST /api/enroll/systems/:id/delete`（创建者 Bearer），允许连同有名单的系统整体删除；前端二次确认时
+  显示课程/名单数量，成功后移除本机 `colanwrite:ownedEnrollSystems` 中该记录并回到 `/enroll/admin` 列表。
+- `/enroll/admin` 列表页“我创建的选课系统”提供单条删除、全选与批量删除：逐项调用创建者删除接口并二次确认；成功或服务端 404 时移除
+  本机 `colanwrite:ownedEnrollSystems` 记录，部分失败时保留失败项并在页面提示原因。列表卡片悬停使用边框/底色反馈而不再平移元素，
+  同时对列表与条目约束横向溢出并允许长标题任意换行，避免窄屏或长内容出现横向滚动条。
+
+**理由**：短码是全局入口，统一解析让用户无需记忆多个入口或页面跳转；服务端后台需要覆盖所有短码资源，否则遗留应用数据无法清理；
+删除是破坏性操作，必须显式确认并在服务端原子持久化后级联清理连接、内存状态与磁盘文件。
+**限制**：旧数据跨类型短码冲突没有自动迁移，解析按固定优先级；后台删除不可恢复，多实例部署仍需单实例独占数据目录。
+
+## ADR-016：选课系统生命周期（定时/手动开始、关闭与个人结果）
+
+**决策**：
+- 每个选课系统增加持久化生命周期字段 `phase`（`pending` 未开始 / `open` 进行中 / `closed` 已结束）、
+  `startAt`（定时开始时间）、`startedAt`、`closedAt`；新建系统默认 `pending`，旧版 v2 文件缺少生命周期字段时按 `open`
+  兼容加载，避免升级后已有系统突然停用。
+- 管理后台创建者接口新增 `POST /api/enroll/systems/:id/start`（手动立即开始，已开始幂等，已结束 409）、
+  `POST /api/enroll/systems/:id/schedule`（`{startAt: number|null}`，仅未开始可设置/取消且必须晚于当前时间）、
+  `POST /api/enroll/systems/:id/close`（未开始或进行中可关闭，关闭后不可重新开始）。均要求创建者 Bearer，
+  与选课/课程操作共用系统串行队列并原子持久化，失败回滚 503，成功后向 `/enroll-ws` 广播新公开快照。
+- 服务端以 250ms 轮询扫描到点的 `pending` 定时系统并自动转为 `open`（`startedAt` 记录计划时间），广播一次；
+  持久化失败回滚并在下一轮重试。读取快照与选课裁决也会处理到点状态，重启后按持久化字段恢复定时。
+- 未开始/已结束阶段学生仍可读取公开快照查看课程（`GET /public` 与 WS 首帧）；`enroll`/`drop` 在未开始返回
+  `NOT_STARTED`、已结束返回 `CLOSED`（HTTP 仍为 200 业务裁决），不修改名额。身份识别在任何阶段保留，
+  结束后可重新识别查看 `viewer.enrolled`（个人选课结果）；学生端在未开始/已结束禁用操作按钮，并在结束后展示个人结果卡片。
+
+**理由**：教师需要先准备课程再开放选课，避免创建即被抢课；定时开始必须跨重启可靠并可实时通知学生端；
+结束后既冻结名额变更，又要保留学生查看本人结果的隐私边界。以服务端队列/持久化保证生命周期变更与选课裁决不会竞态。
+**限制**：关闭后不支持重新开始；关闭前已发出的旧 nonce 重放仍返回原幂等结果（不改变名单）；定时轮询精度约 250ms。
+
+## ADR-017：学生标识正则可视化配置、真正 Excel 导出与本地 MCP
+
+**决策**：
+- 选课系统 `EnrollSystem` 增加 `studentIdPattern`（默认 `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`）与 `studentIdHint`（最多 80 字，空串表示无自定义提示），并随 `enroll.json` v2 持久化；旧 v2 缺失字段时回退默认规则/空提示，保证已有系统平滑升级。正则按整串匹配（统一编译为 `^(?:<pattern>)$`），限制 120 字符，禁止换行/控制字符，并对嵌套/重复量词做保守拒绝（如 `(a+)+`、`(\w*)*`、`(a|aa)+`），避免异常回溯。
+- 共享层保留通用 `normalizeStudentIdCandidate`（仅去首尾空白、长度 ≤64、拒绝控制字符）供持久化名单/响应/nonce 使用，规则校验由系统 `studentIdPattern` 负责：`identify` 先校验输入再交给 `EnrollIdentityVerifier`，verifier 返回的学号仍必须匹配规则；规则变更不回改旧名单，已选学生仍可 `drop`，但 `enroll` 必须匹配当前规则，避免规则收紧后旧学生被困在名单里。创建者通过 `POST /api/enroll/systems/:id/identity-config`（Bearer）调用 `setStudentIdRule`：有变化才递增 `stateVersion`、持久化并广播；公开快照随广播同步新规则与提示。
+- 前端管理后台增加“学生标识校验规则（可视化配置）”卡片：预设定式、正则输入与实时校验状态、示例输入实时匹配测试、学生端提示输入、保存与恢复默认正则；学生端显示当前规则与提示（无提示时对默认规则显示旧说明，对自定义规则显示“需完整匹配”说明），输入/提交使用同一共享校验函数。
+- Excel 导出采用零依赖真正的 Office Open XML `.xlsx`：`packages/shared/src/xlsx.ts` 手写 STORED ZIP（CRC32、本地头、中央目录、EOCD、固定时间戳可复现）与 OOXML 文件（Content_Types、rels、workbook、styles、worksheets）；字符串用 inlineStr（XML 转义、去控制字符、32767 截断），数字/布尔用原生单元格，表头加粗、冻结首行、估算列宽，并校验工作表名（≤31、非法字符、重名）与文件名清洗。服务端 `excel-export.ts` 组装选课结果（系统信息/课程汇总/选课名单）与收集表结果（填写数据/统计汇总/选项统计，排除墓碑行、复用一次扫描的 `exportData` 统计）。
+- 新增创建者导出路由 `GET /api/enroll/systems/:id/export.xlsx` 与 `GET /api/forms/:id/export.xlsx`（Bearer 创建者凭证；401/403/404 语义复用 owner 鉴权），响应统一 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`、ASCII 回退与 RFC 5987 UTF-8 `Content-Disposition`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff` 并暴露 Content-Disposition；成功后写审计事件 `enroll-exported` / `collect-exported`。前端管理后台/创建者工作区提供“导出 Excel”按钮，经 Blob 与隐藏 anchor 下载；服务端文件名保留代码/标题净化结果。
+- 新增 `packages/mcp` 本地 stdio MCP 服务（`npm run mcp`），使用按行分隔 JSON-RPC 2.0，实现 `initialize`、通知静默、`ping`、`tools/list`、`tools/call`；stdout 只写协议，stderr 输出诊断（`COLANWRITE_MCP_DEBUG=1`）。零第三方依赖，用 `node:http/https` 调用服务端（支持自签本地 CA：`COLANWRITE_CA_FILE`，本机回环无 CA 时放宽校验，`COLANWRITE_TLS_INSECURE` 仅作显式兜底）；管理令牌只从 `COLANWRITE_ADMIN_TOKEN` 读取，owner 凭证可传工具参数或从 `COLANWRITE_OWNER_TOKENS`/`COLANWRITE_OWNER_TOKENS_FILE` 的 `<kind>:<短码>` 或短码映射解析；导出工具写入 `COLANWRITE_EXPORT_DIR` 或 `savePath` 并只返回路径/文件名/字节数，避免 base64 污染上下文。
+
+**理由**：教师需要按班级实际学号格式（纯数字、邮箱、带字母前缀等）配置规则，并能可视化测试后再应用到学生端；保留旧名单退课能力是避免“改规则导致学生无法退课”的公平性要求。真正 `.xlsx` 可被 Excel/WPS/LibreOffice 直接打开且数字列可统计，零依赖实现避免沉重依赖与联网；一次扫描导出保证导出与汇总口径一致。MCP 让本地 AI 助手能安全地管理房间、收集表、选课系统与导出，且凭证不进入工具参数/日志。
+
+**限制**：正则危险结构校验是保守启发式，不等同于形式化安全证明（复杂模式可后续引入 worker 超时或安全正则引擎）；身份识别仍是占位实现，任意匹配正则的标识都可识别，生产需接入真实 verifier。`.xlsx` 采用 STORED 压缩且一次性在内存构造，超大工作簿会占用较多内存/体积；不支持 Excel 交互式表格、筛选、日期数值/图表。MCP 仅提供本地 stdio，不提供远程传输；本机凭证映射文件需自行限制权限，创建者凭证丢失后仍无找回后门。
+
+## ADR-018：电子表格独立房间类型、Yjs 稀疏网格与 .xlsx 导入导出
+
+**决策**：
+- 共享协议新增 `RoomKind = 'doc' | 'sheet'`（`packages/shared/src/protocol.ts`），房间类型在创建时确定且之后不可更改。`POST /api/rooms` 可带可选 `kind`（省略默认 `doc`，非法值 400），创建响应、`GET /api/rooms`、`GET /api/rooms/:code`、管理列表与 `/api/join/:code` 均返回类型（`kind` / 管理列表 `kind` / 短码解析 `roomKind`）；旧服务端缺省字段时客户端按 `doc` 兼容。房间列表、邀请弹层与管理后台显示「表格」标签，邀请链接带 `type=sheet`。服务器模式短码入房以服务端解析出的类型为准；P2P 手动输入短码默认按文档房间处理，新建或邀请时携带类型。
+- `rooms.json` 升级为 v2：房间记录增加 `kind`；加载同时接受 v1/v2，v1 缺少 `kind` 的记录按 `doc` 兼容读取，之后写回 v2；其他格式/版本错误仍拒绝加载。表格房间继续使用 `<短码>.ydoc` 落盘，并复用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与服务端持久化。
+- 数据模型（`packages/shared/src/sheet.ts`）：`doc.getArray('sheets')`（`Y.Array`）→ 每个工作表是 `Y.Map`（`id`、`name`、`colCount`、`rows`），`rows` 是 `Y.Array<Y.Map<SheetCell>>`；每个行 `Y.Map` 的 key 是列序号字符串（`'0'`、`'1'`…），value 是原始标量 `string | 有限 number | boolean`。空单元格不存 key（稀疏），设为 `null` 时删除 key；字符串去除非法 XML 控制字符并截断到 32767 个 UTF-16 码元（不拆代理对）；以 `=` 开头的字符串按普通文本保存。只保存用户输入的原始标量，**不保存派生值**，当前没有公式引擎。改一个单元格只写对应行 `Y.Map` 的一个 key；同一单元格并发写入由 Yjs 收敛为单个值（不是逐字符合并）。插入/删除列按行平移该行 `Y.Map` 的列 key（O(行数) 局部写入），行增删走 `Y.Array`。工作表名清洗控制字符与 `\ / ? * [ ] :`、去首尾单引号、截断 31 字符、大小写不敏感去重，至少保留 1 个工作表；默认 `Sheet1` 为 200 行 × 26 列；工作簿上限 20 个工作表、每表 2000 行 × 100 列、全工作簿非空单元格 20000 个。UI 按可视区域虚拟化渲染行。
+- `.xlsx` 导入在浏览器本地完成（`packages/client/src/ui/Sheet/xlsxIo.ts` + `SheetWorkspace.tsx`）：仅接受 `.xlsx`，`.xls` 与 `.xlsm` 明确拒绝并提示另存为 `.xlsx`；文件上限 5 MB；读取 ZIP 中央目录做安全预检（拒绝非 ZIP/截断/多卷/ZIP64、条目 > 500、解压总量 > 20 MB、解压 > 10 MB 且压缩比 > 100 的 zip bomb），解析按需动态加载 `read-excel-file/browser`（ZIP 处理依赖 `fflate`）。只读取文本、数字、布尔与日期值（日期转为可读文本）；**不执行公式/宏**，公式只保留导入时解析库返回的缓存结果值，本版本不计算公式。当前工作簿非空单元格数为 0 时 `replaceSheets` 整体替换工作表，否则 `appendSheets` 追加并去重，均受工作簿上限约束；导入在浏览器本地进行，不上传服务器、不调用服务端接口；观察者不可导入。
+- `.xlsx` 导出在浏览器本地生成（`buildWorkbookXlsx()`）：遍历全部工作表，取裁剪到最后一个非空行/列的二维快照，复用 `packages/shared/src/xlsx.ts` 的零依赖 `buildXlsx()`（STORED ZIP、固定时间戳、首行加粗/冻结首行、估算列宽）；文本按 `inlineStr` 写入（转义 XML、去控制字符、32767 截断），数字/布尔写原生单元格，不生成 `<f>` 公式元素；文件名遵循 `<短码>-<YYYYMMDD>.xlsx`。只读观察者可导出（只读快照，不写文档、不产生协同更新），文件由浏览器直接下载。
+- 未做：公式引擎与重算、旧版 `.xls`/宏 `.xlsm` 解析、单元格格式/合并单元格/批注/图片、Excel 图表/透视表/条件格式/筛选/数据验证、完整 Excel 往返、百万行级数据处理。
+
+**理由**：电子表格的数据模型（稀疏网格、行/列结构操作）与 TipTap/ProseMirror 富文本文档节点完全不同，作为独立房间类型（`kind='sheet'`）可共用短码/口令/观察者/同步与落盘基础设施，又避免把两种 Y.Doc 结构混在同一文档里。行 `Y.Map` + 稀疏 key 让单格编辑只产生小增量、空单元格不占存储，并避免早期设想的嵌套 `Y.Array` 在插入列时需要遍历每一行数组重建的开销；只存原始标量避免派生值与源数据在并发合并后不一致。浏览器本地解析/生成符合“不托管用户数据”定位，也避免为服务端引入解析依赖；ZIP 预检和大小/单元格上限约束压缩炸弹、内存与同步体积；`inlineStr` 写入不生成公式元素，可防止导入/导出的 `=` 文本被 Excel 当公式执行。
+
+**限制**：当前不计算公式（导入时仅保留缓存结果值），不保留公式字符串；同一单元格并发编辑按 Yjs 收敛为单值而非逐字符合并；插入/删除列为 O(行数) 写入；导出沿用 STORED ZIP，文件体积较大且一次性在内存构造；日期以文本保存，不能按 Excel 日期数值排序；不支持 `.xls`/`.xlsm`、图表、透视、条件格式、数据验证、合并单元格与样式保真；P2P 手动输入短码默认按文档处理，服务器模式才由服务端权威判定房间类型。
+
+## ADR-019：文档 Word（.docx）导入导出
+
+**决策**：
+- 导出位于文档编辑页侧栏「导入 / 导出」（`ExportPanel.tsx` + `ui/export/docx.ts`）：读取当前编辑器 JSON 的只读快照，按需动态 `import('docx')`，映射标题 1–6、段落、加粗/斜体/下划线/删除线、行内代码（等宽字体）、链接（复用 `normalizeEditorLink`，仅 http/https/mailto，写为外部超链接）、有序/无序列表（含嵌套与有序起始值）、任务项（以 ☐/☑ 文本标记）、引用、代码块、表格（表头加粗/底色）、分隔线；外链图片不抓取、不发起请求，降级为文字提示（`[图片：alt（安全 URL）]` 等）；未知块按内容降级。只读观察者也可导出，导出不写编辑器、不产生协同更新；文件名为 `<短码>-<YYYYMMDD>.docx`，文档元数据标题为 `coLANwrite <room>`。
+- 导入位于同一面板（`ExportPanel.tsx` + `ui/docxImport.ts`）：纯函数前置校验扩展名、旧版 `.doc` / OLE 魔数（含被改名的伪装文件）与加密 OLE 容器、5 MB 文件上限；随后读取 ZIP 中央目录做预检：拒绝非 ZIP/截断、加密条目（通用标志位 bit0）、非 STORED/DEFLATE 压缩、ZIP64 尺寸哨兵、条目 > 2048、单条目解压 > 32 MB、总解压 > 64 MB、大条目压缩比 > 200 的异常包，并要求存在 `word/document.xml`。通过后动态加载 `mammoth/mammoth.browser.min.js` 的 `convertToHtml()`（`convertImage` 返回空 `src`，避免生成 data URI），再用 `DOMParser` 与白名单递归转换（不使用 `innerHTML`、不加载远程资源、不执行脚本）：支持标题 1–6、段落、硬换行、粗体/斜体/下划线/删除线/行内代码（strong/b、em/i、u、s/strike/del、code）、链接（仅 http/https/mailto，非法链接保留文字并计数）、有序/无序及嵌套列表、引用、代码块（识别 `language-*` 类）、表格（合并单元格降级为普通单元格）、分隔线；内嵌图片不保留，保留 `alt` 替代文字并提示忽略数量。导入内容经 `insertImportedNodes` 插入光标处（有选区时替换选区），分批提交、可一次撤销；只读观察者/回放不可导入。旧版 `.doc` 不解析，会提示在 Word/WPS 中另存为 `.docx` 后再导入。
+- 原有 Markdown / HTML / PDF 导出与 Markdown 导入保持不变。
+
+**理由**：Word `.docx` 是课程与办公场景最常见的交换格式；浏览器本地转换不经过服务端，符合不托管用户数据的定位，动态加载也避免转换库进入首屏包。`mammoth` 负责读取 OOXML 生成简单 HTML，`docx` 负责生成 OOXML，两者均为成熟的开源库；自写 DOMParser 白名单转换可避免把第三方 HTML 直接注入编辑器导致脚本、样式或远程请求风险。内嵌图片不保留是因为 data URI 会显著放大 Y.Doc 与同步消息（参见 editor-features 陷阱 1），而导出不抓取外链图片可避免导出时访问外网。旧版 `.doc` 是 OLE 复合文档而非 ZIP+XML，解析成本与风险高，提示另存为 `.docx` 更可控。
+
+**限制**：不支持旧版 `.doc` OLE 二进制解析，也不执行宏、脚本、字段或外部链接/远程资源；导入不保留内嵌图片（仅替代文字并提示数量），导出外链图片仅降级为文字提示；表格合并单元格降级为普通单元格；仅支持白名单内的文档节点与 http/https/mailto 链接；文件上限 5 MB，ZIP 预检限制条目/解压总量/压缩比；损坏或加密文档无法导入；不提供批注、修订等未在本次白名单中的 Word 特性的专门映射；所有转换均需浏览器端动态加载相应前端资源。

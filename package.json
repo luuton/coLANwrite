@@ -1,6 +1,6 @@
 {
   "name": "colanwrite",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "局域网 P2P 多人在线协作文档编辑器",
   "type": "module",
@@ -20,7 +20,7 @@
     "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
     "test:editor": "node --experimental-strip-types scripts/check-editor.ts",
     "build": "npm run build:client",
-    "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts packages/client/test/*.test.ts",
+    "test": "node --experimental-strip-types --test packages/shared/test/*.test.ts packages/server/test/*.test.ts packages/mcp/test/*.test.ts packages/client/test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p packages/client/tsconfig.json",
     "build:client": "npm run build -w @colanwrite/client",
     "dev:client": "npm run dev -w @colanwrite/client",
@@ -29,13 +29,15 @@
     "open:ws": "MODE=ws node --experimental-strip-types scripts/open-browser.ts",
     "preview:client": "npm run preview -w @colanwrite/client",
     "portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-portable.ps1",
-    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1"
+    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1",
+    "mcp": "node --experimental-strip-types packages/mcp/src/index.ts"
   },
   "devDependencies": {
     "@capacitor/android": "^9.2.0",
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^9.2.0",
     "@types/node": "^22.12.0",
+    "@types/node-forge": "1.3.14",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
@@ -45,7 +47,7 @@
     "vite-plugin-pwa": "^2.0.0"
   },
   "dependencies": {
-    "selfsigned": "2.4.1",
+    "node-forge": "1.4.4",
     "uqr": "0.1.3",
     "ws": "^8.23.1"
   },

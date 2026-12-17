@@ -9,11 +9,15 @@ services:
       - "127.0.0.1:8843:8443"
     environment:
       PORT: "8443"
+      # full | backend | p2p | signal
+      COLANWRITE_MODE: ${COLANWRITE_MODE:-full}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?请在 .env 中设置 ADMIN_TOKEN}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-text}
       # 桥接网络无法把 UDP 广播送到局域网，默认关闭
       COLANWRITE_DISCOVERY: "0"
+      # 证书目录只读挂载，由宿主机 npm run cert 管理，容器内不自动续签
+      COLANWRITE_AUTO_CERT: "0"
     volumes:
       - ./packages/server/certs:/app/packages/server/certs:ro
       - colanwrite-data:/app/packages/server/data
