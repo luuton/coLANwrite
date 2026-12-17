@@ -396,7 +396,7 @@ Markdown 生成为同步字符串拼接，实测 9.7 KB 文档耗时 1 ms，未�
 | --- | --- | --- | --- |
 | **只读观察者入口** | 已实现大厅勾选和观察者邀请 | 已完成 | A + B + C |
 | **版本回放恢复** | 时间轴选帧后可覆盖式恢复到该版本 | 已完成 | A + C |
-| 跟随视角 | 点击头像，视口跟随某人滚动 | 1 天 | C |
+| **跟随视角** | 已实现：点击在线协作者，视口跟随其光标/选区 | 已完成 | C |
 | 行内评论 / 批注 | 完全没有 | 3-5 天 | A + C |
 | **文档内锚点链接** | 从大纲复制章节直达链接 | 已完成 | C |
 
@@ -470,6 +470,30 @@ effect 依赖 `historySize`）。当前规模下成本可忽略，但它是上�
 3. `HistoryPanel` 仅在打开面板或历史实例变化时读取元数据，不再依赖 `historySize` 自动重算；
    回放期间可用「刷新」按钮手动重建时间轴。恢复逻辑不变（仍通过选中帧 `seq` 取 JSON 快照）。
    共享层与客户端历史相关测试覆盖元数据、按需预览、采样与恢复。
+
+### 跟随视角（2026-12-18 已完成）
+
+**交互**：
+- 文档房间侧栏「在线协作者」中，点击任一协作者（对端列表项变为按钮，带 `aria-pressed` 与说明 title）
+  开启跟随；再次点击同一人、点击编辑器上方「退出跟随 (Esc)」、按 Esc 或本机点击/滚轮操作编辑区即退出；
+  跟随中该行显示「跟随中」标记，编辑器顶部显示「正在跟随 X 的视口」状态条。
+- 跟随只滚动本机 `.editor-scroll` 容器到对方光标/选区（不可见时居中，选中区间高于视口时对齐顶部），
+  **不改本机选区、不抢焦点、不产生文档更新或 awareness 写入**；编辑者与只读观察者都可使用。
+- 对端失焦后 TipTap v3 会把 awareness 的 `cursor` 置空，此时回退到 `lastSelection[根字段]` 继续跟随其最后位置；
+  对端离开房间或掉出在线列表后自动退出；历史快照回放期间不跟随。无当前选区或位置无法映射时静默跳过本次滚动。
+
+**实现**：
+- 纯逻辑 `ui/followView.ts`：`readPeerCursor`（校验并提取 `cursor`/`lastSelection`，避免原型链取值与畸形数据）、
+  `clampFollowPositions`（裁剪到 `[0, docSize-1]` 并归一化 `from/to`）、
+  `resolveFollowRange`（用 `@tiptap/y-tiptap` 的 `ySyncPluginKey` 与 `relativePositionToAbsolutePosition` 把远端 Yjs 相对位置
+  换算成本机 ProseMirror 位置，整段容错）。
+- `ui/DocWorkspace.tsx` 监听 `provider.awareness` 的 `change` 与编辑器 `transaction` 事件，复用查找定位的
+  `scrollRangeIntoView` 滚动（折叠光标按 1 格非空区间取坐标）；`ui/PresencePanel.tsx`、`ui/EditorPane.tsx` 与
+  `ui/styles.css` 提供入口与状态条；电子表格房间未传回调，行为不变。
+
+**验证**：`packages/client/test/followView.test.ts` 7 条单测覆盖聚焦优先、失焦回退 `lastSelection`、
+根字段/原型安全、畸形输入、`focused` 显式判定与非有限数字、位置裁剪与反向选区；客户端 `tsc` 通过。
+浏览器双端跟随交互未纳入仓库自动化，待真机/Edge 复核。
 
 ### 行内评论（成本最高的功能）
 

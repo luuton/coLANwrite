@@ -5,9 +5,20 @@ interface PresencePanelProps {
   selfName: string
   selfColor: string
   selfReadOnly?: boolean
+  /** 当前正在跟随的协作者 clientId；null/未传表示未跟随 */
+  followedClientId?: number | null
+  /** 点击协作者切换跟随视角；未传时列表项不可点击（如电子表格房间） */
+  onToggleFollow?: (peer: PeerInfo) => void
 }
 
-export function PresencePanel({ peers, selfName, selfColor, selfReadOnly = false }: PresencePanelProps) {
+export function PresencePanel({
+  peers,
+  selfName,
+  selfColor,
+  selfReadOnly = false,
+  followedClientId = null,
+  onToggleFollow,
+}: PresencePanelProps) {
   const total = peers.length + 1
 
   return (
@@ -27,13 +38,32 @@ export function PresencePanel({ peers, selfName, selfColor, selfReadOnly = false
           <span className="peer-name">{selfName}（我）</span>
           {selfReadOnly && <span className="readonly-chip">观察者</span>}
         </li>
-        {peers.map((p) => (
-          <li className="peer-item" key={p.clientId}>
-            <span className="peer-dot" style={{ background: p.color }} aria-hidden />
-            <span className="peer-name">{p.name}</span>
-            {p.readOnly && <span className="readonly-chip">观察者</span>}
-          </li>
-        ))}
+        {peers.map((p) => {
+          const following = followedClientId === p.clientId && !!onToggleFollow
+          const content = (
+            <>
+              <span className="peer-dot" style={{ background: p.color }} aria-hidden />
+              <span className="peer-name">{p.name}</span>
+              {following && <span className="follow-chip">跟随中</span>}
+              {p.readOnly && <span className="readonly-chip">观察者</span>}
+            </>
+          )
+          return (
+            <li className="peer-item" key={p.clientId}>
+              {onToggleFollow ? (
+                <button
+                  type="button"
+                  className={`peer-follow-btn${following ? ' is-following' : ''}`}
+                  aria-pressed={following}
+                  title={following ? `取消跟随 ${p.name}` : `跟随 ${p.name} 的视口`}
+                  onClick={() => onToggleFollow(p)}
+                >
+                  {content}
+                </button>
+              ) : content}
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

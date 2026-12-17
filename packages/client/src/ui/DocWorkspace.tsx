@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { CollabMode } from '@colanwrite/shared'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { CollabMode, PeerInfo } from '@colanwrite/shared'
 import type { CollabSession } from '../collab/useCollab.ts'
 import { snapshotJsonAt } from '../collab/historyRestore.ts'
+import { resolveFollowRange } from './followView.ts'
+import { scrollRangeIntoView } from './findScroll.ts'
 import { getTemplate, isEmptyDoc, type TemplateId } from './templates.ts'
 import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
 import { EditorPane } from './EditorPane.tsx'
@@ -46,6 +48,15 @@ export function DocWorkspace({
   )
   // P2P 首次进房没有对端，status.synced 可能一直为 false，用计时兜底
   const [p2pTemplateReady, setP2pTemplateReady] = useState(false)
+  // 跟随视角：正在跟随的协作者 clientId；null 表示未跟随
+  const [followedClientId, setFollowedClientId] = useState<number | null>(null)
+
+  const followedPeer = useMemo(
+    () => (followedClientId === null
+      ? null
+      : collab.status.peers.find((p) => p.clientId === followedClientId) ?? null),
+    [collab.status.peers, followedClientId]
+  )
 
   const self = useMemo(
     () => ({
@@ -104,11 +115,85 @@ export function DocWorkspace({
     collab.status.synced, mode, p2pTemplateReady,
   ])
 
+  const toggleFollow = useCallback((peer: PeerInfo): void => {
+    setFollowedClientId((current) => (current === peer.clientId ? null : peer.clientId))
+  }, [])
+
+  const stopFollowing = useCallback((): void => {
+    setFollowedClientId(null)
+  }, [])
+
+  // 对端离开房间（或断线掉出在线列表）后自动退出跟随，避免停留在不存在的目标上。
+  useEffect(() => {
+    if (followedClientId !== null && !followedPeer) setFollowedClientId(null)
+  }, [followedClientId, followedPeer])
+
+  // Esc 退出跟随；输入法组合期间不抢占按键。
+  useEffect(() => {
+    if (!followedPeer) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      setFollowedClientId(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [followedPeer])
+
+  // 跟随视角：对端移动光标/选区（awareness 变化）或远端编辑导致文档变化时，
+  // 把目标区间滚进本机可视区。只移动滚动位置，不改本机选区、不抢焦点。
+  // 本机用户一旦点击编辑区或滚轮滚动就自动退出，避免继续被拉回对端位置。
+  const followPeerId = followedPeer?.clientId ?? null
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || followPeerId === null || !collab.provider) return
+    const awareness = collab.provider.awareness
+    const scroller = editor.view.dom.closest('.editor-scroll') as HTMLElement | null
+    let stopped = false
+
+    const scrollToPeer = (): void => {
+      if (stopped || editor.isDestroyed) return
+      const range = resolveFollowRange(editor, awareness, followPeerId)
+      if (!range) return
+      // scrollRangeIntoView 按半开区间 [from, to) 取首尾坐标；折叠光标需要补 1 才非空。
+      const end = Math.min(Math.max(range.to, range.from + 1), editor.state.doc.content.size)
+      scrollRangeIntoView(editor, range.from, end)
+    }
+    const stopOnUserScroll = (): void => {
+      setFollowedClientId(null)
+    }
+
+    scrollToPeer()
+    awareness.on('change', scrollToPeer)
+    editor.on('transaction', scrollToPeer)
+    scroller?.addEventListener('pointerdown', stopOnUserScroll)
+    scroller?.addEventListener('wheel', stopOnUserScroll, { passive: true })
+
+    return () => {
+      stopped = true
+      awareness.off('change', scrollToPeer)
+      editor.off('transaction', scrollToPeer)
+      scroller?.removeEventListener('pointerdown', stopOnUserScroll)
+      scroller?.removeEventListener('wheel', stopOnUserScroll)
+    }
+  }, [editor, followPeerId, collab.provider])
+
   return (
     <main className="app-main">
-      <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
+      <EditorPane
+        editor={editor}
+        editable={!replaying && !isReadOnly}
+        loading={loading}
+        followName={followedPeer?.name ?? null}
+        onStopFollow={stopFollowing}
+      />
       <aside className="app-sidebar">
-        <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} />
+        <PresencePanel
+          peers={collab.status.peers}
+          selfName={selfName}
+          selfColor={selfColor}
+          selfReadOnly={isReadOnly}
+          followedClientId={followedPeer?.clientId ?? null}
+          onToggleFollow={toggleFollow}
+        />
         <OutlinePanel editor={editor} synced={collab.status.synced} />
         <BackendPanel backend={collab.backend} />
         <TrafficPanel
