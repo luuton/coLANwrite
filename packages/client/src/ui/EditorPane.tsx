@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
 import { FindBar } from './FindBar.tsx'
+import { SlashMenu } from './SlashMenu.tsx'
 import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
 import { loadPageTheme, pageThemeValue, savePageTheme, type PageThemeId } from './pageTheme.ts'
 
@@ -79,6 +80,7 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
         )}
         <EditorContent editor={editor} />
       </div>
+      <SlashMenu editor={editor} editable={editable} />
       <div className="editor-footer">
         <button
           type="button"

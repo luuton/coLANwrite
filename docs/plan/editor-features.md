@@ -149,7 +149,7 @@ StarterKit v3 默认注册 `Underline`（`options.underline !== false`），再�
 | **导出 HTML** | 直接取 `getHTML()`，含内联样式 | 2 小时 | C |
 | **打印 / 导出 PDF** | 打印样式表 + `window.print()` | 半天 | C |
 | **查找替换** | 长文档必需；协作场景有语义争议 | 已完成 | C |
-| 斜杠命令菜单 | 输入 `/` 弹出插入菜单 | 1 天 | C |
+| **斜杠命令菜单** | 输入 `/` 弹出插入菜单 | 已完成 | C |
 | 文档模板 | 空白 / 会议纪要 / 待办清单 | 半天 | C |
 
 **建议优先**：大纲 + 导出 Markdown。两者均已完成。
@@ -212,6 +212,30 @@ orderedList/bulletList/listItem/taskList/taskItem`）、标题层级 ≤ 3、任
 
 **顺带发现**：大厅页没有模式开关（`ModeSwitch` 只在编辑页头部），P2P 建房只能靠
 `?mode=p2p` 链接或邀请参数进入。属既有交互缺口，未在本次改动范围内。
+
+### 斜杠命令菜单（2026-12-18 已完成）
+
+实现全在 C 线：纯函数 `ui/slashMenu.ts`（触发检测、菜单项与过滤、键盘下标流转、视口定位）
+与 `ui/SlashMenu.tsx`（portal 浮层，挂在 `EditorPane`），复用现有 TipTap 扩展，未加新依赖。
+
+**交互**：
+- 仅在可编辑状态、**文本块块首**（允许前导空白）输入 `/token` 时弹出，光标必须处于 `/` 与 token 末尾之间；
+  代码块不触发；正文里的 `/`（URL、日期、句中）不触发；删除 `/`、移出触发范围或选区非空即关闭。
+- 菜单项：标题 1 / 2 / 3、无序列表、有序列表、任务列表、引用、代码块、分隔线、表格（3×3，带表头）；
+  支持中文标签、英文 / 拼音别名过滤（不区分大小写、忽略空白），无匹配时显示「没有匹配的命令」。
+- 键盘：↑ / ↓ 循环选择，Enter 执行，Esc 关闭并取消（保留 `/...` 文本，同一触发在内容/选区变化前不再弹出）；
+  IME 组合输入（`isComposing` / keyCode 229）不触发也不执行；鼠标悬停选中、点击执行，mousedown 阻止抢焦点。
+- 菜单项按 `editor.view.coordsAtPos`（含容器兜底）以固定定位渲染，右侧/底部溢出时收进视口或翻到上方；
+  外部点击、编辑器 / 窗口失焦、滚动、缩放、选区离开触发范围时关闭；只读 / 观察者不弹出。
+- 执行口径：在同一条 TipTap chain 中先 `deleteRange` 删除 `/...` 再应用对应命令
+  （`setHeading` / `toggleBulletList` / `toggleOrderedList` / `toggleTaskList` / `toggleBlockquote` /
+  `toggleCodeBlock` / `setHorizontalRule` / `insertTable({ rows: 3, cols: 3, withHeaderRow: true })`），
+  产生单个正常的 ProseMirror / Yjs 事务，因此可撤销、可同步；执行前按当前状态重定位触发，避免并发编辑后位置过期。
+
+**验证**：`packages/client/test/slashMenu.test.ts` 8 条单测覆盖触发/查询/光标范围、
+文本块位置换算与代码块/hardBreak 排除、菜单项过滤、键盘下标循环与菜单定位；`npm run typecheck` 通过。
+另做过一次临时 Edge/Playwright 冒烟（块首触发、过滤与 Enter、上下键、Esc、外部点击、表格/分隔线、代码块与只读不触发），
+未加入仓库自动化测试。
 
 ### 查找替换的协作语义问题
 
