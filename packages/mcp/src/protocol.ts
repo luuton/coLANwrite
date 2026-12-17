@@ -42,7 +42,7 @@ export async function handleMcpMessage(message: unknown, config: McpConfig): Pro
     return ok({
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'colanwrite-mcp', version: '0.2.0' },
+      serverInfo: { name: 'colanwrite-mcp', version: '0.3.0' },
       instructions: '本地 coLANwrite MCP：管理房间、收集表、选课系统与 Excel 导出。使用前设置 COLANWRITE_URL；需要管理员操作时设置 COLANWRITE_ADMIN_TOKEN；资源创建者操作可传 ownerToken 或在 COLANWRITE_OWNER_TOKENS 配置。',
     })
   }

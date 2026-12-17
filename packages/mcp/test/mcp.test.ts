@@ -13,6 +13,8 @@ import { ensureOk } from '../src/http.ts'
 import { handleMcpMessage } from '../src/protocol.ts'
 import { listTools } from '../src/tools.ts'
 
+const mcpPackageVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+
 test('MCP 配置加载：默认值、环境变量覆盖与错误提示', (t) => {
   const testAdminToken = ['admin', 'test'].join('-')
   const dir = mkdtempSync(join(tmpdir(), 'colanwrite-mcp-config-'))
@@ -80,6 +82,7 @@ test('MCP JSON-RPC：初始化、通知、ping、工具清单与协议错误', a
   assert.equal(init.id, 1)
   assert.equal(init.result.protocolVersion, '2025-03-26', '回显客户端协议版本')
   assert.equal(init.result.serverInfo.name, 'colanwrite-mcp')
+  assert.equal(init.result.serverInfo.version, mcpPackageVersion, 'MCP 版本与 package.json 保持一致')
   assert.deepEqual(init.result.capabilities.tools, { listChanged: false })
   const fallbackInit = await handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'initialize' }, config) as any
   assert.equal(fallbackInit.result.protocolVersion, '2025-06-18')
