@@ -122,6 +122,7 @@ packages/client/
   src/editor/useCollaborativeEditor.ts  TipTap + Yjs 绑定
   src/ui/                        页面与面板
   src/pwa/register.ts            Service Worker 注册与状态
+  src/storage/webdav.ts          用户自有 WebDAV 备份客户端（凭据只存 localStorage）
 
 scripts/                启动器与工具（serve-full / serve-p2p / gen-cert / stop）
 *.cmd                   Windows 一键启停
@@ -188,7 +189,7 @@ npm run build:client
 
 | 功能 | 状态 |
 | --- | --- |
-| WebDAV 云备份 | 未开始 |
+| WebDAV 云备份 | 已实现：`storage/webdav.ts` + `ui/BackupPanel.tsx`。配置/凭据只存 localStorage，PUT 原始 Yjs 快照（可选 JSON 副本），GET 后先校验再 `Y.applyUpdate` 合并；错误区分 401/404/409/405/超时/CORS，需目标 WebDAV 开 CORS |
 | 在线收集表 | 未开始 |
 | 选课配额裁决 | 未开始（设计见 project.md §4.5） |
 | 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |

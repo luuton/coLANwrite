@@ -12,7 +12,7 @@
 
 - `packages/client/src/ui/*` — 全部界面组件
 - `packages/client/src/pwa/*` — Service Worker 注册与状态
-- `packages/client/src/storage/*` — WebDAV 客户端（待建）
+- `packages/client/src/storage/webdav.ts` — WebDAV 云备份客户端
 - `packages/client/src/api/*` — 调用 B 线提供的 REST 接口
 - `packages/client/public/*` — 图标、诊断页
 - `packages/client/vite.config.ts` — 构建与 PWA 配置
@@ -70,16 +70,9 @@ checkServer()          // GET  /api/health
 - [x] **服务端地址设置面板**（`BackendPanel.tsx`）：跨源部署时手动指定后端，
       首页与编辑页都可见，显示地址来源（链接参数/已保存/同源）
 - [x] **只读观察者入口**：Lobby 勾选后以 `ro:<口令>` 加入，编辑页禁用修改并显示横幅，在线列表标注观察者
+- [x] **WebDAV 云备份（F9）**：`storage/webdav.ts` + `ui/BackupPanel.tsx`。设置页收集地址、用户名、密码/令牌、目标路径（支持 `{room}`）与可选 JSON 副本，**凭据只存 localStorage，不经过本项目服务端**；备份 PUT `Y.encodeStateAsUpdate(doc)`，恢复 GET 后在临时文档校验再 `Y.applyUpdate` 合并；错误区分 401/403、404、409、405、超时与网络/CORS（网络失败提示给出所需 CORS 头与来源）；观察者可备份、不可恢复
 
 ## 4. 待办（按建议顺序）
-
-### 4.1 WebDAV 云备份（F9）
-
-- 设置页收集：地址、用户名、密码、目标路径
-- **凭据只存 `localStorage`，绝不发往服务端**
-- 备份：`fetch(PUT)` + `Y.encodeStateAsUpdate(doc)`
-- 恢复：`GET` 回字节后 `Y.applyUpdate`（合并语义，非覆盖）
-- **必须处理 CORS 失败**：浏览器无法区分"网络不通"与"被拦"，需在提示里说明
 
 ### 4.2 在线收集表（F14）
 
@@ -185,3 +178,4 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-16 · wula-Jin · 查找跳转滚动修复：新增 `ui/findScroll.ts`（`computeScrollTop` + `scrollRangeIntoView`，按 coordsAtPos 与 `.editor-scroll` 可视区比较，不可见时即时居中的滚动），`FindBar.selectMatch` 不再用 `scrollIntoView()` 命令（编辑器无焦点时 prosemirror-view 的 scrollToSelection 直接跳过）；远端编辑重算不滚。单测 6 条；Playwright 40 段长文验证 6 种滚动场景。 · fix
 - 2026-12-16 · wula-Jin · 导入 Markdown：侧栏「导入 / 导出」面板加「导入 Markdown」（上限 512KB，只读禁用）；新增 `ui/markdownImport.ts`（marked 18 lexer → ProseMirror JSON 映射、`normalizeCodeLanguage`、`splitBatches`、`insertImportedNodes`）；插入到光标处/替换选区，空文档不留前导空段；分批提交（≤100 块/≤32KB）且一次 Ctrl+Z 撤回；安全口径复用 normalizeEditorLink / normalizeImageUrl（非法链接留文字、data 图保留 alt）；修复 CommonMark 普通列表+任务列表被 marked 合并成单 token 的往返问题（按 task 段拆分）。新增依赖 marked。单测 12 条；Playwright 全过。 · feature
 - 2026-12-16 · wula-Jin · 「导入 / 导出」面板视觉整理（用户反馈按钮混排不美观）：分「导出 / 导入」两组（小标签 + 分隔线）；导出改为 2 列网格（Markdown/HTML 并排，打印/PDF 整行）；导入改为整行浅蓝虚线按钮 + 上传图标（不再被挤成省略号）；状态消息改为浅绿提示卡；提示语精简为一行，只读时切换为「导出为只读快照，观察者同样可用。」；提示卡去掉与提示语重复的撤销说明。 · style
+- 2026-12-17 · Claude · WebDAV 云备份（F9）：新增 `storage/webdav.ts` 与 `ui/BackupPanel.tsx`。localStorage 保存配置与 Basic 凭据；PUT 原始 Yjs 快照与可选可读 JSON 副本；恢复先校验再合并（不覆盖本地）；区分 401/404/409/405/超时/CORS 失败并提示配置。11 条单测含真实 HTTP 往返；Playwright 实测配置、合并恢复、上传与 JSON 校验，全量 244 测试通过，typecheck 与前端构建通过。

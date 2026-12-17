@@ -73,6 +73,7 @@ macOS 与详细步骤见 [docs/troubleshooting.md](./docs/troubleshooting.md#导
 - 观察者可以查看内容、成员和远程光标，但不能编辑
 - 支持标题、列表、引用、代码块、表格、链接、任务列表、远程光标与历史回放
 - 断网可继续编辑，恢复网络后自动合并；页面壳首次加载后可离线打开
+- 编辑页侧栏「云备份」可配置你自己的 WebDAV：浏览器直传备份（可选可读 JSON 副本），恢复按 CRDT 合并、不覆盖本地内容；地址与用户名/密码令牌只保存在本机浏览器，WebDAV 需开启 CORS
 
 完整说明见启动后的 `/guide`。
 
@@ -117,6 +118,7 @@ npm run dev:full -- --admin-token=my-long-admin-token
 | 页面空白 / 404 | `npm run build:client` |
 | 证书警告 | 导入信任库 |
 | P2P 一直同步中 | 确认双方短码一致；手机查 `/status` 是否被 mDNS 混淆 |
+| 云备份失败 / 提示网络或 CORS | 确认 WebDAV 可访问且允许来源、Methods `PUT, GET, OPTIONS`、Headers `Authorization, Content-Type` |
 | 方案 A 下服务器模式离线 | 方案 A 只有信令，请用 P2P 模式或 `dev:full` |
 
 跨设备 P2P、证书导入、更新后一直离线等详细步骤见

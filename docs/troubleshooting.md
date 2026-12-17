@@ -146,6 +146,24 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "coLANwrite Local CA" \
 更稳妥的做法是给后端签发 Let's Encrypt 证书，并让该子域保持 **DNS only（灰云）**。
 实测橙色云代理到大陆源站可能返回 Cloudflare 525；灰云 + 公共证书可以正常通过严格 TLS。
 
+## 云备份（WebDAV）失败
+
+云备份在编辑页侧栏「云备份」设置，由浏览器直接请求你填写的 WebDAV，不经过 coLANwrite 服务端；
+地址、用户名、密码/令牌只保存在本机浏览器的 `localStorage`。可在「设置」里清除配置。
+
+| 提示 | 常见原因与处理 |
+| --- | --- |
+| HTTP 401 / 403 | 用户名、密码或应用令牌不对，或账号没有目标目录的读写权限 |
+| HTTP 404 | 恢复时文件不存在（先备份），或地址/目标路径错误 |
+| HTTP 409 | 目标路径的父目录不存在。默认路径在 WebDAV 根目录；要写到子目录请先在 WebDAV 中创建目录 |
+| HTTP 405 | 填写的地址不是支持 PUT/GET 的 WebDAV 目录 |
+| 网络失败（提示 CORS） | 浏览器无法区分网络不通与 CORS 拦截。确认地址可达，并让 WebDAV 返回 `Access-Control-Allow-Origin`（当前页面来源）、`Access-Control-Allow-Methods: PUT, GET, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type` |
+| 当前页面 HTTPS 但 WebDAV 填了 http:// | 浏览器按混合内容拦截。改用 https:// 的 WebDAV；本地演示可在 http 页面测试 |
+
+恢复操作是 CRDT 合并而不是覆盖：远端快照会与当前文档合并，不会删除本地已有内容；如果远端文件损坏
+会先校验失败并保持当前文档不变。恢复的修改会同步给在线协作者。观察者可以备份，但不能恢复。
+密码/令牌使用 Basic 认证，仅在 HTTPS（或本机 http 调试）下使用；HTTP 会明文传输凭据。
+
 ## 安全问题
 
 公网部署至少要做：
