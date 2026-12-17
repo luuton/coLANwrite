@@ -141,6 +141,10 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 - 阶段约束：pending/closed 阶段 `enroll`/`drop` 返回业务失败 `NOT_STARTED`/`CLOSED`（HTTP 200），不改变名额；
   公开快照始终保留课程与名额供查看。`identify` 不受阶段限制，结束后学生可重新识别并通过 `viewer.enrolled`
   查看个人选课结果；学生端结束后隐藏选课/退课按钮并展示个人结果卡片。
+- 课程批量导入（管理后台，浏览器本地）：支持 `.csv`（UTF-8，上限 1 MB）与 `.xlsx`（上限 5 MB，复用安全 ZIP 预检，仅读取第一个工作表），文件不上传服务器。
+  表头需包含 `课程编号/课程ID/id`、`课程标题/课程名称/title`、`容量/capacity`（未知列、重复列或空列名拒绝）；行级错误、重复编号、已存在课程与
+  `MAX_COURSES` 上限在预览阶段全部列出并阻止导入。确认后按行序逐门调用现有 `addEnrollCourse`（`POST /api/enroll/systems/:id/courses`），
+  不新增批量写接口；成功/失败按行报告，部分失败保留已成功课程并提示修正文件后重试，鉴权失败立即停止后续行。
 - 学生标识规则：创建者 `POST /api/enroll/systems/:id/identity-config`（Bearer，`{pattern, hint?, allowedStudentIds?}`）保存规则、提示与允许名单，
   规则变更只影响之后的新识别/新选课/新入名单，不回改已有名单；规则收紧后旧学生仍可退课但不能再按新规则选课。
   正则校验为保守安全子集：拒绝反向引用、后行断言、Unicode 属性转义、嵌套/连续量词、重复分支、超过 256 次的有界重复与非法范围。

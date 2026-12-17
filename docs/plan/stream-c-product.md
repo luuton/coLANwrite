@@ -72,7 +72,7 @@ checkServer()          // GET  /api/health
 - [x] **只读观察者入口**：Lobby 勾选后以 `ro:<口令>` 加入，编辑页禁用修改并显示横幅，在线列表标注观察者
 - [x] **WebDAV 云备份（F9）**：`storage/webdav.ts` + `ui/BackupPanel.tsx`。设置页收集地址、用户名、密码/令牌、目标路径（支持 `{room}`）与可选 JSON 副本，**凭据只存 localStorage，不经过本项目服务端**；备份 PUT `Y.encodeStateAsUpdate(doc)`，恢复 GET 后在临时文档校验再 `Y.applyUpdate` 合并；错误区分 401/403、404、409、405、超时与网络/CORS（网络失败提示给出所需 CORS 头与来源）；观察者可备份、不可恢复
 - [x] **在线收集表（F14，默认私有）**：`ui/Collect/*` + `api/forms.ts` + `shared/ownedFeatures.ts`。创建者凭证仅本机 localStorage（服务端只存摘要）；落地页按本机记录/短码分流：有凭证打开创建者工作区（仅 ws 协同，虚拟表格/按需分片/peer 单元格高亮/汇总自动跟随行变化），无凭证只显示 `CollectFillPage` 填写者视图（最小表头 + HTTP 提交，无 Y.Doc/表格/汇总列表）；表单构建（标题 + 最多 20 列，类型 text/number/select/time）；「新建房间」新增收集表入口并预填标题
-- [x] **选课系统（F15，前台/后台分离）**：`ui/Enroll/*` + `api/enroll.ts`。管理后台 `/enroll/admin?system=<短码>` 仅本机有创建者凭证时可进入（课程添加/编辑/移除、完整名单、复制学生链接、二次确认后删除整个选课系统并移除本机创建记录）；学生端 `/enroll?system=<短码>` 只显示名额与本人状态、身份识别占位接口、选课/退课乐观 pending 回滚与按课程 version 合并、退课确认；`/enroll-ws?system=<短码>` 脱敏公开快照按系统隔离；「新建房间」新增选课系统入口并直达管理后台
+- [x] **选课系统（F15，前台/后台分离）**：`ui/Enroll/*` + `api/enroll.ts`。管理后台 `/enroll/admin?system=<短码>` 仅本机有创建者凭证时可进入（课程添加/编辑/移除、课程批量导入 CSV/Excel、完整名单、复制学生链接、二次确认后删除整个选课系统并移除本机创建记录）；学生端 `/enroll?system=<短码>` 只显示名额与本人状态、身份识别占位接口、选课/退课乐观 pending 回滚与按课程 version 合并、退课确认；`/enroll-ws?system=<短码>` 脱敏公开快照按系统隔离；「新建房间」新增选课系统入口并直达管理后台
 - [x] **统一短码入房与服务端后台管理**：大厅「加入房间」统一调用 `resolveJoinCode`（`GET /api/join/:code`）自动进入文档房间/收集表/选课系统；移除主页“局域网协作小工具”分块以及收集表/选课页面互相转跳；`/admin` 增加收集表、选课系统两张管理表（统计、短码、标题、字段/课程/名单摘要、磁盘）与确认删除；选课创建者后台增加“删除选课系统”危险操作；`/enroll/admin` 我创建的选课系统列表支持单条删除与全选批量删除（二次确认、404 清理本机记录、失败项保留），并修复悬停/长内容横向滚动条
 - [x] **选课生命周期**：新建选课系统默认未开始（学生可查看可选课程但不可选课/退课）；创建者后台增加状态卡片与 `手动开始选课`、`定时开始`（datetime-local 保存/更新/取消）、`关闭选课` 确认操作；服务端到点自动开始并广播；结束后学生端禁用选课/退课并展示「个人选课结果」（按本机身份解析本人已选课程与座位），身份识别仍可用
 
@@ -210,3 +210,6 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-18 · Claude · MCP 定时关闭工具：新增 `enroll_schedule_close`（`closeAt` 毫秒时间戳或 `null`），调用 `POST /api/enroll/systems/:id/schedule-close` 并复用 owner 凭证解析与参数校验；同步 prompts/resources 与 `docs/mcp.md`，补充端到端设置/取消/非法参数测试。
 
 - 2026-12-18 · Claude · 电子表格浏览器本地导出压缩：新增 `buildWorkbookXlsxAsync()`，优先用浏览器 `CompressionStream('deflate-raw')` 经共享 `streamXlsx/streamZip` 生成 DEFLATE（method 8 + data descriptor）条目，缺失/不支持/压缩失败时回退同步 STORED；保留 `buildWorkbookXlsx()` 兼容路径；导出按钮异步互斥、生成期间禁用并显示「正在生成…」，输出仍完整组装在内存后本地下载。新增 3 条异步导出与回退测试，更新 `docs/excel-export.md` 与路线图。
+
+- 2026-12-18 · Claude · 选课课程批量导入（CSV/Excel）：新增 `ui/Enroll/courseImport.ts` 纯解析/校验模块（RFC 4180 CSV、UTF-8 BOM、表头别名 课程编号/课程ID/id、课程标题/课程名称/title、容量/capacity；`loadXlsxWorkbook` 复用安全预检读取第一个工作表；行级错误全量收集、重复/已存在/上限校验、UTF-8 CSV 1 MB 与 Excel 5 MB 上限；文件只在浏览器本地读取）；`EnrollAdminPage` 增加导入卡片、错误与可导入课程预览、确认弹窗、逐门调用现有 `addEnrollCourse` 的进度与部分失败报告，导入期间禁用并发管理操作。新增 7 条单测；typecheck 通过。
+

@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { normalizeShortCode } from '@colanwrite/shared'
 import {
-  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
+  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
   MAX_STUDENT_ID_HINT_LENGTH, MAX_STUDENT_ID_PATTERN_LENGTH, STUDENT_ID_PATTERN_PRESETS,
   enrollPhaseText, isValidCapacity, isValidCourseId, normalizeEnrollTitle, normalizeStudentIdHint,
   testStudentIdPattern, validateStudentIdPattern,
-  type EnrollAdminState, type EnrollCourseState,
+  type EnrollAdminState, type EnrollCourseSeed, type EnrollCourseState,
 } from '@colanwrite/shared/enroll'
 import {
   forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, type OwnedFeature,
@@ -21,6 +21,7 @@ import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
+import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
 
 function formatCreatedAt(ts: number): string {
   const date = new Date(ts)
@@ -377,6 +378,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [courseBusy, setCourseBusy] = useState<string | null>(null)
   const [courseError, setCourseError] = useState<string | null>(null)
 
+  const [importPreview, setImportPreview] = useState<{ fileName: string; result: CourseImportResult } | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null)
+  const [importError, setImportError] = useState<string | null>(null)
+  const [importNotice, setImportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [importFailures, setImportFailures] = useState<Array<{ row: number; id: string; title: string; message: string }>>([])
+  const importInputRef = useRef<HTMLInputElement>(null)
+
   const refresh = useCallback(async (): Promise<void> => {
     if (!ownerToken) { setLoading(false); return }
     const requestId = ++requestIdRef.current
@@ -445,6 +454,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   )
 
   const manualRefresh = async (): Promise<void> => {
+    if (importBusy) return
     setRefreshing(true)
     await refresh()
     setRefreshing(false)
@@ -460,7 +470,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleAddCourse = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (addBusy || !ownerToken) return
+    if (addBusy || importBusy || !ownerToken) return
     const id = newId.trim()
     const title = normalizeEnrollTitle(newTitle)
     const capacity = Number(newCapacity)
@@ -486,6 +496,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const startEdit = (course: EnrollCourseState): void => {
+    if (importBusy) return
     setEditingId(course.id)
     setEditTitle(course.title)
     setEditCapacity(String(course.capacity))
@@ -495,7 +506,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleSaveEdit = async (event: FormEvent<HTMLFormElement>, course: EnrollCourseState): Promise<void> => {
     event.preventDefault()
-    if (courseBusy || !ownerToken) return
+    if (courseBusy || importBusy || !ownerToken) return
     const title = normalizeEnrollTitle(editTitle)
     const capacity = Number(editCapacity)
     if (!title) { setCourseError(`课程标题需为 1-${MAX_ENROLL_TITLE_LENGTH} 个字符`); return }
@@ -518,7 +529,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleRemove = async (course: EnrollCourseState): Promise<void> => {
-    if (courseBusy || !ownerToken || course.roster.length > 0) return
+    if (courseBusy || importBusy || !ownerToken || course.roster.length > 0) return
     const ok = await dialog.confirm({
       title: `移除课程「${course.title}」？`,
       description: '只有无人选课的课程可以移除；移除后课程将从系统中删除。',
@@ -540,6 +551,129 @@ function AdminConsole({ systemId }: { systemId: string }) {
       else setNotice({ kind: 'error', text: errorText(error) })
     } finally {
       setCourseBusy(null)
+    }
+  }
+
+  const clearImportPreview = (): void => {
+    if (importBusy) return
+    setImportPreview(null)
+    setImportProgress(null)
+    setImportError(null)
+    setImportNotice(null)
+    setImportFailures([])
+  }
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || importBusy || !state) return
+    setImportPreview(null)
+    setImportProgress(null)
+    setImportError(null)
+    setImportNotice(null)
+    setImportFailures([])
+    setImportBusy(true)
+    try {
+      const result = await readCourseImportFile(file, {
+        existingCourseIds: state.courses.map((course) => course.id),
+        existingCourseCount: state.courses.length,
+        maxCourses: MAX_COURSES,
+      })
+      setImportPreview({ fileName: file.name, result })
+    } catch (error) {
+      setImportError(errorText(error))
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
+  const handleConfirmImport = async (): Promise<void> => {
+    if (importBusy || !ownerToken || !state || !importPreview) return
+    const { fileName, result } = importPreview
+    if (result.errors.length > 0 || result.courses.length === 0) return
+
+    const existingIds = new Set(state.courses.map((course) => course.id))
+    const conflict = result.courses.find((course) => existingIds.has(course.id))
+    if (conflict) {
+      setImportError(`课程编号「${conflict.id}」已存在于当前选课系统，请刷新后重新选择文件预览。`)
+      return
+    }
+    if (state.courses.length + result.courses.length > MAX_COURSES) {
+      setImportError(`导入后课程数量将超过上限 ${MAX_COURSES} 门（当前已有 ${state.courses.length} 门），请刷新后重新选择文件预览。`)
+      return
+    }
+
+    const count = result.courses.length
+    const ok = await dialog.confirm({
+      title: `确认导入 ${count} 门课程？`,
+      description: `将按顺序把「${fileName}」中通过校验的 ${count} 门课程添加到当前选课系统。导入会逐门调用现有添加课程接口；若中途部分失败，已成功添加的课程会保留。`,
+      confirmText: `确认导入 ${count} 门课程`,
+      cancelText: '取消',
+    })
+    if (!ok) return
+
+    setImportBusy(true)
+    setImportError(null)
+    setImportNotice(null)
+    setImportFailures([])
+    setImportProgress({ done: 0, total: count })
+    const succeeded: EnrollCourseSeed[] = []
+    const failed: Array<{ row: number; id: string; title: string; message: string }> = []
+    let authFailure = false
+    try {
+      for (let index = 0; index < count; index++) {
+        const course = result.courses[index]!
+        const row = result.courseRows[index] ?? 0
+        try {
+          await addEnrollCourse(systemId, ownerToken, course)
+          succeeded.push(course)
+        } catch (error) {
+          if (isAuthError(error)) {
+            authFailure = true
+            setLoadError(errorText(error))
+            setLoadErrorAuth(true)
+            for (let rest = index; rest < count; rest++) {
+              const pendingCourse = result.courses[rest]!
+              failed.push({
+                row: result.courseRows[rest] ?? 0,
+                id: pendingCourse.id,
+                title: pendingCourse.title,
+                message: rest === index ? errorText(error) : '管理权限已失效，未尝试导入',
+              })
+            }
+            break
+          }
+          failed.push({ row, id: course.id, title: course.title, message: errorText(error) })
+        }
+        setImportProgress({ done: index + 1, total: count })
+      }
+      await refresh()
+    } finally {
+      setImportBusy(false)
+      setImportProgress(null)
+    }
+
+    if (failed.length === 0) {
+      setImportPreview(null)
+      setImportNotice({ kind: 'ok', text: `已导入 ${succeeded.length} 门课程（来自「${fileName}」）。` })
+      return
+    }
+
+    setImportFailures(failed)
+    const authNote = authFailure ? ' 当前管理权限可能已失效，请按页面提示重新获取管理权限后再继续。' : ''
+    if (succeeded.length > 0) {
+      setImportPreview(null)
+      const succeededIds = succeeded.map((course) => course.id).join('、')
+      setImportNotice({
+        kind: 'error',
+        text: `部分导入成功：已添加 ${succeeded.length} 门课程，${failed.length} 门失败。已成功添加的课程（${succeededIds}）会保留在课程列表中；请按下方失败行修正文件，从文件中删除已成功的课程后重新导入剩余课程，或在课程列表中手动移除已成功课程后再重试原文件。${authNote}`,
+      })
+    } else {
+      if (authFailure) setImportPreview(null)
+      setImportNotice({
+        kind: 'error',
+        text: `导入失败：0 门课程被添加，${failed.length} 门全部失败。${authFailure ? '已停止后续导入。' : '未修改课程列表，可直接重试；或清除预览后修正文件重新选择。'}${authNote}`,
+      })
     }
   }
 
@@ -698,7 +832,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleDeleteSystem = async (): Promise<void> => {
-    if (deleteBusy || !ownerToken || !state) return
+    if (deleteBusy || importBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     const ok = await dialog.confirm({
       title: `删除选课系统「${state.system.title}」？`,
@@ -938,7 +1072,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               </p>
             </div>
             <div className="enroll-admin-actions">
-              <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing}>
+              <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy}>
                 {refreshing ? '刷新中…' : '刷新管理数据'}
               </button>
               <button type="button" className="btn-ghost" onClick={() => void handleCopyStudentLink()}>
@@ -950,7 +1084,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy}>
                 导出 CSV
               </button>
-              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy}>
+              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy}>
                 {deleteBusy ? '正在删除…' : '删除选课系统'}
               </button>
             </div>
@@ -1237,26 +1371,135 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <span>课程编号</span>
               <input id="admin-new-course-id" className="input" value={newId}
                 onChange={(event) => { setNewId(event.target.value); setAddError(null) }}
-                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy} />
+                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy || importBusy} />
             </label>
             <label htmlFor="admin-new-course-title">
               <span>标题</span>
               <input id="admin-new-course-title" className="input" value={newTitle}
                 onChange={(event) => { setNewTitle(event.target.value); setAddError(null) }}
-                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy} />
+                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy || importBusy} />
             </label>
             <label htmlFor="admin-new-course-capacity">
               <span>容量</span>
               <input id="admin-new-course-capacity" className="input" type="number" min={1}
                 max={MAX_COURSE_CAPACITY} value={newCapacity}
                 onChange={(event) => { setNewCapacity(event.target.value); setAddError(null) }}
-                disabled={addBusy} />
+                disabled={addBusy || importBusy} />
             </label>
-            <button type="submit" className="btn-primary" disabled={addBusy}>
+            <button type="submit" className="btn-primary" disabled={addBusy || importBusy}>
               {addBusy ? '正在添加…' : '添加课程'}
             </button>
           </form>
           {addError && <p className="field-error" role="alert">{addError}</p>}
+        </section>
+
+        <section className="lobby-card enroll-admin-add-card" aria-label="批量导入课程（CSV/Excel）">
+          <h2>批量导入课程（CSV/Excel）</h2>
+          <p className="enroll-hint">
+            从本地选择 .csv 或 .xlsx 文件批量添加课程：文件只在当前浏览器本地读取与校验，不会上传服务器；
+            确认后才会逐门调用现有添加课程接口写入当前选课系统（CSV 最大 1 MB，Excel 最大 5 MB，.xlsx 仅读取第一个工作表）。
+          </p>
+          <p className="enroll-hint">
+            首行为表头，需包含三列：课程编号（课程编号 / 课程ID / id；小写字母或数字开头，仅含小写字母、数字、_、-，最长 32 位）；
+            课程标题（课程标题 / 课程名称 / title；1-{MAX_ENROLL_TITLE_LENGTH} 个字符）；
+            容量（容量 / capacity；1-{MAX_COURSE_CAPACITY} 的整数）。示例表头：<code>课程编号,课程标题,容量</code>。
+            空白行自动跳过，CSV 请使用 UTF-8 编码；仅允许以上三列，未知列或重复列会被拒绝；任一数据行有错误、课程编号重复或超出系统课程数量上限（最多 {MAX_COURSES} 门）时会阻止导入，请修正文件后重新选择。
+          </p>
+          <div className="enroll-admin-actions">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => importInputRef.current?.click()}
+              disabled={importBusy}
+            >
+              {importBusy && !importProgress ? '正在解析文件…' : '选择 CSV/Excel 文件'}
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".csv,.xlsx"
+              hidden
+              disabled={importBusy}
+              aria-label="选择课程导入文件（CSV 或 Excel）"
+              onChange={(event) => { void handleImportFile(event) }}
+            />
+            {importPreview && (
+              <button type="button" className="btn-ghost" onClick={clearImportPreview} disabled={importBusy}>
+                清除预览
+              </button>
+            )}
+          </div>
+          {importError && <p className="field-error" role="alert">{importError}</p>}
+          {importNotice && (
+            <p className={`enroll-notice is-${importNotice.kind}`} role={importNotice.kind === 'error' ? 'alert' : 'status'}>
+              {importNotice.text}
+            </p>
+          )}
+          {importFailures.length > 0 && (
+            <ul role="alert" style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px', fontSize: '0.8125rem', color: 'var(--danger)' }}>
+              {importFailures.map((failure) => (
+                <li key={`${failure.row}-${failure.id}`}>
+                  第 {failure.row} 行「{failure.id}」{failure.title}：{failure.message}
+                </li>
+              ))}
+            </ul>
+          )}
+          {importPreview && (
+            <div role="region" aria-label="导入预览" style={{ display: 'grid', gap: '8px' }}>
+              <p className="collect-muted" role="status">
+                文件「{importPreview.fileName}」：读取到 {importPreview.result.rawRowCount} 行数据，
+                校验通过 {importPreview.result.courses.length} 门
+                {importPreview.result.errors.length > 0 ? `，发现 ${importPreview.result.errors.length} 处错误` : ''}。
+              </p>
+              {importPreview.result.errors.length > 0 && (
+                <>
+                  <p className="field-error" role="alert">
+                    存在错误时不会开始导入，请修改文件后重新选择。
+                  </p>
+                  <ul role="alert" style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px', fontSize: '0.8125rem', color: 'var(--danger)' }}>
+                    {importPreview.result.errors.map((error, index) => (
+                      <li key={`${error.row}-${index}`}>
+                        {error.row > 0 ? `第 ${error.row} 行：` : ''}{error.message}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {importPreview.result.courses.length > 0 && (
+                <>
+                  <p className="enroll-hint">
+                    {importPreview.result.errors.length > 0
+                      ? '校验通过的课程（需先修正错误并重新选择文件才会导入）：'
+                      : '待导入课程预览：'}
+                  </p>
+                  <div style={{ maxHeight: '200px', overflow: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', fontSize: '0.8125rem' }}>
+                    <ul style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px' }}>
+                      {importPreview.result.courses.map((course, index) => (
+                        <li key={course.id}>
+                          第 {importPreview.result.courseRows[index] ?? '—'} 行：
+                          <code>{course.id}</code> · {course.title} · 容量 {course.capacity}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
+              )}
+              {importPreview.result.errors.length === 0 && importPreview.result.courses.length > 0 && (
+                <div className="enroll-admin-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void handleConfirmImport()}
+                    disabled={importBusy}
+                  >
+                    {importBusy && importProgress
+                      ? `正在导入 ${importProgress.done}/${importProgress.total}…`
+                      : `确认导入 ${importPreview.result.courses.length} 门课程`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="enroll-admin-courses" aria-label="管理课程与完整名单">
@@ -1266,6 +1509,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             state.courses.map((course) => {
               const editing = editingId === course.id
               const busy = courseBusy === course.id
+              const controlsDisabled = busy || importBusy
               const percent = course.capacity > 0
                 ? Math.min(100, Math.round((course.used / course.capacity) * 100))
                 : 0
@@ -1321,20 +1565,20 @@ function AdminConsole({ systemId }: { systemId: string }) {
                         <span>课程标题</span>
                         <input id={`admin-edit-title-${course.id}`} className="input" value={editTitle}
                           onChange={(event) => { setEditTitle(event.target.value); setCourseError(null) }}
-                          maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={busy} />
+                          maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={controlsDisabled} />
                       </label>
                       <label htmlFor={`admin-edit-capacity-${course.id}`}>
                         <span>容量</span>
                         <input id={`admin-edit-capacity-${course.id}`} className="input" type="number"
                           min={Math.max(1, course.used)} max={MAX_COURSE_CAPACITY} value={editCapacity}
                           onChange={(event) => { setEditCapacity(event.target.value); setCourseError(null) }}
-                          disabled={busy} />
+                          disabled={controlsDisabled} />
                       </label>
-                      <button type="submit" className="btn-primary" disabled={busy}>
+                      <button type="submit" className="btn-primary" disabled={controlsDisabled}>
                         {busy ? '保存中…' : '保存修改'}
                       </button>
                       <button type="button" className="btn-ghost" onClick={() => { setEditingId(null); setCourseError(null) }}
-                        disabled={busy}>
+                        disabled={controlsDisabled}>
                         取消
                       </button>
                     </form>
@@ -1342,14 +1586,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   {editing && courseError && <p className="field-error" role="alert">{courseError}</p>}
 
                   <footer className="enroll-card-actions">
-                    <button type="button" className="btn-secondary" onClick={() => startEdit(course)} disabled={busy}>
+                    <button type="button" className="btn-secondary" onClick={() => startEdit(course)} disabled={controlsDisabled}>
                       编辑标题/容量
                     </button>
                     <button
                       type="button"
                       className="btn-ghost"
                       onClick={() => void handleRemove(course)}
-                      disabled={busy || course.roster.length > 0}
+                      disabled={controlsDisabled || course.roster.length > 0}
                       title={course.roster.length > 0 ? '已有学生选课，不能移除课程' : undefined}
                     >
                       移除课程
