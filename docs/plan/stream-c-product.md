@@ -204,3 +204,5 @@ PWA 验证（唯一有意义的方式）：
   - P0/P1：生产默认 fail-closed 身份校验与允许名单、应用层令牌桶/冷却/导出互斥/输入上限、一次性创建者转移码与轮换、管理入口来源限制与 `sessionStorage`；选课 `enroll.json` 校验和快照 + `enroll.wal` 增量日志/压实/回滚与密钥环 HMAC 身份 token；收集表元数据校验和快照 + `forms.wal` 最小差异追加/重放/压实/停服写入；导出改为分块流式 DEFLATE、语义日期/数字与估算 API；日志可选按大小轮转。
   - P2：DEFLATE/流式/估算与显式单表扁平 CSV（共享 `@colanwrite/shared/csv`、服务端 `export.csv` 路由、管理端「导出 CSV」按钮、MCP `format: "xlsx"|"csv"`）；选课新增 `closeAt` 定时自动关闭（`POST .../schedule-close`、250ms 到期裁决、管理端保存/取消、学生端截止提示与倒计时）；MCP 只读 `owned_resources`、resources/prompts、导出摘要与中文错误/TLS 覆盖。
   - 同步版本号到 0.4.0（根目录及 client/server/shared/mcp 的 `package.json`、`package-lock.json` 与 MCP 硬编码版本）；typecheck、全量 483 测试、`build:client` 通过。剩余边界与未做项见 `docs/optimization-roadmap.md`、`docs/decisions.md` ADR-020。
+
+- 2026-12-18 · Claude · 版本历史规模化优化：`HistoryRecorder.frames()` 改为只返回轻量帧元数据（`seq/t/bytes/origin`），新增 `frameAt(seq)` 按需重建选中帧文本与 `sampleHistoryFrames()` 均匀采样（超过 200 帧保留首尾）；`HistoryPanel` 仅打开/刷新时读取元数据、预览按需生成，不再随 `historySize` 自动重算，并支持手动刷新与采样提示。更新共享层与客户端历史测试及文档。

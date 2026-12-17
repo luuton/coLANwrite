@@ -783,6 +783,12 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   box-shadow: var(--shadow-sm);
 }
 
+.history-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .history-slider {
   width: 100%;
   margin: 5px 0 8px;

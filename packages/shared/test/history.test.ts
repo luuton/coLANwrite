@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as Y from 'yjs'
-import { HistoryRecorder, xmlToText } from '../src/history.ts'
+import { HistoryRecorder, sampleHistoryFrames, xmlToText } from '../src/history.ts'
 
 /** 构造一个模拟 TipTap 的文档：内容放在 XmlFragment 'default' 中 */
 function makeDoc(): Y.Doc {
@@ -48,7 +48,7 @@ test('回放到中间序号，只包含此前的修改', () => {
   doc.destroy()
 })
 
-test('frames 返回逐帧文本，用于时间轴', () => {
+test('frames 只返回轻量元数据，frameAt 按需重建单帧文本', () => {
   const doc = makeDoc()
   const rec = new HistoryRecorder()
   doc.on('update', (u, origin) => rec.record(u, origin))
@@ -58,12 +58,33 @@ test('frames 返回逐帧文本，用于时间轴', () => {
 
   const frames = rec.frames()
   assert.equal(frames.length, 2)
-  assert.ok(frames[0]!.text.includes('A'))
-  assert.ok(!frames[0]!.text.includes('B'), '第一帧不应有第二段')
-  assert.ok(frames[1]!.text.includes('A') && frames[1]!.text.includes('B'))
-  // 序号递增
+  assert.equal('text' in frames[0]!, false, '元数据列表不应包含文本')
   assert.ok(frames[1]!.seq > frames[0]!.seq)
+  const first = rec.frameAt(frames[0]!.seq)
+  const second = rec.frameAt(frames[1]!.seq)
+  assert.ok(first?.text.includes('A'))
+  assert.ok(!first?.text.includes('B'), '第一帧不应有第二段')
+  assert.ok(second?.text.includes('A') && second.text.includes('B'))
+  assert.equal(rec.frameAt(0), null, '不存在的帧返回 null')
+  assert.equal(rec.frameAt(999), null, '不存在的时间序号返回 null')
+  assert.equal(first?.origin, 'local')
+  assert.equal(typeof first?.bytes, 'number')
   doc.destroy()
+})
+
+test('时间轴采样：超过上限时均匀采样并保留首尾帧', () => {
+  const frames = Array.from({ length: 500 }, (_, i) => ({ seq: i + 1 }))
+  const sampled = sampleHistoryFrames(frames, 200)
+  assert.ok(sampled.length <= 200)
+  assert.equal(sampled[0]!.seq, 1, '保留第一帧')
+  assert.equal(sampled[sampled.length - 1]!.seq, 500, '保留最新帧')
+  assert.equal(new Set(sampled.map((f) => f.seq)).size, sampled.length, '采样点不重复')
+  for (let i = 1; i < sampled.length; i++) {
+    assert.ok(sampled[i]!.seq > sampled[i - 1]!.seq, '采样点保持递增')
+  }
+  assert.deepEqual(sampleHistoryFrames(frames.slice(0, 50), 200), frames.slice(0, 50), '未超限原样返回')
+  assert.deepEqual(sampleHistoryFrames(frames, 1), [{ seq: 500 }], '仅保留一个点时返回最新帧')
+  assert.deepEqual(sampleHistoryFrames(frames, 0), [])
 })
 
 test('超出上限时合并为基线，回放仍完整', () => {
