@@ -1,6 +1,7 @@
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { Server as HttpServer } from 'node:http'
 import { logger } from './logger.ts'
+import { wsCompressionOptions } from './wsCompression.ts'
 
 const log = logger.child('signaling')
 
@@ -26,13 +27,15 @@ export interface SignalingOptions {
   path?: string
   /** 心跳间隔，用于清理僵死连接 */
   heartbeatMs?: number
+  /** WebSocket per-message-deflate 压缩；省略时读取 WS_COMPRESSION（默认开启） */
+  compression?: boolean
 }
 
 export function createSignalingServer(opts: SignalingOptions = {}) {
   const path = opts.path ?? '/signaling'
   const heartbeatMs = opts.heartbeatMs ?? 30_000
 
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({ noServer: true, ...wsCompressionOptions(opts.compression) })
   /** topic -> 订阅者集合 */
   const topics = new Map<string, Set<Subscribable>>()
 

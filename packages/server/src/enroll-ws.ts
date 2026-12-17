@@ -3,6 +3,7 @@ import { normalizeShortCode } from '@colanwrite/shared/protocol'
 import type { EnrollStatePush } from '@colanwrite/shared/enroll'
 import type { EnrollService } from './enroll.ts'
 import { logger } from './logger.ts'
+import { wsCompressionOptions } from './wsCompression.ts'
 
 const log = logger.child('enroll-ws')
 const ENROLL_WS_PATH = '/enroll-ws'
@@ -32,9 +33,12 @@ function systemFromUrl(url: string | undefined): string | null {
  * 不接收客户端写操作：选课/退课必须走 HTTP POST，由服务端串行队列裁决。
  * 连接时需带 `?system=<短码>`；不同系统互不订阅。
  */
-export function createEnrollEvents(service: EnrollService, opts: { heartbeatMs?: number } = {}) {
+export function createEnrollEvents(
+  service: EnrollService,
+  opts: { heartbeatMs?: number; compression?: boolean } = {},
+) {
   const heartbeatMs = opts.heartbeatMs ?? 30_000
-  const wss = new WebSocketServer({ noServer: true })
+  const wss = new WebSocketServer({ noServer: true, ...wsCompressionOptions(opts.compression) })
 
   const send = (conn: WebSocket, payload: EnrollStatePush): void => {
     if (conn.readyState !== conn.OPEN) return

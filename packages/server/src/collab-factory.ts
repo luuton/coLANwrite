@@ -4,6 +4,7 @@ import type { CollectRowData } from '@colanwrite/shared/collect'
 import { authThrottle } from './authThrottle.ts'
 import { logger } from './logger.ts'
 import { ipFromForwarded } from './request.ts'
+import { wsCompressionOptions } from './wsCompression.ts'
 
 const log = logger.child('collab')
 const authLog = logger.child('auth')
@@ -65,6 +66,8 @@ export interface CollabOptions {
    * 不受 allowUnknownRoom 的匿名放行影响。
    */
   mustExist?: (documentName: string) => boolean
+  /** WebSocket per-message-deflate 压缩；省略时读取 WS_COMPRESSION（默认开启） */
+  compression?: boolean
 }
 
 /**
@@ -91,6 +94,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     // 落盘节流：100ms 内的多次修改合并写一次，最多拖 500ms
     debounce: 100,
     maxDebounce: 500,
+    // 传给 Hocuspocus 内部 crossws 节点适配器，最终落到 ws WebSocketServer
+    websocketOptions: wsCompressionOptions(opts.compression),
 
     async onLoadDocument({ documentName, document }) {
       if (!persist) return

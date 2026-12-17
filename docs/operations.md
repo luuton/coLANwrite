@@ -252,6 +252,7 @@ curl -sk https://<主机>:8443/api/info
     "roomPassword": false,
     "readonly": false,
     "persistence": false,
+    "websocketCompression": true,
     "export": ["md", "html", "pdf"]
   },
   "endpoints": {
@@ -268,6 +269,10 @@ curl -sk https://<主机>:8443/api/info
 - `/api/health` 与 `/api/info` 始终可用
 - 房间 API 只在 `rooms: true` 时提供
 - 不会返回房间、在线人数、令牌、口令或磁盘路径
+- `websocketCompression`：`/collab`、`/signaling` 与 `/enroll-ws` 是否启用 per-message-deflate（RFC 7692）。
+  默认开启：小于 1024 字节的消息不压缩，双向关闭上下文接管，同时压缩/解压上限 10；
+  浏览器与 Node `ws` 客户端会自动协商，无需客户端改动。低性能设备可通过 `WS_COMPRESSION=0`（或 `false`/`off`/`no`/`disabled`）关闭；
+  Nginx 等反向代理只需透传 WebSocket 升级头，不需要额外压缩配置
 - 前端 `/status` 会展示这些能力；当 `collab: false` 时，编辑页自动使用 P2P 并禁用服务器模式切换
 
 ## 日志

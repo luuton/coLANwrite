@@ -20,6 +20,7 @@ import { printAdminTokenOnce } from './adminAuth.ts'
 import { isAdminNetworkAllowed } from './adminGuard.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
+import { wsCompressionEnabled } from './wsCompression.ts'
 
 const log = logger.child('http')
 
@@ -64,6 +65,8 @@ export interface StackOptions {
   enrollIdentityVerifier?: EnrollIdentityVerifier
   /** 可选注入应用层限流/冷却/导出互斥/转移码存储（测试或嵌入部署用） */
   featureContext?: FeatureApiContext
+  /** WebSocket 压缩开关；省略时读取 WS_COMPRESSION（默认开启） */
+  wsCompression?: boolean
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
@@ -152,6 +155,7 @@ export async function startStack(opts: StackOptions = {}) {
   const wantSignaling = opts.signaling ?? true
   const wantApi = opts.api ?? true
   const staticDir = opts.staticDir === undefined ? null : opts.staticDir
+  const wsCompression = opts.wsCompression ?? wsCompressionEnabled()
   const mode = wantCollab
     ? (staticDir ? 'full' : 'backend')
     : (wantSignaling ? (staticDir ? 'p2p' : 'signaling') : 'api')
@@ -173,6 +177,7 @@ export async function startStack(opts: StackOptions = {}) {
       export: ['md', 'html', 'pdf'],
       enroll: wantApi,
       forms: wantApi,
+      websocketCompression: wsCompression,
     },
     endpoints: {
       info: '/api/info',
@@ -255,6 +260,7 @@ export async function startStack(opts: StackOptions = {}) {
         // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
         // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
         allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
+        compression: wsCompression,
       })
     : null
   if (forms) {
@@ -269,8 +275,8 @@ export async function startStack(opts: StackOptions = {}) {
   }
   const featureContext = opts.featureContext ?? createFeatureApiContext()
   if (collab) featureContext.compactRows = (documentName) => collab.compactCollectRows(documentName)
-  const signaling = wantSignaling ? createSignalingServer() : null
-  const enrollEvents = enroll ? createEnrollEvents(enroll) : null
+  const signaling = wantSignaling ? createSignalingServer({ compression: wsCompression }) : null
+  const enrollEvents = enroll ? createEnrollEvents(enroll, { compression: wsCompression }) : null
 
   const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -451,7 +457,7 @@ export async function startStack(opts: StackOptions = {}) {
     })
     server.listen(port, '0.0.0.0', () => resolve())
   })
-  log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling })
+  log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling, wsCompression })
 
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
