@@ -13,7 +13,7 @@ import {
 } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
-import { isValidShortCode } from '@colanwrite/shared/protocol'
+import { isRoomKind, isValidShortCode } from '@colanwrite/shared/protocol'
 import { looksLikeCollectDocumentName } from '@colanwrite/shared/collect'
 import type { RoomRecord } from './room.ts'
 import { logger } from './logger.ts'
@@ -70,13 +70,18 @@ function digest(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value))
 }
 
-function parseRoom(value: unknown): StoredRoom {
+const ROOM_STORE_VERSION = 2
+
+function parseRoom(value: unknown, version: number): StoredRoom {
   if (!value || typeof value !== 'object') throw new Error('房间记录格式不正确')
   const room = value as Record<string, unknown>
+  // 版本 1 没有 kind 字段，按普通文档处理；一旦出现就必须是合法值。
+  const kind = room.kind === undefined ? (version === 1 ? 'doc' : undefined) : room.kind
   if (
     typeof room.code !== 'string' || !isValidShortCode(room.code) ||
     room.code !== room.code.toUpperCase() || room.name !== room.code ||
     typeof room.title !== 'string' || room.title.length > 80 ||
+    !isRoomKind(kind) ||
     !timestamp(room.createdAt) || !timestamp(room.updatedAt) ||
     !nullableTimestamp(room.idleSince) || !nullableTimestamp(room.closedAt) ||
     !digest(room.passwordHash) || !digest(room.ownerHash) ||
@@ -88,6 +93,7 @@ function parseRoom(value: unknown): StoredRoom {
     code: room.code,
     name: room.code,
     title: room.title,
+    kind,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
     idleSince: room.idleSince,
@@ -111,11 +117,13 @@ export class FileRoomStore {
 
   load(): StoredRoom[] {
     try {
-      const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown>
-      if (!data || data.version !== 1 || !Array.isArray(data.rooms) || data.rooms.length > 500) {
+      const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown> | null
+      const version = data?.version
+      const rawRooms = data?.rooms
+      if ((version !== 1 && version !== ROOM_STORE_VERSION) || !Array.isArray(rawRooms) || rawRooms.length > 500) {
         throw new Error('房间注册表版本或格式不支持')
       }
-      const rooms = data.rooms.map(parseRoom)
+      const rooms = rawRooms.map((room) => parseRoom(room, version))
       if (new Set(rooms.map((room) => room.code)).size !== rooms.length) {
         throw new Error('房间注册表包含重复短码')
       }
@@ -134,11 +142,11 @@ export class FileRoomStore {
     let ownsTemp = false
     try {
       // 显式选字段，在线人数和未来新增的连接状态不得被写入文件。
-      const entries: StoredRoom[] = [...rooms].map(({ users: _users, ...room }) => parseRoom(room))
+      const entries: StoredRoom[] = [...rooms].map(({ users: _users, ...room }) => parseRoom(room, ROOM_STORE_VERSION))
       mkdirSync(dirname(this.filePath), { recursive: true })
       fd = openSync(tempPath, 'wx', 0o600)
       ownsTemp = true
-      writeFileSync(fd, JSON.stringify({ version: 1, rooms: entries }) + '\n', 'utf8')
+      writeFileSync(fd, JSON.stringify({ version: ROOM_STORE_VERSION, rooms: entries }) + '\n', 'utf8')
       fsyncSync(fd)
       closeSync(fd)
       fd = undefined

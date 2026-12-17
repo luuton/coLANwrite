@@ -49,10 +49,25 @@
 | 导出 Excel 点击后没有下载或显示失败 | 需要当前浏览器保存对应创建者凭证；接口需完整服务 `/api/forms` / `/api/enroll` 可达；弹窗拦截下载 | 在创建者后台/工作区点击“导出 Excel”，检查网络面板中 `/export.xlsx` 是否为 200；凭证无效时回到创建时的浏览器；授权后接口返回真正 `.xlsx`（`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`） |
 | 打开导出的 `.xlsx` 显示文件过大/打开较慢 | 导出使用零依赖未压缩 ZIP（STORED）并在内存一次构造，适合中小规模数据；Excel 单元格文本上限 32767 字 | 大数据量建议先按分片导出或减少不必要列；后续压缩/流式导出方向见 [optimization-roadmap.md](./optimization-roadmap.md) |
 | 导出的 Excel 中时间不能按日期排序，或需要图表/筛选 | 当前时间列按可读文本写入，不生成 Excel 日期序列、表格对象或数据验证 | 属当前边界，详见 [excel-export.md](./excel-export.md)；可在 Excel 中手动调整格式，后续增强见路线图 |
+| 导入 Excel 提示仅支持 `.xlsx` / 不支持 `.xls` 或 `.xlsm` | 电子表格导入只接受 `.xlsx`，不支持旧版 `.xls` 和 `.xlsm` 宏工作簿 | 在 Excel/WPS 中“另存为 `.xlsx`”后重试；文件需 ≤ 5 MB，ZIP 预检还限制条目 ≤ 500、解压总量 ≤ 20 MB 与异常压缩比 |
+| 导入 Excel 后工作表没有替换，或提示工作表/单元格上限 | 当前工作簿存在非空单元格时导入会追加工作表而不是替换；上限为 20 个工作表、每表 2000 行 × 100 列、全工作簿非空单元格 20000、单格 32767 字符 | 用空工作簿导入可整体替换；超限时先删除多余工作表/清洗数据或拆分工作簿后再导入，失败时不会写入部分数据 |
+| 导入的 Excel 公式没有重新计算 | 本版本不计算公式，只保留导入文件中的公式结果值；以 `=` 开头的内容按普通文本保存 | 属当前边界，见 [excel-export.md](./excel-export.md) 第 5 节；需要在 Excel/WPS 中计算后再导入，或直接填写结果值 |
+| 导入 Word 提示暂不支持旧版 `.doc` / 文件已加密 | 旧版 `.doc` 是 OLE 二进制格式，当前只解析 `.docx`；被改名为 `.docx` 的旧格式或加密文档也会被拒绝 | 在 Word/WPS 中另存为 `.docx` 后重试；去掉加密/损坏文件后重新导出 |
+| Word 导入/导出缺少图片，或导入后表格合并单元格消失 | 导入不保留 `.docx` 内嵌图片（保留替代文字并提示数量）；导出不抓取外链图片，降级为文字/链接提示；合并单元格按普通单元格降级 | 属当前边界，见 [decisions.md](./decisions.md) ADR-019；需要图片时在导入后手动插入图片链接 |
+| 导入 Word/Excel 失败或提示文件过大 | 浏览器本地处理，单个文件上限 5 MB；Word 还会预检 ZIP（条目 ≤ 2048、总解压 ≤ 64 MB、大条目压缩比 > 200 拒绝） | 压缩/拆分文件后重试，或另存为无宏 `.docx` / `.xlsx`；如动态加载前端资源失败可刷新页面后重试 |
+| 通过短码加入电子表格却进入了文档界面 | 服务器模式以服务端房间类型为准；P2P 手动输入短码默认按文档房间处理，新建电子表格或邀请链接才携带类型 | 使用邀请链接扫码/打开，或在大厅「新建房间或应用 → 电子表格」创建；服务器模式可让 `/api/join/<短码>` 解析正确类型 |
 | 重启后收集表或名额丢失 | 多实例共写同一数据目录，或数据目录未持久化 | 保持单实例；备份/迁移时复制整个 `data/`（含 `forms.json`、`enroll.json` 与分片 `.ydoc`） |
 | MCP 客户端报 `HTTP 502：无法连接 coLANwrite 服务` | `COLANWRITE_URL` 错误、服务未启动、自签证书未被信任或端口不可达 | 先用 `curl -sk https://<主机>:8443/api/health` 验证；设置 `COLANWRITE_CA_FILE` 指向本地 `ca.pem`（本机回环默认放宽） |
 | MCP 工具报 `缺少管理令牌` / `缺少创建者凭证` | 管理工具需要 `COLANWRITE_ADMIN_TOKEN`；创建者工具需要 `ownerToken` 参数或 `COLANWRITE_OWNER_TOKENS` / 映射文件 | 参考 [mcp.md](./mcp.md)；映射键写成 `room:短码` / `collect:短码` / `enroll:短码` 或短码；不要将管理令牌写入映射文件 |
 | MCP 工具无响应或 stdout 出现非 JSON 行 | 客户端误把 stderr 当协议、或配置了 `COLANWRITE_MCP_DEBUG=1` 但混读日志；stdin 必须每行一条 JSON-RPC | 协议输出只在 stdout；stderr 仅诊断。客户端启动命令应为 `node --experimental-strip-types packages/mcp/src/index.ts` 且 `cwd` 为仓库根目录 |
+
+## 电子表格房间与 Word 文档导入导出
+
+- 电子表格房间是独立房间类型（`kind='sheet'`），与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；服务器模式短码入房由服务端判定类型，P2P 手动输入短码默认文档，邀请链接带 `type=sheet`。
+- 电子表格的 Excel 导入/导出与文档的 Word 导入/导出都在当前浏览器本地完成，文件不会上传服务器，也不依赖额外服务端接口；观察者可以导出，但不能导入或编辑。
+- Excel 导入仅接受 `.xlsx`（≤ 5 MB，解压后 ≤ 20 MB、条目 ≤ 500，并做压缩比预检）；不支持 `.xls`/`.xlsm`，不执行公式/宏，公式只保留导入时的结果值，不重新计算；导出使用浏览器生成真正 `.xlsx`（文本按文本写入防公式注入，数字/布尔原生）。
+- Word 导入仅接受 `.docx`（≤ 5 MB，ZIP 预检），旧版 `.doc` 需在 Word/WPS 中另存为 `.docx`；内嵌图片不保留（保留替代文字并提示），导出外链图片降级为文字提示；链接仅允许 http/https/mailto，不执行宏/脚本，不加载远程资源。
+- 具体限制与未做项见 [excel-export.md](./excel-export.md) 第 5 节与 [decisions.md](./decisions.md) ADR-018 / ADR-019；第三方组件许可见 [third-party.md](./third-party.md)。
 
 ## 创建者凭证、身份识别与旧数据
 

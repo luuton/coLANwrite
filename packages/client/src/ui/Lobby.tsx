@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CollabMode, RoomSummary } from '@colanwrite/shared'
+import type { CollabMode, RoomKind, RoomSummary } from '@colanwrite/shared'
 import {
   listRooms, createRoom, checkServer, resolveJoinCode, closeRoom, renameRoom,
   rememberRoomProtection, wasRoomProtected,
@@ -20,10 +20,10 @@ import { createEnrollSystem } from '../api/enroll.ts'
 interface LobbyProps {
   userName: string
   onNameChange: (name: string) => void
-  onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId) => void
+  onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId, kind?: RoomKind) => void
   initialObserveOnly: boolean
   mode: CollabMode
-  invite: { code: string; rejected?: boolean; requiresPassword?: boolean } | null
+  invite: { code: string; rejected?: boolean; requiresPassword?: boolean; kind?: RoomKind } | null
   onCancelInvite: () => void
 }
 
@@ -192,6 +192,28 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
       }
       return
     }
+    if (chosen.id === 'tool:sheet') {
+      setCreating(true)
+      setError(null)
+      try {
+        const title = `${userName.trim().slice(0, 40) || '我的'} 的电子表格`
+        const secret = password.trim() || undefined
+        if (mode === 'p2p') {
+          const code = randomShortCode()
+          rememberRoomProtection(code, !!secret)
+          onEnterRoom(code, secret, observeOnly, undefined, 'sheet')
+          return
+        }
+        const room = await createRoom(title, secret, 'sheet')
+        if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
+        onEnterRoom(room.code, secret, observeOnly, undefined, 'sheet')
+      } catch (e) {
+        setError(`创建电子表格失败：${e instanceof Error ? e.message : String(e)}`)
+      } finally {
+        setCreating(false)
+      }
+      return
+    }
     if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id)
   }
 
@@ -217,7 +239,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         if (!invite) setError('该房间需要口令，请输入后点「加入」')
         return
       }
-      onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+      onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, invite?.kind ?? 'doc')
       return
     }
 
@@ -241,7 +263,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
     }
     if (resolved.kind === 'unavailable') {
       // 断网时也允许先加载本地文档（与原入房预检一致）。
-      onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+      onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, invite?.kind ?? 'doc')
       return
     }
     if (resolved.kind === 'missing' || resolved.closed) {
@@ -258,10 +280,10 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
     }
     if (!resolved.hasPassword) {
       rememberRoomProtection(normalized, false)
-      onEnterRoom(normalized, undefined, observeOnly)
+      onEnterRoom(normalized, undefined, observeOnly, undefined, resolved.roomKind)
       return
     }
-    onEnterRoom(normalized, secret.trim() || undefined, observeOnly)
+    onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, resolved.roomKind)
   }, [invite, mode, onEnterRoom, observeOnly])
 
   useEffect(() => {
@@ -308,6 +330,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         </header>
         <section className="lobby-card">
           <h2>加入房间 <code className="room-code">{code}</code>
+            {invite.kind === 'sheet' && <span className="chip">电子表格</span>}
             {observeOnly && <span className="readonly-chip">观察者</span>}
           </h2>
           <p className="lobby-hint">{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</p>
@@ -452,6 +475,7 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
                 <button type="button" className="room-item" onClick={() => handleJoin(r.code)}
                   disabled={checking || creating}>
                   <span className="room-item-code">{r.code}</span>
+                  {r.kind === 'sheet' && <span className="chip">表格</span>}
                   <span className="room-item-title">{r.title}</span>
                   <span className="room-item-users">
                     {r.hasPassword && <span title="需要口令">🔒 </span>}

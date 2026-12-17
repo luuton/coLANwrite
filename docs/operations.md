@@ -65,8 +65,8 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
 
 完整服务默认把数据写到 `packages/server/data/`：
 
-- `rooms.json`：房间短码、标题、口令摘要、房主凭证摘要、关闭状态
-- `<短码>.ydoc`：Yjs 文档快照
+- `rooms.json`（v2）：房间短码、标题、房间类型 `kind`（`doc` 文档 / `sheet` 电子表格；v1 缺少 `kind` 的记录加载时按 `doc` 兼容处理，写回时升级为 v2）、口令摘要、房主凭证摘要、关闭状态
+- `<短码>.ydoc`：Yjs 文档快照（文档房间保存富文本正文，电子表格房间保存 `sheets` 工作簿结构）
 - `enroll.json`（v2）：多系统选课状态 `systems[{id,title,ownerHash,createdAt,updatedAt,stateVersion,phase,startAt,startedAt,closedAt,studentIdPattern,studentIdHint,courses[…]}]`
   与按系统隔离的幂等 nonce 缓存（键 `${systemId}:${nonce}`）；`ownerHash` 为创建者凭证的 SHA-256 摘要。
   `studentIdPattern` 为创建者配置的整串匹配正则（最长 120 字符），`studentIdHint` 为最多 80 字的学生端提示；旧 v2 记录缺少这两个字段时回退默认规则与空提示。
@@ -116,6 +116,8 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
   `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`，并记录审计事件 `enroll-exported`/`collect-exported`。
   收集表导出只包含未删除行并与汇总同口径；选课导出包含系统信息、课程汇总、完整名单（仅创建者）。实现细节见
   [excel-export.md](./excel-export.md)；后续优化建议见 [optimization-roadmap.md](./optimization-roadmap.md)。
+- 电子表格房间：与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；房间记录以 `kind='sheet'` 区分，邀请链接带 `type=sheet`。表格上限为 20 个工作表、每表 2000 行 × 100 列、非空单元格 20000、单格 32767 字符。Excel 导入/导出均在浏览器本地完成，不经过服务端 API、不上传文件；只读观察者可导出但不可导入。限制与 ZIP 预检见 [excel-export.md](./excel-export.md) 第 5 节。
+- Word（`.docx`）导入/导出：在文档编辑页侧栏「导入 / 导出」由浏览器本地完成，不经过服务端、不上传文件；导入上限 5 MB 并做 ZIP 预检，导出不抓取外链图片；观察者可导出不可导入。`.doc` 旧格式不支持，会提示另存为 `.docx`。详见 [decisions.md](./decisions.md) ADR-019。
 
 ### 本地 MCP
 
@@ -144,6 +146,10 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
   `/enroll-ws?system=<短码>` 会关闭该系统的在线订阅；持久化失败整体回滚并返回 503。删除后公开/识别/管理接口与 `/api/join` 均 404。
 - 创建者列表删除：`/enroll/admin` 的“我创建的选课系统”支持逐条删除与全选批量删除，每项使用本机保存的创建者凭证调用
   `POST /api/enroll/systems/<短码>/delete`；成功或返回 404 后移除本机记录，失败项保留并提示错误，便于稍后重试。
+
+### 第三方依赖与许可
+
+项目的 `.xlsx` / `.docx` 解析与生成库（`fflate`、`read-excel-file`、`mammoth`、`docx`）均在客户端按需加载，不引入服务端解析依赖；所有第三方组件以 npm 依赖方式使用，未修改源码。版本、许可证、用途与再分发注意事项见 [third-party.md](./third-party.md)。发布便携包、Docker 镜像或静态构建产物时，请保留各组件版权与许可声明；依赖由构建工具打包为本地静态资源，运行时不从公网 CDN 加载。
 
 ## 服务能力声明
 

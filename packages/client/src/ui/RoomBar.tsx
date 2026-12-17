@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { normalizeShortCode, type CollabMode, type ResolvedBackend } from '@colanwrite/shared'
+import { normalizeShortCode, type CollabMode, type ResolvedBackend, type RoomKind } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
 import { RoomInvitation } from './RoomInvitation.tsx'
 
@@ -9,11 +9,12 @@ interface RoomBarProps {
   mode: CollabMode
   requiresPassword: boolean
   backend: ResolvedBackend | null
+  roomKind?: RoomKind
   onJoin: (code: string, password?: string, readOnly?: boolean) => void
   onLeave: () => void
 }
 
-export function RoomBar({ room, mode, backend, readOnly = false, requiresPassword, onJoin, onLeave }: RoomBarProps) {
+export function RoomBar({ room, mode, backend, readOnly = false, requiresPassword, roomKind = 'doc', onJoin, onLeave }: RoomBarProps) {
   const dialog = useDialog()
   const [input, setInput] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -43,7 +44,7 @@ export function RoomBar({ room, mode, backend, readOnly = false, requiresPasswor
             title: '邀请协作者',
             render: ({ close }) => (
               <RoomInvitation room={room} mode={mode} backend={backend.origin} readOnly={readOnly}
-                requiresPassword={requiresPassword} onClose={close} />
+                requiresPassword={requiresPassword} roomKind={roomKind} onClose={close} />
             ),
           })}>
           邀请

@@ -2,10 +2,12 @@ import { useState } from 'react'
 import { TEMPLATES, type TemplateId } from './templates.ts'
 
 /** 新建房间的选项：文档模板或局域网应用 */
-export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll'
+export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll' | 'tool:sheet'
+
+const APP_TOOL_IDS: readonly NewRoomChoice[] = ['tool:collect', 'tool:enroll', 'tool:sheet']
 
 export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
-  return choice !== 'tool:collect' && choice !== 'tool:enroll'
+  return !APP_TOOL_IDS.includes(choice)
 }
 
 interface TemplatePickerProps {
@@ -16,7 +18,7 @@ interface TemplatePickerProps {
 }
 
 interface AppToolOption {
-  id: 'tool:collect' | 'tool:enroll'
+  id: 'tool:collect' | 'tool:enroll' | 'tool:sheet'
   name: string
   summary: string
   sections: string
@@ -35,6 +37,12 @@ const APP_TOOLS: readonly AppToolOption[] = [
     summary: '创建者使用独立管理后台，学生端只显示名额与本人结果。',
     sections: '独立后台 · 身份验证 · 定时开始 · 导出 Excel',
   },
+  {
+    id: 'tool:sheet',
+    name: '电子表格',
+    summary: '新建可多人协作的电子表格，支持导入与导出 Excel。',
+    sections: '多人协作 · 导入 Excel · 导出 Excel',
+  },
 ]
 
 /**
@@ -51,12 +59,16 @@ export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: Templ
     ? '下一步：配置收集表'
     : selected === 'tool:enroll'
       ? '创建选课系统'
-      : '创建房间'
+      : selected === 'tool:sheet'
+        ? '创建电子表格'
+        : '创建房间'
   const description = selected === 'tool:collect'
     ? '创建收集表时只需填写标题与列标题；管理权限保存在当前浏览器，填写者只会看到填写表单。'
     : selected === 'tool:enroll'
       ? '将创建一个独立的选课系统并保存管理权限到当前浏览器，随后进入管理后台添加课程；学生端不显示完整名单。'
-      : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
+      : selected === 'tool:sheet'
+        ? '将创建一个可多人协作的电子表格，进入后可填写数据，并支持导入与导出 Excel 文件。'
+        : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
 
   return (
     <div className="template-picker">

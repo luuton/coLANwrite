@@ -7,19 +7,49 @@
 
 ```bash
 npm run mcp
-# 等价于：
+./start-mcp.sh          # Linux/macOS，可在任意工作目录调用
+start-mcp.cmd           # Windows，可在任意工作目录调用（双击或由客户端调用）
+# 以上三者的共同入口均为：
 node --experimental-strip-types packages/mcp/src/index.ts
 ```
+
+启动脚本会切到仓库根目录，检查 Node.js >= 22.6 与根目录 `node_modules/@colanwrite/shared`
+（`packages/mcp` 依赖的 `@colanwrite/shared` workspace 包）是否就绪。脚本**不会**自动执行
+`npm ci`/`npm install` 或构建，以免安装日志写入 stdout；依赖缺失时只在 stderr 提示先执行
+`npm ci`（或 `npm install`）后退出。Node 缺失时同样只在 stderr 报错。
 
 通常由 MCP 客户端按配置启动，不需要手工运行。stdio 传输规则：
 
 - stdin/stdout 每行一条 JSON-RPC 2.0 消息（`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`）。
-- **stdout 只输出协议消息**；诊断日志走 stderr。设置 `COLANWRITE_MCP_DEBUG=1` 时启动会在 stderr 打印 base URL、工具数与导出目录。
+- **stdout 只输出协议消息**；诊断日志走 stderr。启动脚本自身不向 stdout 打印任何横幅、提示或安装日志，
+  所有错误提示仅写 stderr；`start-mcp.sh` 校验通过后直接 `exec node ...`。设置 `COLANWRITE_MCP_DEBUG=1`
+  时服务启动会在 stderr 打印 base URL、工具数与导出目录。
+- 不要把 `start.cmd`/`start.sh` 或会 `echo` 横幅、执行 `npm install` 的脚本配置成 MCP `command`。
 - 工具成功时返回 `content:[{type:"text",text:"<JSON>"}]`；失败时返回 `isError:true` 与中文错误文本（不会抛出未捕获异常）。
 
 ## MCP 客户端配置
 
-在 MCP 客户端的配置中加入（`command`/`args`/`cwd` 按客户端格式调整；不同客户端字段名可能略有差异）：
+在 MCP 客户端的配置中加入（`command` 填启动脚本的绝对路径；`args`/`cwd` 按客户端格式调整，不同客户端字段名可能略有差异）。
+脚本会自行切换到仓库根目录，因此客户端无需另外设置 `cwd`：
+
+```json
+{
+  "mcpServers": {
+    "colanwrite": {
+      "command": "<仓库根目录>/start-mcp.sh",
+      "env": {
+        "COLANWRITE_URL": "https://<coLANwrite 主机>:8443",
+        "COLANWRITE_ADMIN_TOKEN": "<管理员令牌，可选>",
+        "COLANWRITE_OWNER_TOKENS_FILE": "<本机凭证映射 JSON 的绝对路径，可选>",
+        "COLANWRITE_EXPORT_DIR": "<Excel 导出目录，可选>",
+        "COLANWRITE_CA_FILE": "<本地 CA 证书 ca.pem 的绝对路径，可选>"
+      }
+    }
+  }
+}
+```
+
+Windows 将 `command` 改为指向 `start-mcp.cmd` 的绝对路径（如 `"<仓库根目录>\\start-mcp.cmd"`）；脚本会自行切换目录，也可继续使用下面的 `node` 直启方式：
 
 ```json
 {

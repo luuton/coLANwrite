@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
-import type { CollabMode } from '@colanwrite/shared'
+import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { invitationUrl, isShareableAddress, needsLanAddress } from './invitation.ts'
 import { clientLog } from '../log.ts'
 
@@ -10,10 +10,11 @@ interface InvitationProps {
   requiresPassword: boolean
   readOnly: boolean
   backend: string
+  roomKind?: RoomKind
   onClose: () => void
 }
 
-export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly, onClose }: InvitationProps) {
+export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly, roomKind = 'doc', onClose }: InvitationProps) {
   const localPage = needsLanAddress(location.origin)
   const needAddress = localPage || needsLanAddress(backend)
   const [hosts, setHosts] = useState<Array<{ address: string; name: string }>>([])
@@ -56,7 +57,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
   }, [localPage])
 
-  const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly)
+  const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly, roomKind)
   const qr = useMemo(() => {
     if (!url) return { src: "", error: false }
     try {
@@ -87,6 +88,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
     <div className="room-invite">
       <div className="invite-summary">
         <code className="room-code">{room}</code>
+        {roomKind === 'sheet' && <span className="chip">电子表格</span>}
         <span>{mode === 'p2p' ? 'P2P 直连' : '服务器模式'}</span>
         {readOnly && <span className="readonly-chip">观察者</span>}
       </div>

@@ -1,25 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CollabMode } from '@colanwrite/shared'
+import { useCallback, useEffect, useState } from 'react'
+import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
 import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
-import { snapshotJsonAt } from '../collab/historyRestore.ts'
-import { getTemplate, isEmptyDoc, type TemplateId } from './templates.ts'
-import { useCollaborativeEditor } from '../editor/useCollaborativeEditor.ts'
+import type { TemplateId } from './templates.ts'
 import { Lobby } from './Lobby.tsx'
-import { EditorPane } from './EditorPane.tsx'
+import { DocWorkspace } from './DocWorkspace.tsx'
+import { SheetWorkspace } from './Sheet/SheetWorkspace.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
-import { PresencePanel } from './PresencePanel.tsx'
-import { OutlinePanel } from './OutlinePanel.tsx'
-import { TrafficPanel } from './TrafficPanel.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
-import { PwaPanel } from './PwaPanel.tsx'
-import { HistoryPanel } from './HistoryPanel.tsx'
-import { ExportPanel } from './ExportPanel.tsx'
-import { BackupPanel } from './BackupPanel.tsx'
-import { BackendPanel } from './BackendPanel.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
@@ -46,8 +37,8 @@ function readInitialMode(): CollabMode {
 
 // 链接里的房间要先经过大厅的入房检查，未确认之前不要连接协同服务。
 type RoomTarget =
-  | { code: string; active: false; rejected?: boolean; requiresPassword?: boolean }
-  | { code: string; active: true; password?: string }
+  | { code: string; active: false; kind: RoomKind; rejected?: boolean; requiresPassword?: boolean }
+  | { code: string; active: true; kind: RoomKind; password?: string; template?: TemplateId }
 
 function readInitialRoom(): RoomTarget | null {
   if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status'
@@ -65,7 +56,8 @@ function readInitialRoom(): RoomTarget | null {
     clientLog.warn('invalid-short-code', raw)
     return null
   }
-  return { code: raw, active: false, requiresPassword: params.get('protected') === '1' }
+  const kind: RoomKind = params.get('type') === 'sheet' ? 'sheet' : 'doc'
+  return { code: raw, active: false, kind, requiresPassword: params.get('protected') === '1' }
 }
 
 export function App() {
@@ -98,66 +90,21 @@ export function App() {
   const canUseServerMode = collabEnabled(capabilities.info)
 
   const isReadOnly = observeOnly || collab.access === 'readonly'
-  const self = useMemo(
-    () => ({ clientId: collab.doc?.clientID ?? 0, name: effectiveName, color: userColor, readOnly: isReadOnly }),
-    [collab.doc, effectiveName, userColor, isReadOnly]
-  )
 
-  // 回放历史时切为只读，避免边看历史边改文档导致认知混乱
-  const [replaying, setReplaying] = useState(false)
-  // 待应用的恢复请求。回放期间编辑器只读，必须等面板退出后再写。
-  const [pendingRestore, setPendingRestore] = useState<number | null>(null)
-  // 新建房间时选的模板：只存在内存里，不写 URL，所以刷新、邀请链接都不会重复注入
-  const [pendingTemplate, setPendingTemplate] = useState<TemplateId | null>(null)
-  // P2P 首次进房没有对端，status.synced 可能一直为 false，用计时兜底
-  const [p2pTemplateReady, setP2pTemplateReady] = useState(false)
-
-  const { editor } = useCollaborativeEditor({
-    doc: collab.doc,
-    provider: collab.provider,
-    user: self,
-    editable: !replaying && !isReadOnly,
-  })
-
-  // 恢复到某版本：等回放面板退出、编辑器重新可写之后再写入。
-  // 直接在回放态下写会被只读拦掉，所以这里靠 replaying 变化来触发。
+  // 电子表格的 P2P 兜底：无对端时 status.synced 可能一直为 false，1.5 秒后按本地就绪处理。
+  // 与文档模板注入的就绪条件保持一致；切房、离开或口令重试时复位。
+  const [p2pReady, setP2pReady] = useState(false)
   useEffect(() => {
-    if (pendingRestore === null || replaying) return
-    if (!editor || editor.isDestroyed) return
-    const json = collab.history ? snapshotJsonAt(collab.history, pendingRestore) : null
-    setPendingRestore(null)
-    if (!json) return
-    editor.commands.setContent(json)
-  }, [pendingRestore, replaying, editor, collab.history])
-
-  // P2P 兜底：没有对端时 synced 不会变 true，给 1.5 秒后按「本地已就绪」处理
-  useEffect(() => {
-    if (mode !== 'p2p' || !pendingTemplate) return
-    const timer = window.setTimeout(() => setP2pTemplateReady(true), 1500)
+    setP2pReady(false)
+    if (!target?.active || target.kind !== 'sheet' || mode !== 'p2p') return
+    const timer = window.setTimeout(() => setP2pReady(true), 1500)
     return () => window.clearTimeout(timer)
-  }, [mode, pendingTemplate, room])
+  }, [mode, target?.active, target?.code, target?.kind])
 
-  // 注入模板：本地缓存已加载 + 已同步（P2P 用兜底）+ 文档为空，三者同时满足才写，
-  // 已有内容的房间一律跳过，避免把模板塞进写过的文档。
-  useEffect(() => {
-    if (!pendingTemplate) return
-    if (!editor || editor.isDestroyed) return
-    if (isReadOnly) {
-      setPendingTemplate(null)
-      return
-    }
-    if (collab.persistence !== 'ready') return
-    const synced = collab.status.synced || (mode === 'p2p' && p2pTemplateReady)
-    if (!synced) return
-    const template = getTemplate(pendingTemplate)
-    setPendingTemplate(null)
-    if (!template?.content) return
-    if (!isEmptyDoc(editor.getJSON())) return
-    editor.commands.setContent(template.content)
-  }, [
-    pendingTemplate, editor, isReadOnly, collab.persistence,
-    collab.status.synced, mode, p2pTemplateReady,
-  ])
+  const sheetReady = collab.persistence === 'ready'
+    && (collab.status.synced || (mode === 'p2p' && p2pReady))
+
+  const activeRoomKind = target?.active ? target.kind : null
 
   // 把模式写进 URL，刷新后保持；便于分享链接
   useEffect(() => {
@@ -167,36 +114,37 @@ export function App() {
     if (room) url.searchParams.set('room', room)
     else url.searchParams.delete('room')
     url.searchParams.set('mode', mode)
+    if (activeRoomKind === 'sheet') url.searchParams.set('type', 'sheet')
+    else url.searchParams.delete('type')
     if (observeOnly) url.searchParams.set('observe', '1')
     else url.searchParams.delete('observe')
     if (protectedP2p) url.searchParams.set('protected', '1')
     else url.searchParams.delete('protected')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode, protectedP2p, observeOnly])
+  }, [room, mode, protectedP2p, observeOnly, activeRoomKind])
 
-  const enterRoom = useCallback((code: string, password?: string, readOnly = false, template?: TemplateId) => {
-    // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
-    if (password) rememberRoomProtection(code, true)
-    setObserveOnly(readOnly)
-    setTarget({ code, active: true, password })
-    setPendingTemplate(template && template !== 'blank' ? template : null)
-    setP2pTemplateReady(false)
-  }, [])
+  const enterRoom = useCallback(
+    (code: string, password?: string, readOnly = false, template?: TemplateId, kind: RoomKind = 'doc') => {
+      // 口令只保留在本次会话内，不进入分享链接或浏览器存储。
+      if (password) rememberRoomProtection(code, true)
+      setObserveOnly(readOnly)
+      setTarget({
+        code, active: true, password, kind,
+        // 模板只属于富文本文档房间；电子表格不使用文档模板。
+        template: kind === 'doc' && template && template !== 'blank' ? template : undefined,
+      })
+    }, []
+  )
 
   const leaveRoom = useCallback(() => {
     setTarget(null)
     setObserveOnly(false)
-    setReplaying(false)
-    setPendingRestore(null)
-    setPendingTemplate(null)
-    setP2pTemplateReady(false)
   }, [])
 
   const reenterP2pPassword = (): void => {
     if (!target?.active) return
-    setTarget({ code: target.code, active: false, requiresPassword: true })
-    setReplaying(false)
+    setTarget({ code: target.code, active: false, kind: target.kind, requiresPassword: true })
   }
 
   const changeMode = (next: CollabMode): void => {
@@ -217,8 +165,7 @@ export function App() {
   // 包括离线打开文档后恢复联网、服务端要求重新提供口令的情况。
   useEffect(() => {
     if (target?.active && collab.status.phase === 'auth-failed') {
-      setTarget({ code: target.code, active: false, rejected: true })
-      setReplaying(false)
+      setTarget({ code: target.code, active: false, kind: target.kind, rejected: true })
     }
   }, [target, collab.status.phase])
 
@@ -302,7 +249,8 @@ export function App() {
             <span>coLANwrite</span>
           </h1>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
-            requiresPassword={!!target.password} onJoin={enterRoom} onLeave={leaveRoom} />
+            requiresPassword={!!target.password} roomKind={target.kind}
+            onJoin={enterRoom} onLeave={leaveRoom} />
         </div>
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
@@ -326,47 +274,31 @@ export function App() {
         serverOrigin={collab.backend?.origin}
         onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
 
-      <main className="app-main">
-        <EditorPane editor={editor} editable={!replaying && !isReadOnly} loading={loading} />
-        <aside className="app-sidebar">
-          <PresencePanel peers={collab.status.peers} selfName={effectiveName} selfColor={userColor} selfReadOnly={isReadOnly} />
-          <OutlinePanel editor={editor} synced={collab.status.synced} />
-          <BackendPanel backend={collab.backend} />
-          <TrafficPanel
-            lastUpdateBytes={collab.lastUpdateBytes}
-            totalUpdateBytes={collab.totalUpdateBytes}
-            persistence={collab.persistence}
-          />
-          <HistoryPanel
-            history={collab.history}
-            historySize={collab.historySize}
-            onReplayModeChange={setReplaying}
-            onRestore={setPendingRestore}
-            canRestore={!isReadOnly}
-          />
-          <ExportPanel editor={editor} room={target.code} editable={!replaying && !isReadOnly} />
-          <BackupPanel doc={collab.doc} editor={editor} room={target.code} isReadOnly={isReadOnly} replaying={replaying} />
-          <PwaPanel />
-          <section className="help-panel">
-            <header className="panel-header"><h2>提示</h2></header>
-            <ul>
-              <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
-              <li>超过 13 人建议切回服务器模式。</li>
-              <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
-              <li>
-                <a className="inline-link" href="/guide">使用指南</a>
-                <span aria-hidden="true"> · </span>
-                <a className="inline-link" href="/status">连接诊断</a>
-                <span aria-hidden="true"> · </span>
-                <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
-                  GitHub
-                </a>
-                <span className="help-version">v{__APP_VERSION__}</span>
-              </li>
-            </ul>
-          </section>
-        </aside>
-      </main>
+      {target.kind === 'sheet' ? (
+        <SheetWorkspace
+          key={`sheet:${target.code}`}
+          collab={collab}
+          room={target.code}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+          ready={sheetReady}
+          seedInitial={!isReadOnly}
+        />
+      ) : (
+        <DocWorkspace
+          key={`doc:${target.code}:${target.template ?? 'none'}`}
+          collab={collab}
+          room={target.code}
+          mode={mode}
+          template={target.template}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+        />
+      )}
     </div>
   )
 }

@@ -286,7 +286,10 @@ export function AdminPanel() {
               <tr><td colSpan={9} className="admin-empty">暂无房间</td></tr>
             ) : rooms.map((r) => (
               <tr key={r.code} className={r.closed ? 'is-closed' : ''}>
-                <td className="mono">{r.code}</td>
+                <td className="mono">
+                  {r.code}
+                  {r.kind === 'sheet' && <> <span className="chip">表格</span></>}
+                </td>
                 <td className="admin-title" title={r.title}>
                   <button
                     type="button"

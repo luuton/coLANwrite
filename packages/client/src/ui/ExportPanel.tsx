@@ -2,7 +2,9 @@ import { useRef, useState, type ChangeEvent } from 'react'
 import type { Editor } from '@tiptap/react'
 import { toMarkdown } from './export/markdown.ts'
 import { buildFileName, buildHtmlDocument, downloadText, printHtml } from './export/download.ts'
+import { exportDocxDocument } from './export/docx.ts'
 import { MAX_IMPORT_BYTES, insertImportedNodes, markdownToNodes, type ImportStats } from './markdownImport.ts'
+import { insertDocxContent, importDocxFile } from './docxImport.ts'
 
 type ExportKind = 'markdown' | 'html' | 'print'
 
@@ -41,6 +43,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const docxFileRef = useRef<HTMLInputElement>(null)
 
   // 编辑器实例可能已被销毁（切房间、重连重建），此时按钮必须禁用
   const ready = editor !== null && !editor.isDestroyed
@@ -78,6 +81,20 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
     }
   }
 
+  const exportWord = async (): Promise<void> => {
+    if (!editor || editor.isDestroyed) return
+    setNote(null)
+    setError(null)
+    try {
+      const result = await exportDocxDocument(editor.getJSON(), room, {
+        title: `coLANwrite ${room}`,
+      })
+      setNote(`已导出 ${result.fileName} · ${formatSize(result.bytes)}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '导出 Word 失败')
+    }
+  }
+
   const importMarkdown = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
     // 清空 value：同一个文件改完再选一次也能触发 change
@@ -109,6 +126,32 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
     }
   }
 
+  const importWord = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    // 清空 value：同一个文件改完再选一次也能触发 change
+    event.target.value = ''
+    if (!file || !editor || editor.isDestroyed) return
+    setNote(null)
+    setError(null)
+    if (!editor.isEditable) {
+      setError('只读模式下不能导入')
+      return
+    }
+    try {
+      const result = await importDocxFile(file)
+      if (result.nodes.length === 0) {
+        setError('文件为空，或没有可导入的内容')
+        return
+      }
+      insertDocxContent(editor, result.nodes)
+      const detail = describeStats(result.stats)
+      const warn = result.warnings.length > 0 ? ` · ${result.warnings.join('；')}` : ''
+      setNote(`已导入${detail ? `（${detail}）` : ''}${warn}`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '导入失败')
+    }
+  }
+
   return (
     <section className="export-panel" aria-label="导入导出文档">
       <header className="panel-header">
@@ -126,7 +169,11 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
             title="导出为独立 HTML 文件" onClick={() => run('html')}>
             HTML
           </button>
-          <button type="button" className="export-btn export-btn-wide" disabled={!ready}
+          <button type="button" className="export-btn" disabled={!ready}
+            title="导出为 Word 文档 (.docx)" onClick={() => { void exportWord() }}>
+            Word (.docx)
+          </button>
+          <button type="button" className="export-btn" disabled={!ready}
             title="打印或另存为 PDF" onClick={() => run('print')}>
             打印 / PDF
           </button>
@@ -155,12 +202,35 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
           aria-label="选择 Markdown 文件"
           onChange={(e) => { void importMarkdown(e) }}
         />
+        <button
+          type="button"
+          className="export-import"
+          disabled={!ready || !editable}
+          title={editable ? '从 Word (.docx) 文件导入（插入到光标处，最大 5MB）' : '只读模式下不能导入'}
+          onClick={() => docxFileRef.current?.click()}
+        >
+          <svg className="export-import-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          导入 Word (.docx)
+        </button>
+        <input
+          ref={docxFileRef}
+          type="file"
+          accept=".docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword"
+          hidden
+          disabled={!ready || !editable}
+          aria-label="选择 Word 文档"
+          onChange={(e) => { void importWord(e) }}
+        />
       </div>
 
       {note && <p className="export-note" role="status">{note}</p>}
       {error && <p className="field-error export-error" role="alert">{error}</p>}
       <p className="export-hint">
-        {editable ? '导出为只读副本；导入会插入光标处，可撤销。' : '导出为只读副本，观察者同样可用。'}
+        {editable
+          ? '导出为只读副本；导入会插入光标处，可撤销（Markdown 最大 512 KB，Word 最大 5MB）。'
+          : '导出为只读副本，观察者同样可用。'}
       </p>
     </section>
   )

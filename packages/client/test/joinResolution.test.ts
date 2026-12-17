@@ -5,10 +5,15 @@ import { resolveJoinCode } from '../src/api/rooms.ts'
 test('统一入房预检解析文档房间、收集表与选课系统', async (t) => {
   const request = t.mock.method(globalThis, 'fetch')
   const cases = [
-    [{ kind: 'room', code: 'ABC234', title: '文档房', hasPassword: false, closed: false },
-      { kind: 'room', code: 'ABC234', title: '文档房', hasPassword: false, closed: false }],
-    [{ kind: 'room', code: 'ABC235', title: '口令房', hasPassword: true, closed: true },
-      { kind: 'room', code: 'ABC235', title: '口令房', hasPassword: true, closed: true }],
+    [{ kind: 'room', code: 'ABC234', title: '文档房', roomKind: 'doc', hasPassword: false, closed: false },
+      { kind: 'room', code: 'ABC234', title: '文档房', roomKind: 'doc', hasPassword: false, closed: false }],
+    [{ kind: 'room', code: 'ABC235', title: '口令房', roomKind: 'doc', hasPassword: true, closed: true },
+      { kind: 'room', code: 'ABC235', title: '口令房', roomKind: 'doc', hasPassword: true, closed: true }],
+    [{ kind: 'room', code: 'JKL234', title: '表格房', roomKind: 'sheet', hasPassword: false, closed: false },
+      { kind: 'room', code: 'JKL234', title: '表格房', roomKind: 'sheet', hasPassword: false, closed: false }],
+    // 旧服务端缺少 roomKind 时按普通文档房间处理
+    [{ kind: 'room', code: 'LMN234', title: '旧文档房', hasPassword: false, closed: false },
+      { kind: 'room', code: 'LMN234', title: '旧文档房', roomKind: 'doc', hasPassword: false, closed: false }],
     [{ kind: 'collect', code: 'DEF234', title: '收集表' },
       { kind: 'collect', code: 'DEF234', title: '收集表' }],
     [{ kind: 'enroll', code: 'GHJ234', title: '选课系统' },

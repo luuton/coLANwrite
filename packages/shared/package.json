@@ -13,6 +13,7 @@
     "./enroll": "./src/enroll.ts",
     "./collect": "./src/collect.ts",
     "./ownedFeatures": "./src/ownedFeatures.ts",
+    "./sheet": "./src/sheet.ts",
     "./xlsx": "./src/xlsx.ts"
   },
   "dependencies": {

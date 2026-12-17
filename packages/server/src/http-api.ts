@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { registry } from './room.ts'
-import { normalizeShortCode } from '@colanwrite/shared/protocol'
+import { isRoomKind, normalizeShortCode, type RoomKind } from '@colanwrite/shared/protocol'
 import { collectShardDocName } from '@colanwrite/shared/collect'
 import { hashPassword, validatePassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
@@ -195,6 +195,7 @@ async function handleRoomApi(
     if (room) {
       json(res, 200, {
         kind: 'room',
+        roomKind: room.kind,
         code: room.code,
         title: room.title,
         hasPassword: room.passwordHash !== null,
@@ -231,15 +232,20 @@ async function handleRoomApi(
   if (pathname === '/api/rooms' && req.method === 'POST') {
     let title: string | undefined
     let password: string | undefined
+    let kind: RoomKind = 'doc'
     try {
       const raw = await readBody(req)
       if (raw) {
-        const body = JSON.parse(raw) as { title?: unknown; password?: unknown }
+        const body = JSON.parse(raw) as { title?: unknown; password?: unknown; kind?: unknown }
         if (typeof body.title === 'string') title = body.title.slice(0, 80)
         if (typeof body.password === 'string' && body.password.length > 0) {
           const err = validatePassword(body.password)
           if (err) { json(res, 400, { error: err }); return true }
           password = body.password
+        }
+        if (body.kind !== undefined) {
+          if (!isRoomKind(body.kind)) { json(res, 400, { error: '房间类型不合法' }); return true }
+          kind = body.kind
         }
       }
     } catch (error) {
@@ -254,7 +260,7 @@ async function handleRoomApi(
     const ownerHash = await hashPassword(ownerToken, 'owner')
 
     const room = registry.allocate(title, hash, ownerHash, (code) =>
-      features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true)
+      features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true, kind)
     if (!room) {
       log.warn('room-limit', { ip: requestIp(req) })
       json(res, 503, { error: '房间数量已达上限' })
@@ -263,6 +269,7 @@ async function handleRoomApi(
 
     audit.info('room-created', {
       room: room.code,
+      kind: room.kind,
       ip: requestIp(req),
       hasPassword: hash !== null,
     })
@@ -271,6 +278,7 @@ async function handleRoomApi(
       code: room.code,
       name: room.name,
       title: room.title,
+      kind: room.kind,
       // 只回传「是否设了口令」，绝不回传口令或摘要
       hasPassword: room.passwordHash !== null,
       // 仅此一次返回；客户端应存入 localStorage
@@ -583,6 +591,7 @@ async function handleRoomApi(
       code: room.code,
       name: room.name,
       title: room.title,
+      kind: room.kind,
       users: live ?? room.users,
       hasPassword: room.passwordHash !== null,
     })

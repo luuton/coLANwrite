@@ -8,9 +8,22 @@ test('ensure 创建房间并可重复获取', () => {
   assert.ok(a)
   assert.equal(a.code, 'ABC234')
   assert.equal(a.title, '我的房间')
+  assert.equal(a.kind, 'doc')
 
   const b = r.ensure('abc-234')   // 归一化后应命中同一个
   assert.equal(b?.code, 'ABC234')
+})
+
+test('allocate 支持指定房间类型且默认 doc', () => {
+  const r = new RoomRegistry()
+  const doc = r.allocate()
+  assert.ok(doc)
+  assert.equal(doc.kind, 'doc')
+
+  const sheet = r.allocate(undefined, null, null, undefined, 'sheet')
+  assert.ok(sheet)
+  assert.equal(sheet.kind, 'sheet')
+  assert.equal(r.get(sheet.code)?.kind, 'sheet')
 })
 
 test('ensure 拒绝非法短码', () => {

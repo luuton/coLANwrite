@@ -1,4 +1,4 @@
-import { resolveBackend, type RoomSummary } from '@colanwrite/shared'
+import { isRoomKind, resolveBackend, type RoomKind, type RoomSummary } from '@colanwrite/shared'
 
 /**
  * API 基地址。
@@ -30,11 +30,30 @@ export interface RoomDetail {
   code: string
   name: string
   title: string
+  /** 房间类型，创建时确定且不可更改 */
+  kind: RoomKind
   users?: number
   /** 是否需要口令才能进入 */
   hasPassword?: boolean
   /** 仅创建时返回一次，客户端应存入 localStorage */
   ownerToken?: string
+}
+
+type RawRoomDetail = Omit<RoomDetail, 'kind'> & { kind?: unknown }
+type RawRoomSummary = Omit<RoomSummary, 'kind'> & { kind?: unknown }
+type RawAdminRoom = Omit<AdminRoom, 'kind'> & { kind?: unknown }
+
+/** 旧服务端没有 kind 字段时按普通文档房间处理。 */
+function normalizeRoomKind(value: unknown): RoomKind {
+  return isRoomKind(value) ? value : 'doc'
+}
+
+function normalizeRoomDetail(raw: RawRoomDetail): RoomDetail {
+  return { ...raw, kind: normalizeRoomKind(raw.kind) }
+}
+
+function normalizeRoomSummary(raw: RawRoomSummary): RoomSummary {
+  return { ...raw, kind: normalizeRoomKind(raw.kind) }
 }
 
 /** 保留 HTTP 状态码，让界面区分房间不存在、已关闭和网络暂时不可用。 */
@@ -68,8 +87,8 @@ export async function listRooms(): Promise<RoomSummary[]> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    const data = await getJson<{ rooms: RoomSummary[] }>('/api/rooms', { signal: controller.signal })
-    return data.rooms ?? []
+    const data = await getJson<{ rooms?: RawRoomSummary[] }>('/api/rooms', { signal: controller.signal })
+    return (data.rooms ?? []).map(normalizeRoomSummary)
   } catch {
     return []
   } finally {
@@ -77,15 +96,27 @@ export async function listRooms(): Promise<RoomSummary[]> {
   }
 }
 
-export async function createRoom(title?: string, password?: string): Promise<RoomDetail> {
-  return getJson<RoomDetail>('/api/rooms', {
+export async function createRoom(
+  title?: string,
+  password?: string,
+  kind: RoomKind = 'doc'
+): Promise<RoomDetail> {
+  // 文档房间保持旧请求体；电子表格必须显式声明类型，由服务端固定下来。
+  const body: { title?: string; password?: string; kind?: RoomKind } = {
+    title,
+    password: password || undefined,
+  }
+  if (kind === 'sheet') body.kind = kind
+  const room = await getJson<RawRoomDetail>('/api/rooms', {
     method: 'POST',
-    body: JSON.stringify({ title, password: password || undefined }),
+    body: JSON.stringify(body),
   })
+  return normalizeRoomDetail(room)
 }
 
 export async function getRoom(code: string, signal?: AbortSignal): Promise<RoomDetail> {
-  return getJson<RoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+  const room = await getJson<RawRoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+  return normalizeRoomDetail(room)
 }
 
 type RoomAccess = 'public' | 'protected' | 'closed' | 'missing' | 'unavailable'
@@ -133,6 +164,8 @@ export async function closeRoom(code: string, ownerToken: string): Promise<void>
 export interface AdminRoom {
   code: string
   title: string
+  /** 房间类型；旧服务端缺省时按文档房间处理 */
+  kind: RoomKind
   users: number
   updatedAt: number
   hasPassword: boolean
@@ -210,7 +243,13 @@ export async function verifyAdminToken(token: string): Promise<boolean> {
 
 /** 后端管理面板数据。需要管理令牌 */
 export async function adminRooms(token: string): Promise<AdminData> {
-  return getJson<AdminData>('/api/admin/rooms', { headers: adminHeaders(token) })
+  const data = await getJson<Omit<AdminData, 'rooms'> & { rooms?: RawAdminRoom[] }>('/api/admin/rooms', {
+    headers: adminHeaders(token),
+  })
+  return {
+    ...data,
+    rooms: (data.rooms ?? []).map((room) => ({ ...room, kind: normalizeRoomKind(room.kind) })),
+  }
 }
 
 /** 管理端强制关闭任意房间 */
@@ -286,7 +325,7 @@ export async function adminRenameRoom(code: string, title: string, token: string
 }
 
 export type JoinResolution =
-  | { kind: 'room'; code: string; title: string; hasPassword: boolean; closed: boolean }
+  | { kind: 'room'; code: string; title: string; roomKind: RoomKind; hasPassword: boolean; closed: boolean }
   | { kind: 'collect'; code: string; title: string }
   | { kind: 'enroll'; code: string; title: string }
   | { kind: 'missing' }
@@ -310,6 +349,7 @@ export async function resolveJoinCode(code: string): Promise<JoinResolution> {
       if (data.kind === 'room') {
         return {
           kind: 'room', code: data.code, title: data.title,
+          roomKind: isRoomKind(data.roomKind) ? data.roomKind : 'doc',
           hasPassword: data.hasPassword === true, closed: data.closed === true,
         }
       }

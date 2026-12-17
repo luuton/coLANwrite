@@ -1,5 +1,5 @@
 import { randomShortCode, isValidShortCode, normalizeShortCode } from '@colanwrite/shared/protocol'
-import type { RoomSummary } from '@colanwrite/shared/protocol'
+import type { RoomKind, RoomSummary } from '@colanwrite/shared/protocol'
 import { FileRoomStore } from './room-store.ts'
 
 export interface RoomRecord {
@@ -7,6 +7,8 @@ export interface RoomRecord {
   /** 实际的 CRDT 文档名，与短码解耦 */
   name: string
   title: string
+  /** 房间类型在创建时确定，之后不可更改 */
+  kind: RoomKind
   createdAt: number
   updatedAt: number
   /** 最后一个连接断开的时间，用于回收 */
@@ -82,7 +84,8 @@ export class RoomRegistry {
     code: string,
     title?: string,
     passwordHash: string | null = null,
-    ownerHash: string | null = null
+    ownerHash: string | null = null,
+    kind: RoomKind = 'doc'
   ): RoomRecord | null {
     const normalized = normalizeShortCode(code) ?? (isValidShortCode(code) ? code.toUpperCase() : null)
     if (!normalized) return null
@@ -115,6 +118,7 @@ export class RoomRegistry {
       // 在线人数永远对不上（实测发现）。统一成短码后两端天然一致。
       name: normalized,
       title: title?.slice(0, 80) ?? `房间 ${normalized}`,
+      kind,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       idleSince: null,
@@ -141,12 +145,14 @@ export class RoomRegistry {
     passwordHash: string | null = null,
     ownerHash: string | null = null,
     /** 其他命名空间（收集表/选课系统）已占用的短码也必须避开 */
-    isTaken?: (code: string) => boolean
+    isTaken?: (code: string) => boolean,
+    /** 创建时的房间类型，默认普通文档房间 */
+    kind: RoomKind = 'doc'
   ): RoomRecord | null {
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = randomShortCode()
       if (!this.byCode.has(code) && !this.store?.hasDocument(code) && !isTaken?.(code)) {
-        return this.ensure(code, title, passwordHash, ownerHash)
+        return this.ensure(code, title, passwordHash, ownerHash, kind)
       }
     }
     return null
@@ -256,6 +262,7 @@ export class RoomRegistry {
       .map((r) => ({
         code: r.code,
         title: r.title,
+        kind: r.kind,
         users: r.users,
         updatedAt: r.updatedAt,
         hasPassword: r.passwordHash !== null,
@@ -269,6 +276,7 @@ export class RoomRegistry {
       .map((r) => ({
         code: r.code,
         title: r.title,
+        kind: r.kind,
         users: r.users,
         updatedAt: r.updatedAt,
         hasPassword: r.passwordHash !== null,
