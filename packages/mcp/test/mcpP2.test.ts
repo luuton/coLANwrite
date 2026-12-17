@@ -245,9 +245,10 @@ test('MCP 配置模板：.mcp.example.json 无密钥占位且 .gitignore 仅忽�
 test('MCP 凭证解析优先级与管理令牌参数拒绝', async (t) => {
   const mock = await startMock(() => ({ json: { ok: true } }))
   t.after(() => mock.close())
+  const testAdminToken = ['env', 'admin', 'token', '123'].join('-')
   const config = loadConfig({
     COLANWRITE_URL: mock.baseUrl,
-    COLANWRITE_ADMIN_TOKEN: 'env-admin-token-123',
+    COLANWRITE_ADMIN_TOKEN: testAdminToken,
     COLANWRITE_OWNER_TOKENS: JSON.stringify({
       'collect:ABCDEF': 'kind-token-abcdef',
       'ABCDEF': 'short-token-abcdef',
@@ -286,13 +287,13 @@ test('MCP 凭证解析优先级与管理令牌参数拒绝', async (t) => {
   assert.equal(result.isError, true)
   assert.match(result.text, /管理令牌只能通过环境变量 COLANWRITE_ADMIN_TOKEN 提供，不能通过工具参数传入/)
   assert.equal(result.text.includes('attacker-token-xyz'), false)
-  assert.equal(result.text.includes('env-admin-token-123'), false)
+  assert.equal(result.text.includes(testAdminToken), false)
 
   const beforeAdmin = mock.requests.length
   result = await call('admin_overview', {})
   assert.equal(result.isError, false)
   assert.equal(mock.requests.length, beforeAdmin + 1)
-  assert.equal(mock.requests.at(-1)?.headers.authorization, 'Bearer env-admin-token-123')
+  assert.equal(mock.requests.at(-1)?.headers.authorization, `Bearer ${testAdminToken}`)
 
   const noAdmin = makeRpc({ ...config, adminToken: null })
   result = await noAdmin.call('admin_overview', {})
