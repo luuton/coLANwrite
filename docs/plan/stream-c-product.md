@@ -213,3 +213,6 @@ PWA 验证（唯一有意义的方式）：
 
 - 2026-12-18 · Claude · 选课课程批量导入（CSV/Excel）：新增 `ui/Enroll/courseImport.ts` 纯解析/校验模块（RFC 4180 CSV、UTF-8 BOM、表头别名 课程编号/课程ID/id、课程标题/课程名称/title、容量/capacity；`loadXlsxWorkbook` 复用安全预检读取第一个工作表；行级错误全量收集、重复/已存在/上限校验、UTF-8 CSV 1 MB 与 Excel 5 MB 上限；文件只在浏览器本地读取）；`EnrollAdminPage` 增加导入卡片、错误与可导入课程预览、确认弹窗、逐门调用现有 `addEnrollCourse` 的进度与部分失败报告，导入期间禁用并发管理操作。新增 7 条单测；typecheck 通过。
 
+- 2026-12-18 · Claude · 跟随视角：`ui/followView.ts` 从协作者 awareness 读取 `cursor`/失焦回退 `lastSelection`，经 `@tiptap/y-tiptap` 相对位置换算并裁剪到本机文档位置；`PresencePanel` 在线协作者可点击切换跟随，`EditorPane` 顶部状态条与 Esc/点击/滚轮退出，对端离开自动退出；复用 `scrollRangeIntoView` 只滚动视口不改选区。新增 7 条单测；`scripts/check-editor.ts` 增加双端跟随即时冒烟（待构建后执行）。
+
+- 2026-12-18 · Claude · 持久化操作审计视图：`logger.ts` 增加 `subscribeAuditLog` 捕获 `app.audit`（不改原日志输出），新增 `audit-store.ts`（内存默认 2000 条 + `audit.jsonl` NDJSON 0600 同步追加/fsync、重启容错与 seq 修复、条数/2 MiB 原子压实、写入失败降级告警、二次隐私过滤与分类推导、游标/过滤查询）；`stack.ts` 注入并暴露 `audit`；新增 `GET /api/admin/audit`（管理令牌+来源限制/冷却）与 `GET /api/enroll/systems/:id/audit`（创建者凭证、强制单系统、隐藏 ip）；客户端新增 `api/audit.ts`、`ui/audit.ts`、`ui/AuditPanel.tsx`，并在 `/admin`、`/enroll/admin` 只读展示（首次加载/手动刷新、类型与关键字筛选、窄屏换行）。新增 15 条测试；全量 529 测试与 typecheck 通过（并入时另复跑审计测试 22 条）。

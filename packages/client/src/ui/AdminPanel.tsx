@@ -6,6 +6,8 @@ import {
   type AdminRoom, type AdminCollectForm, type AdminEnrollSystem, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
 import { useDialog } from './Dialog.tsx'
+import { AuditPanel } from './AuditPanel.tsx'
+import { fetchAdminAudit } from '../api/audit.ts'
 import { REPO_URL } from './SiteFooter.tsx'
 import { clientLog } from '../log.ts'
 
@@ -444,9 +446,20 @@ export function AdminPanel() {
         </div>
       </section>
 
+      <AuditPanel
+        title="操作审计"
+        description="最近 200 条房间、收集表、选课与系统管理操作，按时间倒序展示；支持按事件类型、事件名或短码筛选。"
+        className="admin-app-section"
+        load={(signal) => fetchAdminAudit(token, { limit: 200 }, signal)}
+        onAuthError={() => {
+          setAuthed(false)
+          setAuthError('管理令牌无效或已过期，请重新输入')
+        }}
+      />
+
       <p className="admin-note">
         强制关闭会断开该房间所有在线用户。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
-        管理令牌仅供管理员使用，请勿分享给普通成员。
+        操作审计仅在手动刷新或重新进入本页时更新，不会自动轮询。管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
     </div>
   )

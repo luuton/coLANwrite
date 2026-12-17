@@ -38,6 +38,33 @@ export interface LoggerOptions {
   maxFiles?: number
 }
 
+/** 传给审计订阅者的已脱敏日志事件（scope 为 app.audit 等）。 */
+export interface AuditLogEvent {
+  ts: string
+  level: LogLevel
+  scope: string
+  event: string
+  /** 已经过 normalizeFields 脱敏的字段副本 */
+  fields: LogFields
+}
+
+export type AuditLogListener = (event: AuditLogEvent) => void
+
+const auditLogListeners = new Set<AuditLogListener>()
+
+function isAuditScope(scope: string): boolean {
+  return scope === "audit" || scope.endsWith(".audit")
+}
+
+/**
+ * 订阅审计日志事件（`logger.child("audit")` 发出的 info/warn/error）。
+ * 订阅者抛错会被吞掉，并且不会改变原有日志输出；返回取消订阅函数。
+ */
+export function subscribeAuditLog(listener: AuditLogListener): () => void {
+  auditLogListeners.add(listener)
+  return () => { auditLogListeners.delete(listener) }
+}
+
 export interface RotatingFileWriterOptions {
   file: string
   maxBytes?: number
@@ -235,6 +262,14 @@ export class Logger {
     const ts = this.now().toISOString()
     const payload = normalizeFields(fields)
 
+    if (level !== "debug" && isAuditScope(this.scope)) {
+      const record: AuditLogEvent = { ts, level, scope: this.scope, event, fields: { ...payload } }
+      for (const listener of [...auditLogListeners]) {
+        try {
+          listener(record)
+        } catch { /* 审计订阅失败不得影响业务日志或请求处理 */ }
+      }
+    }
     if (this.format === "json") {
       this.write(JSON.stringify({ ts, level, scope: this.scope, event, ...payload }), level)
       return

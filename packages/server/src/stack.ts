@@ -12,6 +12,7 @@ import { EnrollService, type EnrollIdentityVerifier } from './enroll.ts'
 import { createEnrollEvents, isEnrollRequest } from './enroll-ws.ts'
 import { CollectService } from './forms.ts'
 import { readCollectRowsSnapshot } from './collect-rows.ts'
+import { AuditStore } from './audit-store.ts'
 import { DATA_DIR } from './data-dir.ts'
 import { CERT_DIR, ensureTlsMaterial, loadTls, localIPv4, localIPv4Entries } from './tls.ts'
 import { registry } from './room.ts'
@@ -61,6 +62,14 @@ export interface StackOptions {
   enrollFile?: string | null
   /** 收集表索引持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/forms.json */
   formsFile?: string | null
+  /** 操作审计持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/audit.jsonl */
+  auditFile?: string | null
+  /** 审计内存保留最近条数（默认 2000，上限 10000） */
+  auditMaxEntries?: number
+  /** 审计文件压实字节阈值（默认 2 MiB） */
+  auditMaxFileBytes?: number
+  /** 审计文件追加达到该条数后压实（默认 maxEntries * 2） */
+  auditCompactAfterEntries?: number
   /** 预留的身份识别实现；省略时使用本机占位实现（仅校验学号格式） */
   enrollIdentityVerifier?: EnrollIdentityVerifier
   /** 可选注入应用层限流/冷却/导出互斥/转移码存储（测试或嵌入部署用） */
@@ -232,6 +241,18 @@ export async function startStack(opts: StackOptions = {}) {
     : null
   formsRef = forms
 
+  // 操作审计：仅内存/NDJSON 持久化，失败绝不影响业务；启动时容错加载已有记录
+  const auditStore = wantApi
+    ? new AuditStore({
+        file: opts.auditFile !== undefined ? opts.auditFile : join(DATA_DIR, 'audit.jsonl'),
+        ...(opts.auditMaxEntries !== undefined ? { maxEntries: opts.auditMaxEntries } : {}),
+        ...(opts.auditMaxFileBytes !== undefined ? { maxFileBytes: opts.auditMaxFileBytes } : {}),
+        ...(opts.auditCompactAfterEntries !== undefined
+          ? { compactAfterEntries: opts.auditCompactAfterEntries }
+          : {}),
+      })
+    : null
+
   const collab = wantCollab
     ? await createCollaboration({
         // 把文档连接数同步给房间注册表，使 /api/rooms 的 users 反映真实在线人数
@@ -275,6 +296,7 @@ export async function startStack(opts: StackOptions = {}) {
   }
   const featureContext = opts.featureContext ?? createFeatureApiContext()
   if (collab) featureContext.compactRows = (documentName) => collab.compactCollectRows(documentName)
+  featureContext.auditStore = auditStore
   const signaling = wantSignaling ? createSignalingServer({ compression: wsCompression }) : null
   const enrollEvents = enroll ? createEnrollEvents(enroll, { compression: wsCompression }) : null
 
@@ -459,6 +481,9 @@ export async function startStack(opts: StackOptions = {}) {
   })
   log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling, wsCompression })
 
+  // 监听起来后再订阅审计日志，避免监听失败时遗留监听器
+  let detachAudit: (() => void) | null = auditStore?.attach() ?? null
+
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
 
@@ -487,6 +512,9 @@ export async function startStack(opts: StackOptions = {}) {
     })
     signaling?.close()
     enrollEvents?.close()
+    detachAudit?.()
+    detachAudit = null
+    auditStore?.close()
     enroll?.close()
     forms?.close()
     await Promise.all([stopped, collab?.destroy()])
@@ -500,6 +528,7 @@ export async function startStack(opts: StackOptions = {}) {
     signaling,
     enroll,
     forms,
+    audit: auditStore,
     enrollEvents,
     urls,
     wsUrls: {

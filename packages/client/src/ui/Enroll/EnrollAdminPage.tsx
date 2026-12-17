@@ -16,6 +16,8 @@ import {
   exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollClose, scheduleEnrollStart,
   setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse,
 } from '../../api/enroll.ts'
+import { fetchEnrollAudit } from '../../api/audit.ts'
+import { AuditPanel } from '../AuditPanel.tsx'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
@@ -1349,6 +1351,19 @@ function AdminConsole({ systemId }: { systemId: string }) {
             </p>
           )}
         </section>
+
+        <AuditPanel
+          title="操作审计"
+          description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
+          className="lobby-card"
+          kindFilter={false}
+          load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
+          onAuthError={(message) => {
+            setLoadError(message)
+            setLoadErrorAuth(true)
+          }}
+          emptyText="暂无该选课系统的操作审计记录。"
+        />
 
         {notice && (
           <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>

@@ -77,6 +77,11 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
   压实触发：记录数 ≥500、体积 ≥1MiB、空闲 30 秒、周期 5 分钟、服务关闭或删除系统后尽力执行；先原子写快照再删除 WAL，压实失败保留 WAL 可恢复。
 - `enroll.identity-keyring.json`：选课身份 token 签名密钥环（`{version:1, checksum, activeKid, keys:[{kid,secret,createdAt}]}`，权限 `0600`）；
   首次签发 token 前才创建，支持多密钥轮换与旧 token 到期前校验，不含学号、显示名、token 或系统短码。备份数据目录时需一并保留。
+- `audit.jsonl`：操作审计持久化文件（NDJSON，每行一条脱敏事件 `{seq,ts,level,event,kind,fields}`，权限 `0600`，同步追加 + fsync）；
+  捕获 `app.audit` scope 的事件（创建者/管理端配置变更、开始/关闭/定时、课程增删改、导出、删除、限流等），不含学号/名单/口令/令牌/请求正文。
+  内存默认保留最近 2000 条（可配置，硬上限 10000）；追加达到 2000×2 条或文件达到 2 MiB 时原子压实为最近条目；
+  重启时跳过损坏/残缺行（不阻止启动）、修复非单调 `seq` 并压实。写入/压实失败只告警一次并降级为内存记录，不影响业务。
+  `COLANWRITE_DATA_DIR` 随数据目录一起备份；可用 `StackOptions.auditFile`（`null` 仅内存）、`auditMaxEntries`、`auditMaxFileBytes`、`auditCompactAfterEntries` 调整。
 - `forms.json`（v2）：收集表标题、列定义（服务端分配的 `c1…`）、已开放分片数、生命周期状态 `status`（`open`/`closed`/`archived`，旧记录默认 `open`）、
   截止时间 `deadlineAt`（毫秒时间戳或 `null`，旧记录默认 `null`）与 `ownerHash`（创建者凭证摘要）；新写入文件带 SHA-256 校验和 `checksum`
   （旧文件缺少该字段仍兼容读取，校验不匹配会拒绝启动并保留原文件）
@@ -218,6 +223,13 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
   （`id/title/createdAt/updatedAt/shardCount/columnCount/hasOwner/diskBytes`）、选课系统摘要 `enrollSystems`
   （`id/title/createdAt/updatedAt/stateVersion/courseCount/enrolledCount/hasOwner`）、`stats`（含 `collectForms`/`enrollSystems`）
   与 `runtime`。列表绝不返回 `ownerHash`、`ownerToken`、填写行内容或学生名册。
+- 操作审计视图：`/admin` 的「操作审计」区块调用 `GET /api/admin/audit`（Bearer 管理令牌，沿用管理入口来源限制与失败冷却），
+  `/enroll/admin` 当前系统的「操作审计」区块调用 `GET /api/enroll/systems/:id/audit`（Bearer 创建者凭证，强制限定当前系统并隐藏 `ip`）。
+  两者返回 `{entries,nextBeforeSeq,total}`：`entries` 按 `seq` 倒序（最新在前），每条 `{seq,ts,level,event,kind,fields}`；
+  支持 `kind`（`room|collect|enroll|system`）、`system`/`form`/`room` 短码、`event` 精确事件名、`level`（`info|warn|error`）、
+  `beforeSeq`（别名 `cursor`，排他游标，`seq < beforeSeq`）与 `limit`（默认 100，上限 200）；非法参数 400，审计未启用 404。
+  客户端只做首次加载与手动刷新（无自动轮询），支持本地按类型/关键字筛选；管理端视图保留 IP 供排障，创建者视图不含其他系统/全局事件与 IP。
+  记录字段在日志脱敏基础上二次过滤：口令/令牌/密钥、学号/姓名/名单/身份凭证与请求/响应正文一律替换为 `[redacted]` 或不记录。
 - 删除路由：`DELETE /api/admin/rooms/<短码>`（已有）、`DELETE /api/admin/collect-forms/<短码>`、
   `DELETE /api/admin/enroll-systems/<短码>`；创建者删除自己的选课系统用 `POST /api/enroll/systems/<短码>/delete`
   （Bearer 创建者凭证）。管理删除不可恢复。
@@ -292,7 +304,7 @@ LOG_MAX_BYTES=5242880 LOG_MAX_FILES=3 npm run dev:full   # 5 MiB 轮转、保留
 
 主要 scope：
 
-- `app.audit`：建房、关房、改名、删除（actor=owner/admin）
+- `app.audit`：建房、关房、改名、删除、选课/收集表配置与生命周期、课程/导出/删除等（actor=owner/admin）；同时持久化到 `audit.jsonl`，可在 `/admin` 与 `/enroll/admin` 的「操作审计」区块查询
 - `app.auth`：鉴权通过、口令错误、房间关闭/不存在、限流封禁
 - `app.api` / `app.http`：管理令牌失败、凭证失败、非法请求、静态资源异常
 - `app.signaling` / `app.discovery` / `app.store`：连接、心跳、UDP 通告、存储重试

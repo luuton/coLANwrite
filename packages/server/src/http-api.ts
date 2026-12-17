@@ -18,6 +18,7 @@ import {
 import { EnrollNotFoundError, EnrollPersistenceError, type EnrollService } from './enroll.ts'
 import { CollectPersistenceError, type CollectService } from './forms.ts'
 import { RoomPersistenceError } from './room-store.ts'
+import { parseAuditQueryParams } from './audit-store.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
 
@@ -434,6 +435,18 @@ async function handleRoomApi(
     })
     json(res, 401, { error: '需要管理令牌（Authorization: Bearer <token>）' })
     return false
+  }
+
+  // 管理端操作审计查询：复用管理令牌/网络来源限制；返回最新在前的持久化审计记录
+  if (pathname === '/api/admin/audit' && req.method === 'GET') {
+    if (!requireAdmin()) return true
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const parsed = parseAuditQueryParams(url.searchParams)
+    if (!parsed.ok) { json(res, 400, { error: parsed.error }); return true }
+    const auditStore = featureContext.auditStore
+    if (!auditStore) { json(res, 404, { error: '操作审计未启用' }); return true }
+    json(res, 200, auditStore.query(parsed.query))
+    return true
   }
 
   // 管理端删除收集表：清理全部已登记分片文档与填写数据

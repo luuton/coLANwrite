@@ -21,6 +21,7 @@ import {
 } from './forms.ts'
 import { createFeatureGuards, type FeatureAction, type FeatureGuards } from './rateLimit.ts'
 import { OwnerTransferLimitError, OwnerTransferStore } from './ownerTransfer.ts'
+import { hideAuditFields, parseAuditQueryParams, type AuditQuery, type AuditStore } from './audit-store.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
 import { streamCollectWorkbook, streamEnrollWorkbook, type StreamingExportWorkbook } from './excel-export.ts'
@@ -49,6 +50,8 @@ export interface FeatureApiContext {
   ownerTransfers: OwnerTransferStore
   /** 由 stack 注入：物理移除分片中的墓碑行（未连接协同层时不可用） */
   compactRows?: (documentName: string) => Promise<{ removed: number; remaining: number }>
+  /** 由 stack 注入：持久化操作审计存储（未启用时为 null/undefined） */
+  auditStore?: AuditStore | null
 }
 
 /** 每个服务栈可注入自己的防护/转移码存储；直接调用处理函数时退化为模块级默认值 */
@@ -350,6 +353,28 @@ export async function handleEnrollApi(
     const systemId = decodeShortCode(match[1]!)
     if (!systemId) { json(res, 400, { error: '短码格式不正确' }); return true }
     const tail = match[2] ?? ''
+
+    if (tail === 'audit' && req.method === 'GET') {
+      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const auditStore = context.auditStore
+      if (!auditStore) { json(res, 404, { error: '操作审计未启用' }); return true }
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const parsed = parseAuditQueryParams(url.searchParams)
+      if (!parsed.ok) { json(res, 400, { error: parsed.error }); return true }
+      // 创建者只能查看当前系统的事件：忽略 system/form/room/kind 等过滤，强制 system=systemId。
+      // 同时从响应中隐藏 ip，避免暴露管理员或其他用户的网络来源；保留 actor/event/ts/course 等关键字段。
+      const ownerQuery: AuditQuery = { limit: parsed.query.limit, system: systemId }
+      if (parsed.query.beforeSeq !== undefined) ownerQuery.beforeSeq = parsed.query.beforeSeq
+      if (parsed.query.event !== undefined) ownerQuery.event = parsed.query.event
+      if (parsed.query.level !== undefined) ownerQuery.level = parsed.query.level
+      const result = auditStore.query(ownerQuery)
+      json(res, 200, {
+        entries: hideAuditFields(result.entries, ['ip']),
+        nextBeforeSeq: result.nextBeforeSeq,
+        total: result.total,
+      })
+      return true
+    }
 
     if (tail === 'public' && req.method === 'GET') {
       if (!service.hasSystem(systemId)) { json(res, 404, { error: '选课系统不存在' }); return true }
