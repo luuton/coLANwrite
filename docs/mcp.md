@@ -130,6 +130,7 @@ Windows 将 `command` 改为指向 `start-mcp.cmd` 的绝对路径（如 `"<仓�
 | `enroll_admin_get` | 创建者读取完整管理状态（含名单与规则） |
 | `enroll_start` / `enroll_close` | 创建者手动开始/关闭选课 |
 | `enroll_schedule_start` | 创建者设置或取消定时开始（`startAt: 毫秒时间戳 \| null`） |
+| `enroll_schedule_close` | 创建者设置或取消定时结束（`closeAt: 毫秒时间戳 \| null`）；到期由服务端自动关闭，设置前须为未开始/进行中且晚于当前时间 |
 | `enroll_configure_student_id` | 创建者配置学生标识正则与提示（整串匹配、安全子集校验，可选 `hint`） |
 | `enroll_add_course` / `enroll_update_course` / `enroll_remove_course` | 创建者管理课程与容量 |
 | `enroll_identify` | 调用身份识别接口并返回短期 `identityToken`；非生产使用占位实现，`NODE_ENV=production` 默认 fail-closed 返回 503 `UNAVAILABLE`，仅显式 `COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1` 或接入真实 verifier 时可用 |
@@ -187,7 +188,7 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 | 提示词 | 可选参数 | 用途 |
 | --- | --- | --- |
 | `collect_workflow` | `code`、`title` | 收集表创建、提交、分片、汇总与导出流程 |
-| `enroll_workflow` | `code`、`title` | 选课系统配置、课程容量、开始/关闭、识别与选课流程 |
+| `enroll_workflow` | `code`、`title` | 选课系统配置、课程容量、开始/定时关闭、识别与选课流程 |
 | `export_excel_workflow` | `kind`（`collect`/`enroll`）、`code`、`savePath` | Excel/CSV 导出与 `includeSummary` 摘要预览流程（提示词说明可显式传 `format: "csv"`） |
 | `admin_cleanup_workflow` | `code` | 管理员核查并清理资源前的确认流程 |
 

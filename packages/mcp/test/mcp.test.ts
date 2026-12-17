@@ -136,7 +136,7 @@ test('MCP JSON-RPC：初始化、通知、ping、工具清单与协议错误', a
   assert.equal(names.length >= 30, true)
   for (const expected of [
     'server_info', 'join_resolve', 'owned_resources', 'admin_overview', 'room_create', 'collect_create', 'collect_export_excel',
-    'enroll_create', 'enroll_configure_student_id', 'enroll_enroll', 'enroll_export_excel',
+    'enroll_create', 'enroll_schedule_close', 'enroll_configure_student_id', 'enroll_enroll', 'enroll_export_excel',
   ]) {
     assert.equal(names.includes(expected), true, `缺少工具 ${expected}`)
   }
@@ -362,6 +362,12 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   assert.equal(scheduled.system.startAt, scheduledAt)
   const unscheduled = await ok('enroll_schedule_start', { id: systemId, startAt: null })
   assert.equal(unscheduled.system.startAt, null)
+  const scheduledCloseAt = Date.now() + 120_000
+  const scheduledClose = await ok('enroll_schedule_close', { id: systemId, closeAt: scheduledCloseAt })
+  assert.equal(scheduledClose.system.closeAt, scheduledCloseAt)
+  const unscheduledClose = await ok('enroll_schedule_close', { id: systemId, closeAt: null })
+  assert.equal(unscheduledClose.system.closeAt, null)
+  await isErrorWith('enroll_schedule_close', { id: systemId, closeAt: 'soon' }, /closeAt/)
 
   await isErrorWith('enroll_configure_student_id', { id: systemId, pattern: '(a+)+' }, /400|嵌套/)
   const configured = await ok('enroll_configure_student_id', {

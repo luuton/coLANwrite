@@ -71,7 +71,7 @@ const HELP_WORKFLOWS = `# coLANwrite 本地 MCP 工作流
 
 ## 3. 选课系统
 \`enroll_create\` → \`enroll_configure_student_id\` → 课程 CRUD →
-\`enroll_schedule_start\` / \`enroll_start\` / \`enroll_close\` →
+\`enroll_schedule_start\` / \`enroll_schedule_close\` / \`enroll_start\` / \`enroll_close\` →
 学生端 \`enroll_identify\` + \`enroll_enroll\` / \`enroll_drop\`（重试复用同一 nonce）→
 \`enroll_export_excel\`（可选 \`includeSummary: true\` 只返回课程/已选计数，不含名单或学号；也可传 \`format: "csv"\` 导出单表扁平名单 CSV）。
 

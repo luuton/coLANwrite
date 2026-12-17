@@ -881,6 +881,33 @@ export const TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'enroll_schedule_close',
+    description: '创建者设置或取消定时结束时间（未开始/进行中可用）；closeAt 为正毫秒时间戳，null 表示取消；到期由服务端自动关闭选课。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        closeAt: { anyOf: [{ type: 'number' }, { type: 'null' }], description: '毫秒时间戳或 null（传 null 取消定时结束）' },
+        ownerToken: ownerTokenProp,
+      },
+      required: ['id', 'closeAt'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      const id = readString(args, 'id', true)!
+      if (!('closeAt' in args)) throw new ToolError('缺少参数 closeAt')
+      const raw = args['closeAt']
+      if (raw !== null && (typeof raw !== 'number' || !Number.isFinite(raw))) {
+        throw new ToolError('参数 closeAt 必须是毫秒时间戳数字或 null')
+      }
+      const ownerToken = resolveOwnerToken(ctx, 'enroll', id, args)
+      return requestJson(ctx.config, 'POST', `/api/enroll/systems/${encode(id)}/schedule-close`, {
+        ...bearer(ownerToken),
+        body: JSON.stringify({ closeAt: raw }),
+      })
+    },
+  },
+  {
     name: 'enroll_configure_student_id',
     description: '创建者可视化配置学生标识正则与提示；正则为整串匹配，最多 120 字符，拒绝危险嵌套量词。',
     inputSchema: {

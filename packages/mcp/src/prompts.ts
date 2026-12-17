@@ -142,7 +142,7 @@ export function getPrompt(name: string, rawArgs: unknown): { description: string
         '1. 调用 owned_resources 或 join_resolve 确认选课系统短码与当前阶段；owned_resources 不会返回令牌。',
         '2. 用 enroll_configure_student_id 配置学生标识正则与提示（整串匹配、安全子集，避免危险嵌套量词）。',
         '3. 用 enroll_add_course / enroll_update_course / enroll_remove_course 维护课程与容量。',
-        '4. 生命周期：enroll_schedule_start 设置定时开始，enroll_start 立即开始，enroll_close 结束；结束后学生仍可查看个人结果。',
+        '4. 生命周期：enroll_schedule_start 设置/取消定时开始，enroll_schedule_close 设置/取消定时自动结束（closeAt），enroll_start 立即开始，enroll_close 结束；结束后学生仍可查看个人结果。',
         '5. 学生端先 enroll_identify 换取短期 identityToken，再用 enroll_enroll / enroll_drop；重试必须复用同一 nonce。',
         '6. 创建者导出选课结果用 enroll_export_excel；可传 includeSummary:true 获取课程与已选人数计数，不返回名单/学号。',
         '安全边界：enroll_admin_get 与导出均含敏感名单，只允许创建者调用；不要泄露 ownerToken、identityToken 或学生身份信息。删除系统（enroll_delete）前必须确认。',
