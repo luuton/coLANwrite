@@ -13,6 +13,7 @@ import { useUserName } from '../../hooks/useUserName.ts'
 import { clientLog } from '../../log.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
+import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { CollectFillPage } from './CollectFillPage.tsx'
 import { CollectWorkspace } from './CollectWorkspace.tsx'
 import { FormBuilder } from './FormBuilder.tsx'
@@ -81,8 +82,13 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   const [joinCode, setJoinCode] = useState('')
   const [joinError, setJoinError] = useState<string | null>(null)
   const [owned, setOwned] = useState(() => loadOwnedFeatures('collect'))
+  const [ownedQuery, setOwnedQuery] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
+  const visibleOwned = trimmedOwnedQuery
+    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
+    : owned
 
   const handleJoin = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -130,7 +136,8 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
       </header>
 
       <p className="collect-mode-note is-private">
-        管理权限只保存在当前浏览器；换浏览器或清除浏览器数据后将无法进入管理页面，但填写链接仍可正常使用。
+        管理权限只保存在当前浏览器，没有账号体系或后门找回；换浏览器或清除浏览器数据前，
+        请在原设备的收集表工作区生成一次性转移码，并在下方使用转移码导入。填写链接仍可正常使用。
       </p>
 
       <div className="collect-landing-grid">
@@ -153,6 +160,12 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
             在当前浏览器创建过该表时进入管理页面；否则显示填写表单。
           </p>
 
+          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
+          <OwnerTransferRedeemForm
+            idPrefix="collect-landing"
+            note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
+          />
+
           <div className="lobby-divider"><span>我创建的收集表</span></div>
           <div className="collect-list-head">
             <span>创建记录</span>
@@ -160,11 +173,29 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
               刷新
             </button>
           </div>
+          {owned.length > 0 && (
+            <div className="collect-join-row enroll-owned-search">
+              <input
+                className="input room-input"
+                value={ownedQuery}
+                onChange={(event) => setOwnedQuery(event.target.value)}
+                placeholder="按短码或标题筛选我创建的收集表"
+                aria-label="按短码或标题筛选我创建的收集表"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {ownedQuery.trim() && (
+                <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')}>清除</button>
+              )}
+            </div>
+          )}
           {owned.length === 0 ? (
             <p className="collect-muted">当前浏览器还没有你创建的收集表；在右侧创建一个即可开始收集。</p>
+          ) : visibleOwned.length === 0 ? (
+            <p className="collect-muted">没有匹配的收集表。</p>
           ) : (
             <ul className="collect-form-list">
-              {owned.map((item) => (
+              {visibleOwned.map((item) => (
                 <li key={item.id}>
                   <button type="button" className="collect-form-item" onClick={() => onOpen(item.id)}>
                     <span className="collect-form-item-title">{item.title}</span>
@@ -298,6 +329,13 @@ export function CollectPage() {
   if (ownerForm && ownerToken) {
     return (
       <div className="collect-page collect-page-workspace">
+        <OwnerTransferGenerator
+          kind="collect"
+          id={ownerForm.id}
+          ownerToken={ownerToken}
+          compact
+          buttonLabel="生成转移码"
+        />
         <CollectWorkspace
           key={ownerForm.id}
           form={ownerForm}

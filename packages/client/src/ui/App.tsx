@@ -230,6 +230,9 @@ export function App() {
           onEnterRoom={enterRoom}
           initialObserveOnly={observeOnly}
           mode={mode}
+          onModeChange={changeMode}
+          serverDisabled={!canUseServerMode}
+          serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连"
           invite={target}
           onCancelInvite={leaveRoom}
         />

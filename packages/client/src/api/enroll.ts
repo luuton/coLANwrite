@@ -198,6 +198,19 @@ export async function scheduleEnrollStart(
   return data.system
 }
 
+/** 创建者设置定时自动结束时间（毫秒时间戳）；closeAt=null 取消定时结束 */
+export async function scheduleEnrollClose(
+  systemId: string,
+  ownerToken: string,
+  closeAt: number | null,
+): Promise<EnrollSystem> {
+  const data = await requestJson<{ system: EnrollSystem }>(
+    `/api/enroll/systems/${encodeId(systemId)}/schedule-close`,
+    ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ closeAt }) }),
+  )
+  return data.system
+}
+
 /** 创建者删除整个选课系统；成功后服务端课程、名单、名额与身份 token 均失效 */
 export async function deleteEnrollSystem(systemId: string, ownerToken: string): Promise<void> {
   await requestJson<{ ok: true; id: string }>(
@@ -206,11 +219,11 @@ export async function deleteEnrollSystem(systemId: string, ownerToken: string): 
   )
 }
 
-/** 创建者配置学生标识正则校验与提示文字（正则按整串匹配） */
+/** 创建者配置学生标识正则校验、提示文字与可选允许名单（正则按整串匹配） */
 export async function setEnrollStudentIdRule(
   systemId: string,
   ownerToken: string,
-  input: { pattern: string; hint?: string },
+  input: { pattern: string; hint?: string; allowedStudentIds?: string[] | null },
 ): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/identity-config`,
@@ -251,6 +264,19 @@ export function exportEnrollExcel(
 ): Promise<Blob> {
   return requestBlob(
     `/api/enroll/systems/${encodeId(systemId)}/export.xlsx`,
+    { headers: { Authorization: `Bearer ${ownerToken}` } },
+    signal,
+  )
+}
+
+/** 创建者导出选课结果（单表扁平 .csv 名单，非 xlsx） */
+export function exportEnrollCsv(
+  systemId: string,
+  ownerToken: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return requestBlob(
+    `/api/enroll/systems/${encodeId(systemId)}/export.csv`,
     { headers: { Authorization: `Bearer ${ownerToken}` } },
     signal,
   )

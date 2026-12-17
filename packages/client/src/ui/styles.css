@@ -3480,12 +3480,15 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   font-weight: 600;
   color: var(--text-muted);
 }
-.enroll-rule-form input {
+.enroll-rule-form input,
+.enroll-rule-form textarea {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
 }
-.enroll-rule-code { font-family: var(--font-mono); font-size: 0.8rem; }
+.enroll-rule-code,
+.enroll-rule-allowlist { font-family: var(--font-mono); font-size: 0.8rem; }
+.enroll-rule-allowlist-field { grid-column: 1 / -1; }
 .enroll-rule-status { margin: 0; font-size: 0.75rem; }
 .enroll-rule-status.is-ok { color: var(--text-faint); }
 .enroll-rule-status.is-error { color: var(--danger, #b42318); }
@@ -3838,4 +3841,79 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   .sheet-toolbar { gap: 4px; }
   .sheet-selection { flex-basis: 100%; margin-left: 0; }
   .sheet-grid-scroll { height: min(54vh, 460px); min-height: 200px; }
+}
+
+/* ========== 管理筛选 / 选课倒计时 / 移动端细节 ========== */
+.admin-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.admin-search label {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.admin-search .room-input {
+  flex: 1 1 220px;
+  width: auto;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.enroll-owned-search {
+  margin-bottom: 6px;
+}
+
+.enroll-countdown {
+  margin-top: 4px !important;
+  color: #92400e;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (padding: max(0px)) {
+  .app-shell {
+    padding-left: max(13px, env(safe-area-inset-left));
+    padding-right: max(13px, env(safe-area-inset-right));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (max-width: 640px) {
+  .lobby-card input,
+  .enroll-identity input,
+  .collect-join-row input,
+  .admin-search input {
+    font-size: 1rem;
+  }
+
+  .enroll-identify-fields {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .enroll-identify-fields label { margin-top: 4px; }
+  .enroll-identify-fields button {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 4px;
+  }
+  .enroll-courses { gap: 10px; }
+  .enroll-card {
+    padding: 12px 13px;
+    gap: 8px;
+  }
+  .enroll-card-head { gap: 6px; }
+  .enroll-metrics { gap: 6px 12px; font-size: 0.75rem; }
+  .enroll-card-actions { gap: 6px; }
+  .enroll-card-actions .btn-primary,
+  .enroll-card-actions .btn-secondary {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+  }
+  .enroll-phase-banner { flex-wrap: wrap; }
 }

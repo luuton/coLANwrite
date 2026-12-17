@@ -11,6 +11,18 @@ import { isValidShortCode } from './protocol.ts'
 export const COLLECT_COLUMN_TYPES = ['text', 'number', 'select', 'time'] as const
 export type CollectColumnType = (typeof COLLECT_COLUMN_TYPES)[number]
 
+export const COLLECT_FORM_STATUSES = ['open', 'closed', 'archived'] as const
+export type CollectFormStatus = (typeof COLLECT_FORM_STATUSES)[number]
+
+/** 单张收集表最多容纳的有效填写行数（所有分片合计，防止无限堆积） */
+export const COLLECT_DEFAULT_MAX_TOTAL_ROWS = 20000
+/** 合法毫秒时间戳上限（与 Date 支持范围一致） */
+export const COLLECT_MAX_DEADLINE_MS = 8_640_000_000_000_000
+
+export const COLLECT_CLIENT_TOKEN_MIN_LENGTH = 8
+export const COLLECT_CLIENT_TOKEN_MAX_LENGTH = 64
+const COLLECT_CLIENT_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/
+
 export interface CollectColumnDraft {
   label: string
   type: CollectColumnType
@@ -31,13 +43,19 @@ export interface CollectForm {
   updatedAt: number
   /** 当前已开放的分片数量（至少 1） */
   shardCount: number
+  /** 生命周期状态；旧版持久化记录缺省视为 open */
+  status: CollectFormStatus
+  /** 截止时间（毫秒时间戳）；null 表示不设截止时间 */
+  deadlineAt: number | null
 }
 
-/** 填写者可见的最小表单定义：只有标题和列结构，不含行、汇总、分片数、创建者信息 */
+/** 填写者可见的最小表单定义：不含行、汇总、分片数、创建者信息；包含状态与截止时间便于渲染不可填写提示 */
 export interface CollectPublicForm {
   id: string
   title: string
   columns: CollectColumn[]
+  status: CollectFormStatus
+  deadlineAt: number | null
 }
 
 export interface CollectSubmitRequest {
@@ -45,6 +63,8 @@ export interface CollectSubmitRequest {
   answers: Record<string, string>
   /** 可选填写人显示名；不填时记为默认匿名 */
   author?: string
+  /** 可选幂等令牌：同一令牌重复提交返回首次结果，不重复写入行 */
+  clientToken?: string
 }
 
 export interface CollectSubmitResult {
@@ -138,6 +158,23 @@ export function collectColumnTypeLabel(type: CollectColumnType): string {
 
 export function isCollectColumnType(value: unknown): value is CollectColumnType {
   return typeof value === 'string' && (COLLECT_COLUMN_TYPES as readonly string[]).includes(value)
+}
+
+export function isCollectFormStatus(value: unknown): value is CollectFormStatus {
+  return typeof value === 'string' && (COLLECT_FORM_STATUSES as readonly string[]).includes(value)
+}
+
+/** 校验并规范化截止时间：null 表示不设截止；否则需为有限正毫秒时间戳（向下取整） */
+export function normalizeCollectDeadlineAt(raw: unknown): CollectValidation<number | null> {
+  if (raw === null || raw === undefined) return { ok: true, value: null }
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > COLLECT_MAX_DEADLINE_MS) {
+    return { ok: false, error: '截止时间需为空或有效的毫秒时间戳' }
+  }
+  return { ok: true, value: Math.floor(raw) }
+}
+
+export function isValidCollectClientToken(value: unknown): value is string {
+  return typeof value === 'string' && COLLECT_CLIENT_TOKEN_RE.test(value)
 }
 
 /** 第一片 3000 行（对应“500-3000 单文档”策略），追加分片 500 行 */

@@ -9,12 +9,45 @@
  *   xl/styles.xml
  *   xl/worksheets/sheetN.xml
  *
- * 这里只使用 ZIP 的 STORED（不压缩）方式，避免引入第三方依赖或压缩库差异；
- * 对选课 / 收集表这种数 MB 以内的导出足够，且服务端与测试都能稳定解析。
- * 字符串统一走 inlineStr，并转义 XML；数字写为数值单元格，便于后续在 Excel 里统计。
+ * ZIP 默认使用 STORED（方法 0，不压缩），保持浏览器端与服务端共享调用的
+ * 确定性输出；调用方可以注入 compressor（例如服务端用 Node 内置 zlib 的
+ * deflateRawSync）生成标准 DEFLATE（方法 8）条目，包体更小且不引入第三方依赖。
+ *
+ * 字符串统一走 inlineStr（转义 XML、去除非法控制字符、32767 截断），不会生成
+ * 公式单元格；数字、布尔、日期写为原生值单元格。日期支持 Excel 1900 日期序列号
+ * 与内置 number format（14 日期 / 22 日期时间），换算完全基于 UTC 时间戳，
+ * 不依赖运行环境的本地时区。流式 API（streamWorksheetXml / streamZip / streamXlsx）
+ * 按行或按块输出，不在内存中拼装整个工作表 XML 或整本工作簿。
  */
 
-export type XlsxCellValue = string | number | boolean | null | undefined
+export type XlsxNumberFormat = 'integer' | 'decimal2'
+export type XlsxDateFormat = 'date' | 'datetime'
+
+/** 语义日期单元格：value 为 Unix 毫秒时间戳（UTC 解释）或 Date，按 Excel 1900 系统写为序列号 */
+export interface XlsxDateCell {
+  readonly kind: 'date'
+  readonly value: number | Date
+  readonly format?: XlsxDateFormat
+  /** 时间戳不可转换（NaN/超范围）时写入的可读文本；省略或空串则省略单元格 */
+  readonly fallback?: string
+}
+
+/** 带简单数字格式的数值单元格：integer → numFmtId 1，decimal2 → numFmtId 2 */
+export interface XlsxNumberCell {
+  readonly kind: 'number'
+  readonly value: number
+  readonly format?: XlsxNumberFormat
+}
+
+export type XlsxCellValue =
+  | string
+  | number
+  | boolean
+  | Date
+  | XlsxDateCell
+  | XlsxNumberCell
+  | null
+  | undefined
 
 export interface XlsxSheet {
   name: string
@@ -23,15 +56,70 @@ export interface XlsxSheet {
   columnWidths?: ReadonlyArray<number>
 }
 
+export interface XlsxStylePresence {
+  /** 是否启用日期样式（numFmtId 14） */
+  date?: boolean
+  /** 是否启用日期时间样式（numFmtId 22） */
+  datetime?: boolean
+  /** 是否启用整数样式（numFmtId 1） */
+  integer?: boolean
+  /** 是否启用两位小数样式（numFmtId 2） */
+  decimal2?: boolean
+}
+
+export interface XlsxStyleTable {
+  readonly presence: Readonly<Required<XlsxStylePresence>>
+  /** 表头加粗样式编号（固定为 1） */
+  readonly headerId: number
+  readonly dateId: number | null
+  readonly dateTimeId: number | null
+  readonly integerId: number | null
+  readonly decimal2Id: number | null
+  /** 对应的 xl/styles.xml 内容 */
+  readonly xml: string
+}
+
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 export const XLSX_MAX_CELL_TEXT_LENGTH = 32767
+/** Excel 单工作表最大行数 / 列数（Office Open XML 限制） */
+export const XLSX_MAX_SHEET_ROWS = 1_048_576
+export const XLSX_MAX_SHEET_COLUMNS = 16_384
+/** 导出前提示阈值：达到后调用方可在 UI/路由提示分批导出 */
+export const XLSX_PREFLIGHT_WARN_ROWS = 10_000
+export const XLSX_PREFLIGHT_WARN_CELLS = 100_000
+export const XLSX_PREFLIGHT_WARN_BYTES = 8 * 1024 * 1024
+/** 压缩体积估算用的粗略比例（仅用于导出前提示，不是精确预测） */
+export const XLSX_ESTIMATED_DEFLATE_RATIO = 0.35
+
 const MAX_SHEET_NAME_LENGTH = 31
 const MAX_COLUMN_WIDTH = 60
 const MIN_COLUMN_WIDTH = 8
+const DEFAULT_STREAM_BATCH_CHARS = 8192
+
+const MS_PER_DAY = 86_400_000
+/** Excel 1900 日期系统：1970-01-01 对应序列号 25569（含 1900-02-29 历史闰年 bug） */
+const EXCEL_EPOCH_OFFSET_DAYS = 25569
+const EXCEL_1900_03_01_MS = Date.UTC(1900, 2, 1)
+const EXCEL_MIN_MS = Date.UTC(1900, 0, 1)
+const EXCEL_MAX_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
+
+export const XLSX_ALL_STYLE_PRESENCE: Readonly<Required<XlsxStylePresence>> = Object.freeze({
+  date: true,
+  datetime: true,
+  integer: true,
+  decimal2: true,
+})
+
+function cleanCellText(value: string): string {
+  return truncateUtf16(
+    value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, ''),
+    XLSX_MAX_CELL_TEXT_LENGTH,
+  )
+}
 
 function escapeXmlText(value: string): string {
   return value
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -62,6 +150,53 @@ export function xlsxColumnName(index: number): string {
   return out
 }
 
+/**
+ * 把 Unix 毫秒时间戳转为 Excel 1900 日期序列号（UTC 解释，与本地时区无关）。
+ * 支持 1900-01-01 至 9999-12-31（含 1900-02-29 历史闰年 bug 偏移）。
+ * NaN、非法 Date 或超范围返回 null。
+ */
+export function xlsxDateSerial(value: number | Date): number | null {
+  const ms = value instanceof Date ? value.getTime() : value
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null
+  if (ms < EXCEL_MIN_MS || ms > EXCEL_MAX_MS) return null
+  const days = Math.floor(ms / MS_PER_DAY)
+  const fraction = (ms - days * MS_PER_DAY) / MS_PER_DAY
+  let serial = days + EXCEL_EPOCH_OFFSET_DAYS + fraction
+  if (ms < EXCEL_1900_03_01_MS) serial -= 1
+  if (serial < 1) return null
+  return serial
+}
+
+function formatDateSerial(serial: number): string {
+  // 10 位小数足以表示到微秒级，同时去掉浮点噪声保证确定性输出
+  return String(Math.round(serial * 1e10) / 1e10)
+}
+
+/**
+ * 构造语义日期单元格；时间戳非法/为 null 时回退为可读文本（fallback 为空则省略）。
+ */
+export function xlsxDateCell(
+  value: number | Date | null | undefined,
+  format: XlsxDateFormat = 'datetime',
+  fallback = '',
+): XlsxCellValue {
+  if (value === null || value === undefined) return fallback === '' ? null : fallback
+  const ms = value instanceof Date ? value.getTime() : value
+  if (!Number.isFinite(ms) || xlsxDateSerial(ms) === null) {
+    return fallback === '' ? null : fallback
+  }
+  return {
+    kind: 'date',
+    value: ms,
+    format,
+    ...(fallback === '' ? {} : { fallback }),
+  }
+}
+
+export function xlsxNumberCell(value: number, format: XlsxNumberFormat = 'integer'): XlsxNumberCell {
+  return { kind: 'number', value, format }
+}
+
 function normalizeSheetName(raw: string, index: number): string {
   const name = raw.trim()
   if (!name) throw new Error(`第 ${index + 1} 个工作表缺少名称`)
@@ -74,15 +209,103 @@ function normalizeSheetName(raw: string, index: number): string {
   return name
 }
 
-function normalizeCell(value: XlsxCellValue): { kind: 'empty' | 'number' | 'boolean' | 'text'; text: string } {
+function validateSheetNames(sheets: ReadonlyArray<{ name: string }>): string[] {
+  if (!Array.isArray(sheets) || sheets.length === 0) throw new Error('至少需要一个工作表')
+  if (sheets.length > 255) throw new Error('工作表数量超过上限')
+  const seen = new Set<string>()
+  return sheets.map((sheet, index) => {
+    const name = normalizeSheetName(sheet.name, index)
+    const key = name.toLowerCase()
+    if (seen.has(key)) throw new Error(`工作表名称重复：${name}`)
+    seen.add(key)
+    return name
+  })
+}
+
+type CellStyleKey = 'date' | 'datetime' | 'integer' | 'decimal2'
+
+interface NormalizedCell {
+  kind: 'empty' | 'number' | 'boolean' | 'text' | 'date'
+  text: string
+  style?: CellStyleKey
+  /** 自动列宽估算时使用的可见宽度文本（日期用可读长度而不是序列号） */
+  displayText?: string
+}
+
+function isCellObject(value: XlsxCellValue): value is XlsxDateCell | XlsxNumberCell {
+  return typeof value === 'object' && value !== null && !(value instanceof Date)
+}
+
+function isDateCellObject(value: XlsxDateCell | XlsxNumberCell): value is XlsxDateCell {
+  return (value as { kind?: unknown }).kind === 'date'
+}
+
+function normalizeDateCell(value: number | Date, format: XlsxDateFormat, fallback: string): NormalizedCell {
+  const serial = xlsxDateSerial(value)
+  if (serial === null) {
+    const cleaned = cleanCellText(fallback)
+    return cleaned === '' ? { kind: 'empty', text: '' } : { kind: 'text', text: cleaned }
+  }
+  const dateFormat: XlsxDateFormat = format === 'date' ? 'date' : 'datetime'
+  return {
+    kind: 'date',
+    text: formatDateSerial(serial),
+    style: dateFormat,
+    displayText: dateFormat === 'date' ? '0000-00-00' : '0000-00-00 00:00:00',
+  }
+}
+
+function normalizeNumberObject(value: XlsxNumberCell): NormalizedCell {
+  if (typeof value.value !== 'number' || !Number.isFinite(value.value)) return { kind: 'empty', text: '' }
+  const style: CellStyleKey | undefined =
+    value.format === 'integer' || value.format === 'decimal2' ? value.format : undefined
+  return { kind: 'number', text: String(value.value), ...(style ? { style } : {}) }
+}
+
+function normalizeCell(value: XlsxCellValue): NormalizedCell {
   if (value === null || value === undefined) return { kind: 'empty', text: '' }
+  if (typeof value === 'string') return { kind: 'text', text: cleanCellText(value) }
   if (typeof value === 'number') {
     if (Number.isFinite(value)) return { kind: 'number', text: String(value) }
-    return { kind: 'text', text: '' }
+    return { kind: 'empty', text: '' }
   }
   if (typeof value === 'boolean') return { kind: 'boolean', text: value ? '1' : '0' }
-  const cleaned = truncateUtf16(value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''), XLSX_MAX_CELL_TEXT_LENGTH)
-  return { kind: 'text', text: cleaned }
+  if (value instanceof Date) return normalizeDateCell(value, 'datetime', '')
+  if (isCellObject(value)) {
+    if (isDateCellObject(value)) {
+      return normalizeDateCell(value.value, value.format === 'date' ? 'date' : 'datetime',
+        typeof value.fallback === 'string' ? value.fallback : '')
+    }
+    return normalizeNumberObject(value)
+  }
+  return { kind: 'empty', text: '' }
+}
+
+/** 轻量检测单元格是否会被写成带格式的语义单元格（用于决定 styles.xml 包含哪些 xf） */
+function cellStyleKey(value: XlsxCellValue): CellStyleKey | null {
+  if (value instanceof Date) return xlsxDateSerial(value) === null ? null : 'datetime'
+  if (!isCellObject(value)) return null
+  if (isDateCellObject(value)) {
+    if (xlsxDateSerial(value.value) === null) return null
+    return value.format === 'date' ? 'date' : 'datetime'
+  }
+  if (typeof value.value === 'number' && Number.isFinite(value.value)) {
+    if (value.format === 'integer' || value.format === 'decimal2') return value.format
+  }
+  return null
+}
+
+function collectStylePresence(sheets: readonly XlsxSheet[]): XlsxStylePresence {
+  const presence: XlsxStylePresence = {}
+  for (const sheet of sheets) {
+    for (const row of sheet.rows) {
+      for (const value of row) {
+        const key = cellStyleKey(value)
+        if (key) presence[key] = true
+      }
+    }
+  }
+  return presence
 }
 
 function displayWidth(text: string): number {
@@ -94,8 +317,33 @@ function displayWidth(text: string): number {
   return width
 }
 
-function buildStylesXml(): string {
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+/**
+ * 构造样式表。没有语义单元格时与旧版完全一致（仅默认 + 表头加粗 2 个 xf），
+ * 保持 `buildXlsx(sheets)` 默认输出逐字节兼容。
+ */
+export function createXlsxStyleTable(presence: XlsxStylePresence = {}): XlsxStyleTable {
+  const normalized: Required<XlsxStylePresence> = {
+    date: presence.date === true,
+    datetime: presence.datetime === true,
+    integer: presence.integer === true,
+    decimal2: presence.decimal2 === true,
+  }
+  const xfs: string[] = [
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>',
+  ]
+  const addStyle = (enabled: boolean, numFmtId: number): number | null => {
+    if (!enabled) return null
+    const id = xfs.length
+    xfs.push(`<xf numFmtId="${numFmtId}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>`)
+    return id
+  }
+  const dateId = addStyle(normalized.date, 14)
+  const dateTimeId = addStyle(normalized.datetime, 22)
+  const integerId = addStyle(normalized.integer, 1)
+  const decimal2Id = addStyle(normalized.decimal2, 2)
+
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     '<fonts count="2">' +
     '<font><sz val="11"/><name val="Calibri"/></font>' +
@@ -107,74 +355,121 @@ function buildStylesXml(): string {
     '</fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="2">' +
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    `<cellXfs count="${xfs.length}">` +
+    xfs.join('') +
     '</cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>'
+
+  return { presence: normalized, headerId: 1, dateId, dateTimeId, integerId, decimal2Id, xml }
 }
 
-function buildWorksheetXml(sheet: XlsxSheet): string {
-  const rows = sheet.rows
-  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
-  const lastRow = Math.max(1, rows.length)
-  const lastCol = Math.max(1, columnCount)
-  const dimension = `A1:${xlsxColumnName(lastCol - 1)}${lastRow}`
+export function xlsxStyleId(styles: XlsxStyleTable, style: CellStyleKey): number {
+  const id = style === 'date'
+    ? styles.dateId
+    : style === 'datetime'
+      ? styles.dateTimeId
+      : style === 'integer'
+        ? styles.integerId
+        : styles.decimal2Id
+  if (id === null) throw new Error(`工作表使用了未在样式表中启用的样式：${style}`)
+  return id
+}
 
+function buildRowXml(row: ReadonlyArray<XlsxCellValue>, rowIndex: number, styles: XlsxStyleTable): string {
+  const cells: string[] = []
+  for (let c = 0; c < row.length; c++) {
+    const cell = normalizeCell(row[c])
+    if (cell.kind === 'empty') continue
+    const ref = `${xlsxColumnName(c)}${rowIndex + 1}`
+    const styleId = rowIndex === 0 ? styles.headerId : cell.style ? xlsxStyleId(styles, cell.style) : 0
+    const style = styleId > 0 ? ` s="${styleId}"` : ''
+    if (cell.kind === 'number' || cell.kind === 'date') {
+      cells.push(`<c r="${ref}"${style}><v>${cell.text}</v></c>`)
+    } else if (cell.kind === 'boolean') {
+      cells.push(`<c r="${ref}"${style} t="b"><v>${cell.text}</v></c>`)
+    } else {
+      cells.push(`<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${escapeXmlText(cell.text)}</t></is></c>`)
+    }
+  }
+  return `<row r="${rowIndex + 1}">${cells.join('')}</row>`
+}
+
+function clampExplicitWidth(explicit: number): number {
+  return Math.min(MAX_COLUMN_WIDTH * 2, Math.max(MIN_COLUMN_WIDTH, explicit))
+}
+
+function resolveColumnWidths(
+  rows: ReadonlyArray<ReadonlyArray<XlsxCellValue>> | null,
+  columnCount: number,
+  explicitWidths?: ReadonlyArray<number>,
+): number[] {
   const widths: number[] = []
   for (let col = 0; col < columnCount; col++) {
-    const explicit = sheet.columnWidths?.[col]
+    const explicit = explicitWidths?.[col]
     if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) {
-      widths.push(Math.min(MAX_COLUMN_WIDTH * 2, Math.max(MIN_COLUMN_WIDTH, explicit)))
+      widths.push(clampExplicitWidth(explicit))
+      continue
+    }
+    if (rows === null) {
+      widths.push(MIN_COLUMN_WIDTH)
       continue
     }
     let max = 0
     for (const row of rows) {
       const cell = normalizeCell(row[col])
       if (cell.kind === 'empty') continue
-      max = Math.max(max, displayWidth(cell.text))
+      max = Math.max(max, displayWidth(cell.displayText ?? cell.text))
     }
     widths.push(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, max + 2)))
   }
+  return widths
+}
 
+function buildWorksheetPrefix(widths: readonly number[], rowCount: number): string {
+  const lastRow = Math.max(1, rowCount)
+  const lastCol = Math.max(1, widths.length)
+  const dimension = `A1:${xlsxColumnName(lastCol - 1)}${lastRow}`
   const colsXml = widths.length > 0
     ? '<cols>' + widths.map((width, index) =>
         `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join('') + '</cols>'
     : ''
-
-  const dataRows: string[] = []
-  for (let r = 0; r < rows.length; r++) {
-    const row = rows[r]!
-    const cells: string[] = []
-    for (let c = 0; c < row.length; c++) {
-      const cell = normalizeCell(row[c])
-      if (cell.kind === 'empty') continue
-      const ref = `${xlsxColumnName(c)}${r + 1}`
-      const style = r === 0 ? ' s="1"' : ''
-      if (cell.kind === 'number') {
-        cells.push(`<c r="${ref}"${style}><v>${cell.text}</v></c>`)
-      } else if (cell.kind === 'boolean') {
-        cells.push(`<c r="${ref}"${style} t="b"><v>${cell.text}</v></c>`)
-      } else {
-        cells.push(`<c r="${ref}"${style} t="inlineStr"><is><t xml:space="preserve">${escapeXmlText(cell.text)}</t></is></c>`)
-      }
-    }
-    dataRows.push(`<row r="${r + 1}">${cells.join('')}</row>`)
-  }
-
-  const freeze = rows.length > 1
+  const freeze = rowCount > 1
     ? '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
     : '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'
-
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     `<dimension ref="${dimension}"/>` +
     freeze +
     '<sheetFormatPr defaultRowHeight="15"/>' +
     colsXml +
-    `<sheetData>${dataRows.join('')}</sheetData>` +
-    '</worksheet>'
+    '<sheetData>'
+}
+
+function validateSheetDimensions(rowCount: number, columnCount: number, sheetName: string): void {
+  if (rowCount > XLSX_MAX_SHEET_ROWS) {
+    throw new Error(`工作表「${sheetName}」有 ${rowCount} 行，超过 Excel 上限 ${XLSX_MAX_SHEET_ROWS} 行`)
+  }
+  if (columnCount > XLSX_MAX_SHEET_COLUMNS) {
+    throw new Error(`工作表「${sheetName}」有 ${columnCount} 列，超过 Excel 上限 ${XLSX_MAX_SHEET_COLUMNS} 列`)
+  }
+}
+
+function buildWorksheetXml(sheet: XlsxSheet, styles: XlsxStyleTable): string {
+  const rows = sheet.rows
+  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
+  validateSheetDimensions(rows.length, columnCount, sheet.name)
+  const widths = resolveColumnWidths(rows, columnCount, sheet.columnWidths)
+  const widthFix = widths.length === 0 && columnCount > 0 ? [] : widths
+
+  const dataRows: string[] = []
+  for (let r = 0; r < rows.length; r++) {
+    dataRows.push(buildRowXml(rows[r]!, r, styles))
+  }
+
+  return buildWorksheetPrefix(widthFix, rows.length) +
+    dataRows.join('') +
+    '</sheetData></worksheet>'
 }
 
 function buildContentTypesXml(sheetCount: number): string {
@@ -231,30 +526,65 @@ const CRC_TABLE = (() => {
   return table
 })()
 
-export function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff
-  for (let i = 0; i < bytes.length; i++) {
-    crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8)
-  }
-  return (crc ^ 0xffffffff) >>> 0
+interface Crc32State {
+  update(bytes: Uint8Array): void
+  digest(): number
 }
 
-interface ZipEntryInput {
+function createCrc32State(): Crc32State {
+  let crc = 0xffffffff
+  return {
+    update(bytes: Uint8Array): void {
+      for (let i = 0; i < bytes.length; i++) {
+        crc = CRC_TABLE[(crc ^ bytes[i]!) & 0xff]! ^ (crc >>> 8)
+      }
+    },
+    digest(): number {
+      return (crc ^ 0xffffffff) >>> 0
+    },
+  }
+}
+
+export function crc32(bytes: Uint8Array): number {
+  const state = createCrc32State()
+  state.update(bytes)
+  return state.digest()
+}
+
+export interface ZipEntryInput {
   name: string
   data: Uint8Array
 }
 
-/** 生成 ZIP（STORED，不压缩）；文件名必须为 ASCII，Excel 内部路径均满足 */
-export function buildStoredZip(entries: readonly ZipEntryInput[]): Uint8Array {
+/** 注入式压缩器：返回压缩后的 DEFLATE 原始流（method 8），返回 null 则保持 STORED */
+export type ZipCompressor = (data: Uint8Array) => Uint8Array | null
+
+export interface ZipBuildOptions {
+  compress?: ZipCompressor
+}
+
+const DOS_TIME = 0
+// 固定 DOS 1980-01-01 00:00:00，输出可复现
+const DOS_DATE = (0 << 9) | (1 << 5) | 1
+const ZIP_VERSION_NEEDED = 20
+const ZIP_FLAG_DATA_DESCRIPTOR = 0x0008
+const ZIP_SIG_LOCAL = 0x04034b50
+const ZIP_SIG_CENTRAL = 0x02014b50
+const ZIP_SIG_EOCD = 0x06054b50
+const ZIP_SIG_DATA_DESCRIPTOR = 0x08074b50
+
+/**
+ * 生成 ZIP（默认 STORED；提供 options.compress 时对返回非 null 的条目写 DEFLATE method 8）。
+ * 文件名必须为 ASCII，Excel 内部路径均满足；固定时间戳使相同输入产生确定性字节。
+ * 压缩条目仍写入未压缩数据的 CRC32、各自的压缩/未压缩大小与 version needed 20。
+ */
+export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBuildOptions = {}): Uint8Array {
   if (entries.length === 0) throw new Error('ZIP 至少需要一个文件')
   if (entries.length > 65535) throw new Error('ZIP 文件数量超过上限')
   const encoder = new TextEncoder()
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
   let offset = 0
-  // 固定时间戳，输出可复现，便于测试与缓存比较（DOS 1980-01-01 00:00:00）
-  const dosTime = 0
-  const dosDate = (0 << 9) | (1 << 5) | 1
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
@@ -262,33 +592,45 @@ export function buildStoredZip(entries: readonly ZipEntryInput[]): Uint8Array {
     if (entry.data.length > 0xffffffff) throw new Error('ZIP 单个文件过大')
     const crc = crc32(entry.data)
 
+    let method = 0
+    let payload = entry.data
+    if (options.compress) {
+      const compressed = options.compress(entry.data)
+      if (compressed !== null) {
+        if (!(compressed instanceof Uint8Array)) throw new Error('ZIP 压缩器必须返回 Uint8Array 或 null')
+        if (compressed.length > 0xffffffff) throw new Error('ZIP 压缩后单个文件过大')
+        method = 8
+        payload = compressed
+      }
+    }
+
     const local = new Uint8Array(30 + nameBytes.length)
     const lv = new DataView(local.buffer)
-    lv.setUint32(0, 0x04034b50, true)
-    lv.setUint16(4, 20, true)
+    lv.setUint32(0, ZIP_SIG_LOCAL, true)
+    lv.setUint16(4, ZIP_VERSION_NEEDED, true)
     lv.setUint16(6, 0, true)
-    lv.setUint16(8, 0, true)
-    lv.setUint16(10, dosTime, true)
-    lv.setUint16(12, dosDate, true)
+    lv.setUint16(8, method, true)
+    lv.setUint16(10, DOS_TIME, true)
+    lv.setUint16(12, DOS_DATE, true)
     lv.setUint32(14, crc, true)
-    lv.setUint32(18, entry.data.length, true)
+    lv.setUint32(18, payload.length, true)
     lv.setUint32(22, entry.data.length, true)
     lv.setUint16(26, nameBytes.length, true)
     lv.setUint16(28, 0, true)
     local.set(nameBytes, 30)
-    localParts.push(local, entry.data)
+    localParts.push(local, payload)
 
     const central = new Uint8Array(46 + nameBytes.length)
     const cv = new DataView(central.buffer)
-    cv.setUint32(0, 0x02014b50, true)
-    cv.setUint16(4, 20, true)
-    cv.setUint16(6, 20, true)
+    cv.setUint32(0, ZIP_SIG_CENTRAL, true)
+    cv.setUint16(4, ZIP_VERSION_NEEDED, true)
+    cv.setUint16(6, ZIP_VERSION_NEEDED, true)
     cv.setUint16(8, 0, true)
-    cv.setUint16(10, 0, true)
-    cv.setUint16(12, dosTime, true)
-    cv.setUint16(14, dosDate, true)
+    cv.setUint16(10, method, true)
+    cv.setUint16(12, DOS_TIME, true)
+    cv.setUint16(14, DOS_DATE, true)
     cv.setUint32(16, crc, true)
-    cv.setUint32(20, entry.data.length, true)
+    cv.setUint32(20, payload.length, true)
     cv.setUint32(24, entry.data.length, true)
     cv.setUint16(28, nameBytes.length, true)
     cv.setUint16(30, 0, true)
@@ -300,13 +642,14 @@ export function buildStoredZip(entries: readonly ZipEntryInput[]): Uint8Array {
     central.set(nameBytes, 46)
     centralParts.push(central)
 
-    offset += local.length + entry.data.length
+    offset += local.length + payload.length
+    if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
   }
 
   const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0)
   const eocd = new Uint8Array(22)
   const ev = new DataView(eocd.buffer)
-  ev.setUint32(0, 0x06054b50, true)
+  ev.setUint32(0, ZIP_SIG_EOCD, true)
   ev.setUint16(4, 0, true)
   ev.setUint16(6, 0, true)
   ev.setUint16(8, entries.length, true)
@@ -316,6 +659,7 @@ export function buildStoredZip(entries: readonly ZipEntryInput[]): Uint8Array {
   ev.setUint16(20, 0, true)
 
   const total = offset + centralSize + eocd.length
+  if (total > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
   const out = new Uint8Array(total)
   let cursor = 0
   for (const part of localParts) { out.set(part, cursor); cursor += part.length }
@@ -324,34 +668,441 @@ export function buildStoredZip(entries: readonly ZipEntryInput[]): Uint8Array {
   return out
 }
 
-/** 生成一个包含多工作表的 .xlsx 文件内容 */
-export function buildXlsx(sheets: readonly XlsxSheet[]): Uint8Array {
-  if (!Array.isArray(sheets) || sheets.length === 0) throw new Error('至少需要一个工作表')
-  if (sheets.length > 255) throw new Error('工作表数量超过上限')
-  const seen = new Set<string>()
-  const names = sheets.map((sheet, index) => {
-    const name = normalizeSheetName(sheet.name, index)
-    const key = name.toLowerCase()
-    if (seen.has(key)) throw new Error(`工作表名称重复：${name}`)
-    seen.add(key)
-    return name
-  })
+export interface XlsxBuildOptions {
+  compress?: ZipCompressor
+  /**
+   * 可选：显式共享样式表（例如同步构建与流式构建使用相同 xf 编号）。
+   * 省略时按单元格内容推导（默认构建与旧版逐字节兼容）。
+   */
+  styles?: XlsxStyleTable
+}
 
+/** 生成一个包含多工作表的 .xlsx 文件内容（同步、一次性在内存中组装） */
+export function buildXlsx(sheets: readonly XlsxSheet[], options: XlsxBuildOptions = {}): Uint8Array {
+  const names = validateSheetNames(sheets)
+  const styles = options.styles ?? createXlsxStyleTable(collectStylePresence(sheets))
   const encoder = new TextEncoder()
   const entries: ZipEntryInput[] = [
     { name: '[Content_Types].xml', data: encoder.encode(buildContentTypesXml(sheets.length)) },
     { name: '_rels/.rels', data: encoder.encode(buildRootRelsXml()) },
     { name: 'xl/workbook.xml', data: encoder.encode(buildWorkbookXml(names)) },
     { name: 'xl/_rels/workbook.xml.rels', data: encoder.encode(buildWorkbookRelsXml(sheets.length)) },
-    { name: 'xl/styles.xml', data: encoder.encode(buildStylesXml()) },
+    { name: 'xl/styles.xml', data: encoder.encode(styles.xml) },
   ]
   sheets.forEach((sheet, index) => {
     entries.push({
       name: `xl/worksheets/sheet${index + 1}.xml`,
-      data: encoder.encode(buildWorksheetXml(sheet)),
+      data: encoder.encode(buildWorksheetXml(sheet, styles)),
     })
   })
-  return buildStoredZip(entries)
+  return buildStoredZip(entries, options.compress ? { compress: options.compress } : {})
+}
+
+// ---------------------------------------------------------------------------
+// 流式构建 API（按行/按块产出，避免在内存中拼装整本工作簿）
+// ---------------------------------------------------------------------------
+
+export interface XlsxWorksheetStreamOptions {
+  /** 总行数（含表头；空表为 0）。数组输入省略时自动推导，异步输入必须提供 */
+  rowCount?: number
+  /** 总列数；省略时由 columnWidths 或数组输入推导 */
+  columnCount?: number
+  columnWidths?: ReadonlyArray<number>
+  /** 样式表；默认包含全部语义样式（date/datetime/integer/decimal2） */
+  styles?: XlsxStyleTable
+  /** 行 XML 累积到约多少字符输出一块（默认 8192） */
+  batchChars?: number
+}
+
+export type XlsxRowIterable =
+  | AsyncIterable<ReadonlyArray<XlsxCellValue>>
+  | Iterable<ReadonlyArray<XlsxCellValue>>
+
+/**
+ * 增量生成单个工作表的 worksheet XML 字节块。
+ * 不缓存全部行，也不拼装完整 XML 字符串：每行序列化后累计到 batchChars 左右即 yield。
+ * 行数/列数需要提前声明（dimension 在流开始处输出）；数组输入可自动推导。
+ * 若实际行数/行宽与声明不一致会抛错（此时可能已输出部分块，调用方应丢弃）。
+ */
+export async function* streamWorksheetXml(
+  rows: XlsxRowIterable,
+  options: XlsxWorksheetStreamOptions = {},
+): AsyncGenerator<Uint8Array, void, void> {
+  const encoder = new TextEncoder()
+  const styles = options.styles ?? createXlsxStyleTable(XLSX_ALL_STYLE_PRESENCE)
+  const batchChars = Math.max(512, Math.floor(options.batchChars ?? DEFAULT_STREAM_BATCH_CHARS))
+  const isArray = Array.isArray(rows)
+  const arrayRows = isArray ? rows as ReadonlyArray<ReadonlyArray<XlsxCellValue>> : null
+
+  let rowCount = options.rowCount
+  let columnCount = options.columnCount
+  if (arrayRows) {
+    if (rowCount === undefined) rowCount = arrayRows.length
+    if (columnCount === undefined) {
+      let max = 0
+      for (const row of arrayRows) max = Math.max(max, row.length)
+      columnCount = max
+    }
+  }
+  if (columnCount === undefined && options.columnWidths && options.columnWidths.length > 0) {
+    columnCount = options.columnWidths.length
+  }
+  if (rowCount === undefined || !Number.isInteger(rowCount) || rowCount < 0) {
+    throw new Error('流式工作表需要提供非负整数 rowCount（异步行迭代器无法预先计数）')
+  }
+  if (columnCount === undefined || !Number.isInteger(columnCount) || columnCount < 0) {
+    throw new Error('流式工作表需要提供 columnCount 或 columnWidths')
+  }
+  validateSheetDimensions(rowCount, columnCount, '流式工作表')
+
+  const widths = resolveColumnWidths(arrayRows, columnCount, options.columnWidths)
+  yield encoder.encode(buildWorksheetPrefix(widths, rowCount))
+
+  let processed = 0
+  let buffer = ''
+  for await (const row of rows as XlsxRowIterable) {
+    if (processed >= rowCount) {
+      throw new Error(`流式工作表实际行数超过声明的 ${rowCount} 行`)
+    }
+    if (row.length > columnCount) {
+      throw new Error(`流式工作表第 ${processed + 1} 行有 ${row.length} 列，超过声明的 ${columnCount} 列`)
+    }
+    buffer += buildRowXml(row, processed, styles)
+    processed += 1
+    if (buffer.length >= batchChars) {
+      yield encoder.encode(buffer)
+      buffer = ''
+    }
+  }
+  if (processed !== rowCount) {
+    throw new Error(`流式工作表实际行数 ${processed} 与声明的 ${rowCount} 不一致`)
+  }
+  buffer += '</sheetData></worksheet>'
+  if (buffer.length > 0) yield encoder.encode(buffer)
+}
+
+export interface ZipStreamEntry {
+  name: string
+  chunks: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>
+  /** 覆盖全局压缩开关；解压/未提供 compressStream 时保持 STORED */
+  compress?: boolean
+}
+
+export interface ZipStreamOptions {
+  /** 条目是否使用 DEFLATE（method 8）；默认 false（STORED） */
+  compress?: boolean
+  /** 异步流式 DEFLATE 压缩器（如 Node createDeflateRaw 适配）；启用 compress 时必须提供 */
+  compressStream?: (source: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>
+}
+
+async function* zipStringByteChunks(
+  chunks: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>,
+  encoder: TextEncoder,
+): AsyncGenerator<Uint8Array, void, void> {
+  for await (const chunk of chunks) {
+    if (typeof chunk === 'string') yield encoder.encode(chunk)
+    else if (chunk instanceof Uint8Array) yield chunk
+    else throw new Error('ZIP 流式条目块必须是字符串或 Uint8Array')
+  }
+}
+
+/**
+ * 流式 ZIP 写入器：按条目顺序输出分块字节。
+ * 条目通过 data descriptor（通用标志位 bit 3）记录 CRC 与大小，因此无需预先缓存整个条目；
+ * 本地文件头中大小/CRC 为 0，中央目录与 EOCD 在最后输出。
+ * 压缩流由注入的 compressStream 提供（本地文件头 method 8、version needed 20）。
+ */
+export async function* streamZip(
+  entries: readonly ZipStreamEntry[],
+  options: ZipStreamOptions = {},
+): AsyncGenerator<Uint8Array, void, void> {
+  if (entries.length === 0) throw new Error('ZIP 至少需要一个文件')
+  if (entries.length > 65535) throw new Error('ZIP 文件数量超过上限')
+  const defaultCompress = options.compress === true
+  if (defaultCompress && !options.compressStream) {
+    throw new Error('启用流式 ZIP 压缩需要提供 compressStream')
+  }
+  const encoder = new TextEncoder()
+  const centralParts: Uint8Array[] = []
+  let offset = 0
+
+  for (const entry of entries) {
+    const nameBytes = encoder.encode(entry.name)
+    if (nameBytes.length > 0xffff) throw new Error('ZIP 文件名过长')
+    const compress = entry.compress ?? defaultCompress
+    if (compress && !options.compressStream) {
+      throw new Error('条目启用了压缩但没有提供 compressStream')
+    }
+    const method = compress ? 8 : 0
+    const localOffset = offset
+
+    const local = new Uint8Array(30 + nameBytes.length)
+    const lv = new DataView(local.buffer)
+    lv.setUint32(0, ZIP_SIG_LOCAL, true)
+    lv.setUint16(4, ZIP_VERSION_NEEDED, true)
+    lv.setUint16(6, ZIP_FLAG_DATA_DESCRIPTOR, true)
+    lv.setUint16(8, method, true)
+    lv.setUint16(10, DOS_TIME, true)
+    lv.setUint16(12, DOS_DATE, true)
+    lv.setUint32(14, 0, true)
+    lv.setUint32(18, 0, true)
+    lv.setUint32(22, 0, true)
+    lv.setUint16(26, nameBytes.length, true)
+    lv.setUint16(28, 0, true)
+    local.set(nameBytes, 30)
+    yield local
+    offset += local.length
+
+    const crcState = createCrc32State()
+    let uncompressedSize = 0
+    const raw = zipStringByteChunks(entry.chunks, encoder)
+    async function* tapped(): AsyncGenerator<Uint8Array, void, void> {
+      for await (const chunk of raw) {
+        uncompressedSize += chunk.length
+        if (uncompressedSize > 0xffffffff) throw new Error('ZIP 单个文件过大')
+        crcState.update(chunk)
+        yield chunk
+      }
+    }
+    const output: AsyncIterable<Uint8Array> = compress
+      ? options.compressStream!(tapped())
+      : tapped()
+    let compressedSize = 0
+    for await (const chunk of output) {
+      if (!(chunk instanceof Uint8Array)) throw new Error('ZIP 流式压缩器必须产出 Uint8Array')
+      compressedSize += chunk.length
+      if (compressedSize > 0xffffffff) throw new Error('ZIP 压缩后单个文件过大')
+      offset += chunk.length
+      if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+      yield chunk
+    }
+    if (!compress) {
+      if (compressedSize !== uncompressedSize) throw new Error('ZIP STORED 条目压缩前后大小不一致')
+    }
+    const crc = crcState.digest()
+
+    const descriptor = new Uint8Array(16)
+    const dv = new DataView(descriptor.buffer)
+    dv.setUint32(0, ZIP_SIG_DATA_DESCRIPTOR, true)
+    dv.setUint32(4, crc, true)
+    dv.setUint32(8, compressedSize, true)
+    dv.setUint32(12, uncompressedSize, true)
+    yield descriptor
+    offset += descriptor.length
+    if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+
+    const central = new Uint8Array(46 + nameBytes.length)
+    const cv = new DataView(central.buffer)
+    cv.setUint32(0, ZIP_SIG_CENTRAL, true)
+    cv.setUint16(4, ZIP_VERSION_NEEDED, true)
+    cv.setUint16(6, ZIP_VERSION_NEEDED, true)
+    cv.setUint16(8, ZIP_FLAG_DATA_DESCRIPTOR, true)
+    cv.setUint16(10, method, true)
+    cv.setUint16(12, DOS_TIME, true)
+    cv.setUint16(14, DOS_DATE, true)
+    cv.setUint32(16, crc, true)
+    cv.setUint32(20, compressedSize, true)
+    cv.setUint32(24, uncompressedSize, true)
+    cv.setUint16(28, nameBytes.length, true)
+    cv.setUint16(30, 0, true)
+    cv.setUint16(32, 0, true)
+    cv.setUint16(34, 0, true)
+    cv.setUint16(36, 0, true)
+    cv.setUint32(38, 0, true)
+    cv.setUint32(42, localOffset, true)
+    central.set(nameBytes, 46)
+    centralParts.push(central)
+  }
+
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0)
+  const eocd = new Uint8Array(22)
+  const ev = new DataView(eocd.buffer)
+  ev.setUint32(0, ZIP_SIG_EOCD, true)
+  ev.setUint16(4, 0, true)
+  ev.setUint16(6, 0, true)
+  ev.setUint16(8, entries.length, true)
+  ev.setUint16(10, entries.length, true)
+  ev.setUint32(12, centralSize, true)
+  ev.setUint32(16, offset, true)
+  ev.setUint16(20, 0, true)
+
+  const tailSize = centralSize + eocd.length
+  if (offset + tailSize > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+  const tail = new Uint8Array(tailSize)
+  let cursor = 0
+  for (const part of centralParts) { tail.set(part, cursor); cursor += part.length }
+  tail.set(eocd, cursor)
+  if (tail.length > 0) yield tail
+}
+
+export interface XlsxStreamSheet {
+  name: string
+  rows: XlsxRowIterable
+  rowCount?: number
+  columnCount?: number
+  columnWidths?: ReadonlyArray<number>
+}
+
+export interface XlsxStreamOptions {
+  styles?: XlsxStyleTable
+  compress?: boolean
+  compressStream?: (source: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>
+  batchChars?: number
+}
+
+/**
+ * 流式生成整本 .xlsx：固定 XML 部件立即输出，工作表逐行序列化后交给 streamZip。
+ * 不缓存整表 XML；除固定的 workbook/styles 字符串与最多 batchChars 左右的行缓冲外，
+ * 内存占用与总行数无关。默认 ZIP 为 STORED + data descriptor，提供 compressStream
+ * 且 compress=true 时写 DEFLATE method 8。
+ */
+export async function* streamXlsx(
+  sheets: readonly XlsxStreamSheet[],
+  options: XlsxStreamOptions = {},
+): AsyncGenerator<Uint8Array, void, void> {
+  const names = validateSheetNames(sheets)
+  const styles = options.styles ?? createXlsxStyleTable(XLSX_ALL_STYLE_PRESENCE)
+  const encoder = new TextEncoder()
+  const entries: ZipStreamEntry[] = [
+    { name: '[Content_Types].xml', chunks: [encoder.encode(buildContentTypesXml(sheets.length))] },
+    { name: '_rels/.rels', chunks: [encoder.encode(buildRootRelsXml())] },
+    { name: 'xl/workbook.xml', chunks: [encoder.encode(buildWorkbookXml(names))] },
+    { name: 'xl/_rels/workbook.xml.rels', chunks: [encoder.encode(buildWorkbookRelsXml(sheets.length))] },
+    { name: 'xl/styles.xml', chunks: [encoder.encode(styles.xml)] },
+  ]
+  sheets.forEach((sheet, index) => {
+    entries.push({
+      name: `xl/worksheets/sheet${index + 1}.xml`,
+      chunks: streamWorksheetXml(sheet.rows, {
+        rowCount: sheet.rowCount,
+        columnCount: sheet.columnCount,
+        columnWidths: sheet.columnWidths,
+        styles,
+        batchChars: options.batchChars,
+      }),
+    })
+  })
+  yield* streamZip(entries, {
+    compress: options.compress === true,
+    ...(options.compressStream ? { compressStream: options.compressStream } : {}),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 导出前规模估算（路由/UI 可据此提示行数、大小与上限）
+// ---------------------------------------------------------------------------
+
+export interface XlsxEstimateSheetInput {
+  name: string
+  rows: Iterable<ReadonlyArray<XlsxCellValue>>
+  columnWidths?: ReadonlyArray<number>
+}
+
+export interface XlsxExportEstimate {
+  sheetCount: number
+  /** 所有工作表的总行数（含表头） */
+  rowCount: number
+  /** 所有工作表中最大列数 */
+  maxColumns: number
+  nonEmptyCellCount: number
+  textCharacters: number
+  /** 未压缩 XML + ZIP 头等粗略估算（字节） */
+  estimatedUncompressedBytes: number
+  /** 按 XLSX_ESTIMATED_DEFLATE_RATIO 粗略估算的压缩后大小（字节） */
+  estimatedCompressedBytes: number
+  /** 面向用户的行数/体积/Excel 上限提示；空数组表示无明显风险 */
+  warnings: string[]
+}
+
+export interface XlsxEstimateOptions {
+  /** 是否预计使用 DEFLATE 压缩（当前仅影响提示文案，估算字段始终给出两种口径） */
+  compress?: boolean
+}
+
+/**
+ * 估算导出规模与提示。会遍历每个工作表行一次（不会修改或缓存行数据），
+ * 用于路由预检或 UI「导出前提示」；数值为估算值而非精确文件大小。
+ */
+export function estimateXlsxExport(
+  sheets: Iterable<XlsxEstimateSheetInput>,
+  _options: XlsxEstimateOptions = {},
+): XlsxExportEstimate {
+  void _options
+  const encoder = new TextEncoder()
+  const warnings: string[] = []
+  let sheetCount = 0
+  let rowCount = 0
+  let maxColumns = 0
+  let nonEmptyCellCount = 0
+  let textCharacters = 0
+  let estimatedUncompressedBytes = 4096
+
+  for (const sheet of sheets) {
+    sheetCount += 1
+    let sheetRows = 0
+    let sheetColumns = 0
+    let sheetBytes = 640
+    for (const row of sheet.rows) {
+      sheetRows += 1
+      rowCount += 1
+      sheetColumns = Math.max(sheetColumns, row.length)
+      sheetBytes += 46
+      for (const value of row) {
+        const cell = normalizeCell(value)
+        if (cell.kind === 'empty') continue
+        nonEmptyCellCount += 1
+        if (cell.kind === 'text') {
+          textCharacters += cell.text.length
+          sheetBytes += 48 + encoder.encode(escapeXmlText(cell.text)).length
+        } else if (cell.kind === 'date') {
+          sheetBytes += 72
+        } else if (cell.kind === 'number') {
+          sheetBytes += 56
+        } else {
+          sheetBytes += 48
+        }
+      }
+    }
+    maxColumns = Math.max(maxColumns, sheetColumns)
+    estimatedUncompressedBytes += sheetBytes
+    if (sheetRows > XLSX_MAX_SHEET_ROWS) {
+      warnings.push(`工作表「${sheet.name}」有 ${sheetRows} 行，超过 Excel 上限 ${XLSX_MAX_SHEET_ROWS} 行`)
+    }
+    if (sheetColumns > XLSX_MAX_SHEET_COLUMNS) {
+      warnings.push(`工作表「${sheet.name}」有 ${sheetColumns} 列，超过 Excel 上限 ${XLSX_MAX_SHEET_COLUMNS} 列`)
+    }
+  }
+
+  if (rowCount >= XLSX_PREFLIGHT_WARN_ROWS) {
+    warnings.push(`导出约 ${rowCount} 行，生成与下载可能需要较长时间`)
+  }
+  if (nonEmptyCellCount >= XLSX_PREFLIGHT_WARN_CELLS) {
+    warnings.push(`导出约 ${nonEmptyCellCount} 个非空单元格，文件可能较大`)
+  }
+  if (estimatedUncompressedBytes >= XLSX_PREFLIGHT_WARN_BYTES) {
+    const mb = (estimatedUncompressedBytes / (1024 * 1024)).toFixed(1)
+    warnings.push(`预计工作簿约 ${mb} MB，建议分批导出`)
+  }
+
+  const estimatedCompressedBytes = Math.max(512, Math.round(estimatedUncompressedBytes * XLSX_ESTIMATED_DEFLATE_RATIO))
+  return {
+    sheetCount,
+    rowCount,
+    maxColumns,
+    nonEmptyCellCount,
+    textCharacters,
+    estimatedUncompressedBytes,
+    estimatedCompressedBytes,
+    warnings,
+  }
+}
+
+/** 数组式工作表的估算便捷入口 */
+export function estimateXlsx(
+  sheets: readonly XlsxSheet[],
+  options: XlsxEstimateOptions = {},
+): XlsxExportEstimate {
+  return estimateXlsxExport(sheets, options)
 }
 
 /** 从 .xlsx 文件名中安全移除非法字符（用于 Content-Disposition 与客户端下载） */

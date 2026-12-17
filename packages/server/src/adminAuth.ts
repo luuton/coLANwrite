@@ -20,6 +20,10 @@ const log = logger.child('admin')
 
 const TOKEN_BYTES = 24
 
+/** 推荐的管理令牌最小长度；短于该值但 >= 8 仍兼容接受，仅告警提示 */
+export const RECOMMENDED_ADMIN_TOKEN_LENGTH = 32
+const MIN_ADMIN_TOKEN_LENGTH = 8
+
 function randomToken(): string {
   const bytes = new Uint8Array(TOKEN_BYTES)
   crypto.getRandomValues(bytes)
@@ -32,18 +36,24 @@ let cached: string | null = null
 export function adminToken(): string {
   if (cached) return cached
   const fromEnv = process.env['ADMIN_TOKEN']
-  if (fromEnv && fromEnv.length < 8) {
+  if (fromEnv && fromEnv.length < MIN_ADMIN_TOKEN_LENGTH) {
     // 显式配置却太短时给出原因，避免用户以为自定义令牌已生效
     log.warn('token-too-short', { length: fromEnv.length, fallback: 'random' })
+  } else if (fromEnv && fromEnv.length < RECOMMENDED_ADMIN_TOKEN_LENGTH) {
+    // 兼容旧配置（>=8 仍可用），但建议使用 >=32 位随机串，降低被猜解风险
+    log.warn('token-short-recommendation', {
+      length: fromEnv.length,
+      recommended: RECOMMENDED_ADMIN_TOKEN_LENGTH,
+    })
   }
-  cached = fromEnv && fromEnv.length >= 8 ? fromEnv : randomToken()
+  cached = fromEnv && fromEnv.length >= MIN_ADMIN_TOKEN_LENGTH ? fromEnv : randomToken()
   return cached
 }
 
 /** 是否来自环境变量（用于区分「用户设定」与「系统生成」） */
 export function adminTokenFromEnv(): boolean {
   const fromEnv = process.env['ADMIN_TOKEN']
-  return !!fromEnv && fromEnv.length >= 8
+  return !!fromEnv && fromEnv.length >= MIN_ADMIN_TOKEN_LENGTH
 }
 
 /**

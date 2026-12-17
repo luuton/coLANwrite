@@ -1,6 +1,7 @@
 # Excel（.xlsx）导出与电子表格导入 / 导出说明
 
-收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名。
+收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名；
+收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充。
 Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽。
 收集表/选课结果导出由服务端零依赖实现；电子表格房间的导入与导出在浏览器本地完成（见第 5 节），同样复用仓库内的零依赖 `.xlsx` 生成器，不上传文件、不增加服务端接口。
 
@@ -8,28 +9,40 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 
 `.xlsx` 本质上是一个 ZIP 容器，内部是固定路径的 XML 文件。项目没有引入 SheetJS/ExcelJS 等库，而是：
 
-- `packages/shared/src/xlsx.ts`：
-  - `buildStoredZip()`：手写 ZIP 的本地文件头、中央目录与 EOCD，使用 **STORED（方法 0，不压缩）**；
-    固定 DOS 时间戳（1980-01-01），相同输入生成确定性字节，同时写入正确 CRC32。
-  - `buildXlsx(sheets)`：生成 OOXML 包，包含：
+- `packages/shared/src/xlsx.ts`（零第三方依赖，浏览器与服务端共用）：
+  - `buildStoredZip(entries, { compress? })`：手写 ZIP 的本地文件头、中央目录与 EOCD，固定 DOS 时间戳
+    （1980-01-01），相同输入生成确定性字节，写入未压缩数据 CRC32、压缩/未压缩大小与 version needed 20。
+    - 默认 **STORED（方法 0，不压缩）**；注入 `compress(data) => Uint8Array | null` 后，返回非 null 的条目写为
+      **DEFLATE（方法 8）**，返回 null 则仍为 STORED。同步条目通用标志位为 0（大小/CRC 已知）。
+    - 服务端通过 `compressXlsxData()` 注入 Node 内置 `node:zlib` 的 `deflateRawSync`（level 6），不增加第三方依赖。
+  - `buildXlsx(sheets, { compress?, styles? })`：生成 OOXML 包，包含：
     - `[Content_Types].xml`
     - `_rels/.rels`
     - `xl/workbook.xml`、`xl/_rels/workbook.xml.rels`
-    - `xl/styles.xml`（首行表头加粗样式 1）
+    - `xl/styles.xml`（表头加粗样式 1；按需追加日期/数字样式，见下文）
     - `xl/worksheets/sheetN.xml`
+    - 不传 `compress` 时输出仍为 STORED，默认行为与旧版逐字节兼容；浏览器电子表格房间本地导出即走此默认路径。
   - 字符串用 `t="inlineStr"` 写入（XML 转义、去除非法控制字符、超长截断到 32767 字符），
     数字与布尔值使用原生 `<v>`（布尔带 `t="b"`），`null/undefined` 省略单元格。
+  - 语义样式（P2-1）：单元格值除 `string | number | boolean` 外，还支持 `Date` 以及语义对象
+    - `xlsxDateCell(value, 'date' | 'datetime', fallback?)` / `{ kind: 'date', value, format?, fallback? }`：
+      换算为 Excel 1900 日期序列号写入数值 `<v>`，`datetime` 使用内置 `numFmtId=22`、`date` 使用 `numFmtId=14`；
+      `xlsxDateSerial()` 只按 UTC 纪元算术计算（不受运行环境时区影响，包含 Excel 1900 闰年兼容规则），
+      超出范围返回 `null`，此时回退为可读文本。`Date` 值按 `datetime` 处理。
+    - `xlsxNumberCell(value, 'integer' | 'decimal2')` / `{ kind: 'number', value, format? }`：
+      整数使用内置 `numFmtId=1`（`0`），小数/汇总均值使用 `numFmtId=2`（`0.00`）。
+    - `createXlsxStyleTable(presence?)` 可显式在同步与流式构建之间共享样式编号；未使用语义单元格时样式表与旧版一致。
   - 工作表校验：最多 255 个、至少 1 个；名称不超过 31 字符，不能含 `\ / : * ? [ ]`、不能首尾 `'`、不能大小写不敏感重名。
   - 美观设置：每个表首行加粗；行数大于 1 时冻结首行 `ySplit="1"`；按内容估算列宽（中文按 2 宽，上限 60；显式宽度上限 120）。
   - `sanitizeXlsxFilename()`：清理文件名非法字符、压缩空白、截断并确保 `.xlsx` 后缀。
-- 说明：**不压缩**换来实现简单、无需 Node `zlib` 与第三方库，代价是文件体积比 DEFLATE 压缩的 xlsx 更大；
-  对收集表/选课结果这种中小型数据交换足够，若未来导出数万行可再加 ZIP DEFLATE 或流式写入。
+  - 流式写入与导出前估算见第 3、4 节。
 
 ## 2. 工作簿内容
 
-服务端组装在 `packages/server/src/excel-export.ts`：
+服务端组装在 `packages/server/src/excel-export.ts`；两个同步构建函数默认启用 Node zlib DEFLATE（`compress: false` 可退回 STORED），
+并另提供流式与估算 API（见第 3、4 节）。
 
-### 选课结果 `buildEnrollWorkbook`
+### 选课结果 `buildEnrollWorkbook` / `streamEnrollWorkbook` / `estimateEnrollExport`
 
 入口：`GET /api/enroll/systems/:id/export.xlsx`（创建者 Bearer），前端「导出 Excel」与 MCP `enroll_export_excel` 调用同一接口。
 
@@ -42,7 +55,10 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 文件名：服务端 `选课结果-<短码>.xlsx`（ASCII 回退 `enroll-<短码>.xlsx`）；浏览器端另按统一下载命名规则生成
 `<系统标题>-<短码>-<YYYYMMDD>.xlsx`。数据来自 `EnrollService.adminSnapshot()`，只允许创建者访问，导出会记录审计事件 `enroll-exported`。
 
-### 收集表结果 `buildCollectWorkbook`
+- 创建/定时/开始/关闭/更新时间与导出时间使用 Excel 日期时间单元格（数值 + `numFmtId=22`）；空时间戳省略单元格。
+- 容量、已选人数、剩余名额、状态版本、座位、名额版本使用整数样式单元格（`numFmtId=1`）；课程 ID、标题、学生标识等保持文本（`inlineStr`）。
+
+### 收集表结果 `buildCollectWorkbook` / `streamCollectWorkbook` / `estimateCollectExport`
 
 入口：`GET /api/forms/:id/export.xlsx`（创建者 Bearer），前端「导出 Excel」与 MCP `collect_export_excel` 调用同一接口。
 
@@ -53,16 +69,45 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 | `选项统计` | 列ID、列标题、选项、计数（展开 select 列的每个选项） |
 
 - 数据由 `CollectService.exportData()` 一次扫描所有开放分片得到，同时复用同一次扫描生成统计，避免 summary 与导出不一致或重复读盘。
-- 数字列导出为原生数值单元格（`collectCellForExport`），文本列含数字仍是文本；select/time 为字符串；空值省略单元格。
+- 单元格语义（`collectCellForExport`）：
+  - 文本列：字符串（含数字文本）一律按 `inlineStr` 写下，`=` 等开头仍作为普通文本，不作为公式；
+  - 数字列：有限数字为原生数值单元格，整数用 `numFmtId=1`，非整数用 `numFmtId=2`（显示两位小数）；非数字或空值省略；
+  - 选项列：字符串按文本写入，空值省略；
+  - 时间列：合法墙上时间 `YYYY-MM-DDTHH:mm`（可带 `:ss`）按日期时间单元格写入（`numFmtId=22`，按 UTC 分量换算，避免服务器时区偏移）；非法/无法解析的时间保留原文本作为回退；
+  - 提交时间：有效正时间戳写日期时间单元格；序号、计数、已填数等为整数样式；汇总的合计/平均/最小/最大为整数或两位小数样式；时间范围保持可读文本。
 - 墓碑行（`_deleted=true`）不会出现在导出中，与汇总口径一致。
 - 文件名：服务端 `收集表-<短码>-<标题>.xlsx`（ASCII 回退 `collect-<短码>.xlsx`）；导出记录审计事件 `collect-exported`。
 
+### CSV 扁平导出 `buildEnrollCsv` / `streamEnrollCsv` / `buildCollectCsv` / `streamCollectCsv`
+
+共享层 `@colanwrite/shared/csv`（`packages/shared/src/csv.ts`）提供服务端与 MCP 共用的零依赖 CSV 工具：
+`neutralizeCsvFormula`、`escapeCsvField`、`formatCsvRow`、`buildCsv`/`buildCsvBytes`、流式 `csvChunks` 与 `sanitizeCsvFilename`；
+服务端组装在 `packages/server/src/csv-export.ts`。CSV 是**单表扁平数据**（RFC 4180 字段转义、CRLF 行尾），
+不复刻 `.xlsx` 的工作表拆分、样式、日期数值与统计汇总：
+
+| 导出 | 入口 | 列/行语义 |
+| --- | --- | --- |
+| 选课结果 | `GET /api/enroll/systems/:id/export.csv`（创建者 Bearer）；前端「导出 CSV」与 MCP `enroll_export_excel`（`format: 'csv'`） | 表头固定 `系统短码,系统标题,课程ID,课程名称,容量,已选人数,剩余名额,学号`；每门课每名已选学生一行，学号按名单顺序；无人选课的课程仍输出一行空学号；不含系统信息/课程汇总工作表、允许名单、令牌或 `ownerHash` |
+| 收集表结果 | `GET /api/forms/:id/export.csv`（创建者 Bearer）；前端「导出 CSV」与 MCP `collect_export_excel`（`format: 'csv'`） | 表头固定 `记录ID,提交时间,填写者` 后接按表单顺序的全部列标题；每条有效响应一行，按 `sortCollectRows` 排序，排除墓碑行；不含统计汇总/选项统计工作表、令牌或 `ownerHash` |
+
+- **编码与公式防护**：默认 UTF-8 带 BOM（便于 Excel 识别中文），文本值（含标题、表单列、填写者等）经公式注入防护：
+  去除前导空格后若以 `=`、`+`、`-`、`@`、Tab、CR、LF 开头，则前置单引号 `'` 作为普通文本；含逗号、引号、CR/LF 的字段按 RFC 4180 加引号/双写引号。
+- **类型与时间**：数字保持裸数值文本（不加引号）；收集表时间列合法值输出 `YYYY-MM-DD HH:mm:ss`（UTC 分量，与 xlsx 日期时间单元格一致），
+  提交时间有效时间戳同样按 UTC 输出，超出 Excel 日期范围回退本地可读时间，非法/缺失输出空；填写者为空回退 `匿名填写者`。
+- **流式与估算**：`streamEnrollCsv` / `streamCollectCsv` 返回与 `StreamingExportWorkbook` 兼容的 `{ filename, asciiFilename, stats, chunks }`，
+  `csvChunks` 按约 8192 字符分块懒产出字节，路由分块写出且不设 `Content-Length`；`stats` 含 `dataRowCount`/`columnCount`
+  与精确未压缩字节（CSV 不压缩，压缩估算与未压缩相等），与同步 `buildEnrollCsv`/`buildCollectCsv` 的字节逐字节一致。
+- **文件名**：`sanitizeCsvFilename()` 清理非法字符、空白转 `-`、截断到 80 字符并保留 `.csv`；服务端文件名
+  `选课结果-<短码>.csv`（ASCII 回退 `enroll-<短码>.csv`）与 `收集表-<短码>-<标题>.csv`（ASCII 回退 `collect-<短码>.csv`）。
+- **与 xlsx 的独立性**：CSV 不包含系统信息/统计汇总/选项统计等工作表，也不含任何 Excel 样式或日期序列号；需要汇总统计时请导出 `.xlsx`。
+  导入回填仍只面向 `.xlsx`（见第 4 节），不支持把 CSV 上传回填。
+
 ## 3. HTTP 响应与下载
 
-`feature-api.ts` 的 `sendWorkbook()` 统一设置：
+`feature-api.ts` 的 `sendStreamingExport(res, payload, contentType)` 统一设置：
 
-- `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
-- `Content-Length`
+- `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`（`.xlsx`）或 `text/csv; charset=utf-8`（`.csv`）
+- 不设置 `Content-Length`，由 HTTP 分块传输（`Transfer-Encoding: chunked`）逐块写出
 - `Content-Disposition: attachment; filename="<ascii 文件名>"; filename*=UTF-8''<RFC 5987 编码文件名>`
 - `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`
 - `Access-Control-Allow-Origin: *`、`Access-Control-Expose-Headers: Content-Disposition`
@@ -70,15 +115,71 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 浏览器端 `packages/client/src/api/{enroll,forms}.ts` 用 `fetch` 取回 Blob，经 `ui/export/download.ts` 的 `downloadBlob()` 以隐藏 `<a download>` 触发下载并延迟回收 object URL。
 MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，只返回路径和字节数。
 
+**当前路由状态**：`feature-api.ts` 的 `GET .../export.xlsx` 与 `GET .../export.csv` 在完成创建者鉴权、导出互斥 `exportGate` 后，
+分别调用 `streamEnrollWorkbook` / `streamCollectWorkbook` 或 `streamEnrollCsv` / `streamCollectCsv`，通过 `sendStreamingExport()` 分块发送
+（`.xlsx` 为 method 8 压缩 ZIP；`.csv` 为 UTF-8 分块字节流）；响应结束时按累计实际写出字节记录 `enroll-exported` / `collect-exported`
+（含 `format: 'xlsx' | 'csv'`）。客户端中断时释放导出互斥并记录 `enroll-export-stream-failed` / `collect-export-stream-failed`
+（日志含 `format`，不返回半截 JSON 错误）。同步 `build*Workbook()` 与 `build*Csv()` 仍保留给测试与需要完整字节的调用方。
+
+### 3.1 流式 API
+
+共享层新增按块产出的构建器，不改变上述同步函数返回形状：
+
+- `streamWorksheetXml(rows, { rowCount?, columnCount?, columnWidths?, styles?, batchChars? })`：逐行序列化单个工作表 XML，
+  每累计约 `batchChars`（默认 8192 字符）产出一块 `Uint8Array`，不缓存全部行；数组输入可自动推导行/列数，异步行迭代器必须声明
+  `rowCount` 与列数/列宽（`dimension` 在流首输出），若实际行数或列宽与声明不符会抛错（可能已输出部分块，调用方应丢弃）。
+- `streamZip(entries, { compress?, compressStream? })`：条目使用通用标志位 bit 3 的 data descriptor（本地头 CRC/大小写 0，
+  中央目录记录实际值），因此无需预缓存整个条目；启用压缩时必须提供异步 `compressStream(source) => AsyncIterable<Uint8Array>`。
+- `streamXlsx(sheets, { styles?, compress?, compressStream?, batchChars? })`：固定 XML 部件（workbook/styles 等）
+  作为小条目立即输出，工作表逐行流式写入 ZIP；默认 STORED，只有 `compress: true` 且提供 `compressStream` 时写 method 8。
+- 服务端 `streamEnrollWorkbook(state, { exportedAt?, compress? })` 与
+  `streamCollectWorkbook(form, rows, { summary?, exportedAt?, compress? })` 返回
+  `{ filename, asciiFilename, stats, chunks }`：`chunks` 为懒执行的异步字节块迭代器（默认经 `node:zlib` `createDeflateRaw`
+  流式压缩，method 8 + data descriptor）；`stats` 为导出前估算（见 3.2）。
+- 内存与开销：流式路径不会把整本工作簿或整张工作表的 XML 缓存在内存中，内存主要与单块行缓冲、压缩流窗口和固定部件大小相关；
+  但 `stream*Workbook` 会先遍历一次数据计算 `stats`（随后流式阶段再遍历一次），且 `estimate` 本身需要遍历全部行；若调用方改为
+  自建行迭代器，可跳过或缓存自己的估算。同步 `build*Workbook` 仍会在内存中物化所有行与整个压缩/未压缩 `.xlsx` 字节。
+
+**估算提示的当前状态**：管理端在导出前使用现有收集表汇总行数与选课名单计数做确认提示（收集表 ≥5000 行、
+选课名单 ≥2000 条）；尚未新增独立估算接口或响应头。若后续要接入，可在导出前调用 `estimateEnrollExport(state, { exportedAt })` /
+`estimateCollectExport(form, rows, { summary, exportedAt })`，按 `stats.rowCount`、`stats.estimatedCompressedBytes`、`stats.warnings`
+返回提示。服务端流式路由在开始写响应前已保留鉴权、404、导出互斥；`stats` 的预遍历目前仍在 `stream*Workbook` 内计算但路由未使用。
+后台导出任务、持久化导出队列及独立估算接口尚未实现。
+
+### 3.2 导出前规模估算与提示
+
+`packages/shared/src/xlsx.ts` 提供 `XlsxExportEstimate` 与 `estimateXlsxExport(sheets, options?)`（及数组便捷版 `estimateXlsx()`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `sheetCount` / `rowCount` / `maxColumns` | 工作表数、总行数（含表头）、全工作簿最大列数 |
+| `nonEmptyCellCount` / `textCharacters` | 实际写入的非空单元格数（含空字符串单元格）与文本总字符数 |
+| `estimatedUncompressedBytes` | XML + ZIP 头的粗略未压缩体积估算（启发式，非精确值） |
+| `estimatedCompressedBytes` | 按 `XLSX_ESTIMATED_DEFLATE_RATIO`（0.35）估算的压缩后体积（启发式） |
+| `warnings` | 面向用户的提示：行数/列数超过 Excel 上限、总行数 ≥ 10000、非空单元格 ≥ 100000、未压缩估算 ≥ 8 MB 等 |
+
+常量：`XLSX_MAX_SHEET_ROWS=1_048_576`、`XLSX_MAX_SHEET_COLUMNS=16_384`（Excel 硬上限，仅提示不自动截断）、
+`XLSX_PREFLIGHT_WARN_ROWS=10_000`、`XLSX_PREFLIGHT_WARN_CELLS=100_000`、`XLSX_PREFLIGHT_WARN_BYTES=8*1024*1024`。
+估算不构造工作簿字节，但会遍历数据一次；服务端 `stats` 复用同一套逻辑。收集表本身仍受 `COLLECT_DEFAULT_MAX_TOTAL_ROWS`（20000 行）等
+既有表单配额约束。
+
 ## 4. 边界与安全
 
-- 每个工作簿一次性在内存中构造并发送；当前导出不是流式，超大数据集（几十万行）会占用与文件同量级甚至数倍的内存。收集表按每片 3000/500 行分片，适合在单实例中做中规模导出。
-- 所有文本都按 inline string 写入而非公式，避免以 `=`、`+`、`@` 开头的内容被 Excel 当公式执行；工作表名与文件名由服务端清洗/固定，不采用用户输入的 sheet 名。
+- 当前 HTTP 导出路由已改为流式分块响应并默认 DEFLATE 压缩，不再在路由层整包缓冲 `.xlsx` 字节；
+  但取数据阶段 `service.exportData()` / `adminSnapshot()` 仍会物化行数据，且 `stream*Workbook` 为计算 `stats` 会先遍历一次数据。
+  后台任务或持久化导出队列尚未实现；收集表按分片存储并受总行数上限约束，适合单实例中规模导出。
+- 所有文本（`.xlsx` 以 inline string、`.csv` 前置单引号）都按普通文本写出，避免以 `=`, `+`, `-`, `@` 开头的内容被 Excel 当公式执行；日期与数字语义单元格只写入数值
+  `<v>`，同样不含 `<f>`。工作表名与文件名由服务端清洗/固定，不采用用户输入的 sheet 名。
 - 字符串最长保留 32767 字符（Excel 单元格上限），非法 XML 控制字符被移除。
 - 导出接口要求创建者 Bearer；未授权 401、凭证错误 403、不存在 404；不会返回其它系统/表格的名单。
-- 当前只导出 `.xlsx` 数据工作簿，不包含 Excel 交互式「表格对象」（ListObject）、筛选器、数据验证下拉、图表或透视表；如果要把下拉选项/筛选做成 Excel 原生交互表格，需要额外生成 `xl/tables/tableN.xml` 与关系/内容类型条目（当前未实现）。
-- 日期时间在导出中是可读字符串（ISO/本地时间文本），不是 Excel 日期序列号；所以显示稳定但排序按文本规则。如未来需要按日期排序可转换为 Excel 日期数值并设置 number format。
-- 收集表/选课结果的上传回填导入不在本轮范围：上传 `.xlsx` 并回填收集表需要额外解析 ZIP/XML 与共享字符串（`sharedStrings.xml`）支持。电子表格房间的本地 `.xlsx` 导入见第 5 节。
+- 当前导出提供 `.xlsx` 数据工作簿与显式单表扁平 `.csv`（不含汇总工作表），不包含 Excel 交互式「表格对象」（ListObject）、筛选器、数据验证下拉、图表或透视表；
+  如果要把下拉选项/筛选做成 Excel 原生交互表格，需要额外生成 `xl/tables/tableN.xml` 与关系/内容类型条目（当前未实现）。
+  `.csv` 不是 `.xlsx` 的替代品，也不支持批量 ZIP 打包导出；客户端「导出 CSV」按钮在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）先弹窗确认。
+- 日期时间语义：选课/收集表导出中的有效时间戳写为 Excel 1900 日期系统序列号并带 `numFmtId=22`（日期用 `14`），按 UTC 纪元分量计算，
+  不受运行环境时区影响；Excel 中按对应墙上时间显示。无效/超出范围的日期保留可读文本回退（收集表 time 列保留原字符串）；
+  非时间文本不会被误转。1900-03-01 之前的日期遵循 Excel 1900 日期系统兼容规则，当前不支持 1904 日期系统。
+- 收集表/选课结果的上传回填导入不在本轮范围：上传 `.xlsx` 并回填收集表需要额外解析 ZIP/XML 与共享字符串（`sharedStrings.xml`）支持。
+  电子表格房间的本地 `.xlsx` 导入见第 5 节。
 
 ## 5. 电子表格房间的导入 / 导出
 
@@ -104,7 +205,7 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 入口：电子表格房间右侧「导入 / 导出」面板（与文档编辑页位置一致）的「Excel (.xlsx)」（只读观察者也可用）。
 
 - 读取当前工作簿全部工作表的二维值快照（裁剪到最后一个非空行/列），通过 `Sheet/xlsxIo.ts` 的 `buildWorkbookXlsx()` 复用 `packages/shared/src/xlsx.ts` 的 `buildXlsx()` 生成真正的 `.xlsx`；没有工作表时输出最小 `Sheet1`，空工作表也保留表名并输出最小工作表结构。
-- 沿用共享生成器的约定：ZIP 使用 STORED（不压缩），固定时间戳；首行加粗、行数大于 1 时冻结首行；按内容估算列宽。文本使用 `inlineStr`（转义 XML、去控制字符、32767 截断），数字写为原生数值单元格，布尔写为 `t="b"`，不写入 `<f>` 公式元素；因此像 `=1+2` 这样的文本不会被 Excel 当作公式执行（防公式注入）。
+- 沿用共享生成器的约定：浏览器本地调用 `buildXlsx()` 不注入压缩器，ZIP 使用 STORED（不压缩）与固定时间戳；首行加粗、行数大于 1 时冻结首行；按内容估算列宽。文本使用 `inlineStr`（转义 XML、去控制字符、32767 截断），数字写为原生数值单元格，布尔写为 `t="b"`，不写入 `<f>` 公式元素；因此像 `=1+2` 这样的文本不会被 Excel 当作公式执行（防公式注入）。浏览器端本轮未接入 `CompressionStream` 压缩或流式导出。
 - 文件名为 `buildFileName({ code: room, extension: 'xlsx' })`，即 `<短码>-<YYYYMMDD>.xlsx`（若已有标题上下文会前置标题）；导出只读快照，不修改文档、不产生协同更新，文件直接由浏览器下载，不经过服务端。
 - 工作表名称导出前再次清洗/去重；不导出的内容包含公式（只导出当前显示值）、单元格样式/合并/批注、图表、透视表、条件格式与数据验证等。
 
@@ -113,7 +214,7 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 - **不计算公式**：本版本没有公式引擎，也不保存公式字符串（导入时仅保留结果值）；在表格中直接输入以 `=` 开头的内容会按普通文本保存，导出时也按文本写入。
 - **不支持旧格式与宏**：不解析 `.xls` OLE 二进制格式，不导入 `.xlsm` 或执行任何宏/脚本；不接受加密或损坏的 OOXML 包。
 - **不是完整 Excel 往返**：不支持单元格格式、合并单元格、多色样式、图表、透视表、条件格式、筛选、数据验证下拉、批注、图片等；日期在导入后为可读文本，不是 Excel 日期序列号。
-- **规模与内存**：导出与选课/收集表相同，一次性在内存构造 STORED ZIP，体积比压缩工作簿大；受 20 表 / 2000×100 / 20000 非空单元格等上限约束，不适合百万行级数据处理。
+- **规模与内存**：浏览器本地导出仍一次性在内存构造 STORED ZIP（服务端与 MCP 导出的选课/收集表工作簿默认 DEFLATE，体积更小）；受 20 表 / 2000×100 / 20000 非空单元格等上限约束，不适合百万行级数据处理。
 - **协同语义**：同一单元格并发写入由 Yjs 收敛为单个值（不是逐字符合并）；插入/删除列需要按行平移列键，属 O(行数) 的局部写入。
 
 ## 6. 安全与资源边界汇总（电子表格）
@@ -125,5 +226,5 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 | ZIP 预检 | 条目 ≤ 500；解压总量 ≤ 20 MB；大文件高压缩比（>10 MB 且 >100 倍）拒绝；拒绝多卷/截断/ZIP64 |
 | 单元格来源 | 仅文本、数字、布尔、日期；不执行公式/宏，不发起网络请求 |
 | 工作簿上限 | 20 个工作表；每表 2000 行 × 100 列；非空单元格 20000；单格文本 32767 字符 |
-| 导出安全 | 文本按 `inlineStr` 写入，不生成公式单元格；数字/布尔原生；观察者可导出但不可导入 |
+| 导出安全 | 文本按 `inlineStr` 写入，不生成公式单元格；数字/布尔/日期语义值为原生数值；观察者可导出但不可导入；日期时间带 number format（`numFmtId` 14/22），无效时间回退文本 |
 | 传输 | 导入文件只留在浏览器本地，不上传服务器；导出由浏览器直接下载 |

@@ -2,8 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { normalizeShortCode } from '@colanwrite/shared/protocol'
 import { sanitizeXlsxFilename } from '@colanwrite/shared/xlsx'
-import type { McpConfig } from './config.ts'
+import { sanitizeCsvFilename } from '@colanwrite/shared/csv'
+import { redactText, type McpConfig } from './config.ts'
 import { ensureOk, requestBuffer, requestJson, type HttpOptions } from './http.ts'
 
 export class ToolError extends Error {
@@ -21,6 +23,7 @@ export interface McpTool {
   name: string
   description: string
   inputSchema: Record<string, unknown>
+  annotations?: Record<string, boolean>
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>
 }
 
@@ -53,6 +56,16 @@ function readNumber(args: Record<string, unknown>, key: string, required: boolea
   return raw
 }
 
+function readBoolean(args: Record<string, unknown>, key: string, required: boolean): boolean | undefined {
+  const raw = args[key]
+  if (raw === undefined || raw === null) {
+    if (required) throw new ToolError(`缺少参数 ${key}`)
+    return undefined
+  }
+  if (typeof raw !== 'boolean') throw new ToolError(`参数 ${key} 必须是布尔值 true 或 false`)
+  return raw
+}
+
 function readArray(args: Record<string, unknown>, key: string, required: boolean): unknown[] | undefined {
   const raw = args[key]
   if (raw === undefined || raw === null) {
@@ -61,6 +74,18 @@ function readArray(args: Record<string, unknown>, key: string, required: boolean
   }
   if (!Array.isArray(raw)) throw new ToolError(`参数 ${key} 必须是数组`)
   return raw
+}
+
+type ExportFormat = 'xlsx' | 'csv'
+
+function readExportFormat(args: Record<string, unknown>): ExportFormat {
+  const raw = readString(args, 'format', false)
+  if (raw === undefined) return 'xlsx'
+  const normalized = raw.toLowerCase()
+  if (normalized !== 'xlsx' && normalized !== 'csv') {
+    throw new ToolError('参数 format 必须是 xlsx 或 csv 之一')
+  }
+  return normalized
 }
 
 function readObject(args: Record<string, unknown>, key: string, required: boolean): Record<string, unknown> | undefined {
@@ -147,9 +172,18 @@ function isPathInside(parent: string, target: string): boolean {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
-function saveExport(ctx: ToolContext, result: { headers: Record<string, unknown>; body: Buffer }, fallbackName: string, args: Record<string, unknown>): unknown {
+function saveExport(
+  ctx: ToolContext,
+  result: { headers: Record<string, unknown>; body: Buffer },
+  fallbackName: string,
+  args: Record<string, unknown>,
+  format: ExportFormat = 'xlsx',
+): unknown {
   const disposition = parseDispositionFilename(result.headers['content-disposition'] as string | string[] | undefined)
-  const filename = sanitizeXlsxFilename(disposition ?? fallbackName)
+  const rawName = disposition ?? fallbackName
+  const filename = format === 'csv'
+    ? sanitizeCsvFilename(rawName, fallbackName)
+    : sanitizeXlsxFilename(rawName)
   const exportRoot = resolve(ctx.config.exportDir)
   const savePath = readString(args, 'savePath', false, false)
   let target: string
@@ -184,7 +218,179 @@ const ownerTokenProp = {
 }
 const savePathProp = {
   type: 'string',
-  description: '可选：导出 .xlsx 保存为本地文件或目录；省略则保存到 COLANWRITE_EXPORT_DIR（默认系统临时目录）',
+  description: '可选：导出文件保存为本地文件或目录（format=xlsx 时扩展名 .xlsx，format=csv 时 .csv）；省略则保存到 COLANWRITE_EXPORT_DIR（默认系统临时目录）',
+}
+const formatProp = {
+  type: 'string',
+  enum: ['xlsx', 'csv'],
+  description: '可选：导出格式，默认 xlsx（多工作表 .xlsx）；csv 为单表扁平 UTF-8 CSV（含 BOM、公式安全文本，绝不当作 .xlsx）',
+}
+const includeSummaryProp = {
+  type: 'boolean',
+  description: '可选：为 true 时在结果中附带脱敏摘要计数（收集表行/列数、选课课程/已选人数）；不返回名单、学号或文件内容，默认 false',
+}
+
+type OwnedKind = 'room' | 'collect' | 'enroll'
+
+interface OwnedCandidate {
+  kind?: OwnedKind
+  code: string
+}
+
+function stringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function toFiniteNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+/**
+ * 从已配置的 ownerTokens 映射键提取候选资源（不保留令牌值，只用于展示 hasCredential）。
+ * 同一短码同时出现 `<kind>:<code>` 与裸短码时，优先保留带类型的条目。
+ */
+function parseOwnerCandidates(ownerTokens: Record<string, string>): OwnedCandidate[] {
+  const byCode = new Map<string, OwnedCandidate>()
+  for (const [key, value] of Object.entries(ownerTokens)) {
+    if (typeof value !== 'string' || value.trim().length === 0) continue
+    const trimmedKey = key.trim()
+    if (!trimmedKey) continue
+    const colon = trimmedKey.indexOf(':')
+    let kind: OwnedKind | undefined
+    let rawCode = trimmedKey
+    if (colon > 0) {
+      const prefix = trimmedKey.slice(0, colon).trim().toLowerCase()
+      if (prefix !== 'room' && prefix !== 'collect' && prefix !== 'enroll') continue
+      kind = prefix
+      rawCode = trimmedKey.slice(colon + 1).trim()
+    }
+    const code = normalizeShortCode(rawCode) ?? rawCode.toUpperCase()
+    if (!code || code.includes(':')) continue
+    const existing = byCode.get(code)
+    if (existing) {
+      if (existing.kind && !kind) continue
+      if (!existing.kind && kind) byCode.set(code, { kind, code })
+      continue
+    }
+    byCode.set(code, kind ? { kind, code } : { code })
+  }
+  return [...byCode.values()]
+}
+
+async function enrichCollectEntry(config: McpConfig, entry: Record<string, unknown>, code: string): Promise<void> {
+  try {
+    const raw = await requestJson<unknown>(config, 'GET', `/api/forms/${encode(code)}/public`)
+    const form = isRecord(raw) && isRecord(raw['form']) ? raw['form'] : isRecord(raw) ? raw : {}
+    const title = stringField(form, 'title')
+    if (title !== undefined) entry['title'] = title
+    const status = stringField(form, 'status')
+    if (status !== undefined) entry['state'] = status
+    const deadlineAt = form['deadlineAt']
+    if (typeof deadlineAt === 'number' || deadlineAt === null) entry['deadlineAt'] = deadlineAt
+  } catch {
+    // 公开摘要不可用时保留 /api/join/:code 的结果，属于可接受的降级
+  }
+}
+
+async function enrichEnrollEntry(config: McpConfig, entry: Record<string, unknown>, code: string): Promise<void> {
+  try {
+    const raw = await requestJson<unknown>(config, 'GET', `/api/enroll/systems/${encode(code)}/public`)
+    const state = isRecord(raw) && isRecord(raw['state']) ? raw['state'] : {}
+    const system = isRecord(state['system']) ? state['system'] : {}
+    const title = stringField(system, 'title')
+    if (title !== undefined) entry['title'] = title
+    const phase = stringField(system, 'phase')
+    if (phase !== undefined) entry['state'] = phase
+  } catch {
+    // 公开快照不可用时保留 /api/join/:code 的结果，属于可接受的降级
+  }
+}
+
+async function resolveOwnedCandidate(config: McpConfig, candidate: OwnedCandidate): Promise<Record<string, unknown>> {
+  const entry: Record<string, unknown> = { code: candidate.code, hasCredential: true }
+  if (candidate.kind) entry['kind'] = candidate.kind
+  try {
+    const raw = await requestJson<unknown>(config, 'GET', `/api/join/${encode(candidate.code)}`)
+    const joined = isRecord(raw) ? raw : {}
+    const kindField = joined['kind']
+    const serverKind: OwnedKind | undefined =
+      kindField === 'room' || kindField === 'collect' || kindField === 'enroll' ? kindField : undefined
+    if (serverKind) entry['kind'] = serverKind
+    const returnedCode = stringField(joined, 'code')
+    if (returnedCode) entry['code'] = returnedCode
+    const title = stringField(joined, 'title')
+    if (title !== undefined) entry['title'] = title
+    if (serverKind === 'room') {
+      entry['state'] = joined['closed'] === true ? 'closed' : 'open'
+      if (typeof joined['hasPassword'] === 'boolean') entry['hasPassword'] = joined['hasPassword']
+      if (typeof joined['roomKind'] === 'string') entry['roomKind'] = joined['roomKind']
+    } else if (serverKind === 'collect') {
+      await enrichCollectEntry(config, entry, candidate.code)
+    } else if (serverKind === 'enroll') {
+      await enrichEnrollEntry(config, entry, candidate.code)
+    }
+    entry['available'] = true
+    return entry
+  } catch (error) {
+    entry['available'] = false
+    entry['error'] = redactText(error instanceof Error ? error.message : String(error), config)
+    return entry
+  }
+}
+
+function sanitizeCollectSummaryResponse(raw: unknown): Record<string, unknown> {
+  const envelope = isRecord(raw) ? raw : {}
+  const summary = isRecord(envelope['summary']) ? envelope['summary'] : isRecord(raw) ? raw : {}
+  const columnsRaw = Array.isArray(summary['columns']) ? summary['columns'] : []
+  const columns = columnsRaw.filter(isRecord).map((column) => ({
+    id: typeof column['id'] === 'string' ? column['id'] : '',
+    label: typeof column['label'] === 'string' ? column['label'] : '',
+    type: typeof column['type'] === 'string' ? column['type'] : '',
+    filled: toFiniteNumber(column['filled']),
+  }))
+  const shards = Array.isArray(summary['shards']) ? summary['shards'].length : 0
+  return {
+    ...(typeof summary['formId'] === 'string' ? { formId: summary['formId'] } : {}),
+    totalRows: toFiniteNumber(summary['totalRows']),
+    authors: toFiniteNumber(summary['authors']),
+    shardCount: shards,
+    columnCount: columns.length,
+    columns,
+  }
+}
+
+function sanitizeEnrollSummaryResponse(raw: unknown): Record<string, unknown> {
+  const envelope = isRecord(raw) ? raw : {}
+  const state = isRecord(envelope['state']) ? envelope['state'] : envelope
+  const system = isRecord(state['system']) ? state['system'] : {}
+  const coursesRaw = Array.isArray(state['courses']) ? state['courses'] : []
+  const courses = coursesRaw.filter(isRecord).map((course) => {
+    const capacity = toFiniteNumber(course['capacity'])
+    const enrolled = toFiniteNumber(course['used'] ?? course['enrolled'])
+    const remainingRaw = course['remaining']
+    const remaining = typeof remainingRaw === 'number' && Number.isFinite(remainingRaw)
+      ? remainingRaw
+      : Math.max(0, capacity - enrolled)
+    return {
+      id: typeof course['id'] === 'string' ? course['id'] : '',
+      title: typeof course['title'] === 'string' ? course['title'] : '',
+      capacity,
+      enrolled,
+      remaining,
+    }
+  })
+  const totalCapacity = courses.reduce((sum, course) => sum + course.capacity, 0)
+  const enrolledCount = courses.reduce((sum, course) => sum + course.enrolled, 0)
+  return {
+    systemId: typeof system['id'] === 'string' ? system['id'] : '',
+    title: typeof system['title'] === 'string' ? system['title'] : '',
+    phase: typeof system['phase'] === 'string' ? system['phase'] : null,
+    courseCount: courses.length,
+    totalCapacity,
+    enrolledCount,
+    courses,
+  }
 }
 
 export const TOOLS: McpTool[] = [
@@ -210,6 +416,41 @@ export const TOOLS: McpTool[] = [
     async run(args, ctx) {
       const code = readString(args, 'code', true)!
       return requestJson(ctx.config, 'GET', `/api/join/${encode(code)}`)
+    },
+  },
+  {
+    name: 'owned_resources',
+    description: '只读列出已配置在 COLANWRITE_OWNER_TOKENS / 映射文件中的可管理资源（房间、收集表、选课系统）短码、标题与状态；不返回任何令牌值或名单，单条资源不可达时标记 available:false。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: {
+          type: 'string',
+          enum: ['room', 'collect', 'enroll'],
+          description: '可选：只列出指定类型的资源',
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    async run(args, ctx) {
+      const rawKind = readString(args, 'kind', false)
+      let kindFilter: OwnedKind | undefined
+      if (rawKind !== undefined) {
+        const lower = rawKind.toLowerCase()
+        if (lower !== 'room' && lower !== 'collect' && lower !== 'enroll') {
+          throw new ToolError('参数 kind 必须是 room、collect 或 enroll 之一')
+        }
+        kindFilter = lower
+      }
+      const candidates = parseOwnerCandidates(ctx.config.ownerTokens)
+        .filter((candidate) => !kindFilter || !candidate.kind || candidate.kind === kindFilter)
+      const resolved = await Promise.all(candidates.map(async (candidate) => {
+        const entry = await resolveOwnedCandidate(ctx.config, candidate)
+        return entry
+      }))
+      const resources = resolved.filter((entry) => !kindFilter || entry['kind'] === kindFilter)
+      return { resources, count: resources.length }
     },
   },
   {
@@ -483,20 +724,37 @@ export const TOOLS: McpTool[] = [
   },
   {
     name: 'collect_export_excel',
-    description: '创建者导出收集表全部有效行与统计为真正的 .xlsx 文件；返回保存路径、文件名与字节数。',
+    description: '创建者导出收集表全部有效行与统计为工作簿：默认 .xlsx，也可用 format:"csv" 导出单表扁平 CSV（不是 xlsx）；返回保存路径、文件名与字节数，可选 includeSummary 返回脱敏计数摘要。',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, ownerToken: ownerTokenProp, savePath: savePathProp },
+      properties: {
+        id: { type: 'string' },
+        ownerToken: ownerTokenProp,
+        savePath: savePathProp,
+        includeSummary: includeSummaryProp,
+        format: formatProp,
+      },
       required: ['id'],
       additionalProperties: false,
     },
     async run(args, ctx) {
       const id = readString(args, 'id', true)!
+      const format = readExportFormat(args)
+      const includeSummary = readBoolean(args, 'includeSummary', false) ?? false
       const ownerToken = resolveOwnerToken(ctx, 'collect', id, args)
-      const path = `/api/forms/${encode(id)}/export.xlsx`
+      let summary: Record<string, unknown> | undefined
+      if (includeSummary) {
+        const summaryPath = `/api/forms/${encode(id)}/summary`
+        const raw = await requestJson<unknown>(ctx.config, 'GET', summaryPath, bearer(ownerToken))
+        summary = sanitizeCollectSummaryResponse(raw)
+      }
+      const extension = format === 'csv' ? 'csv' : 'xlsx'
+      const path = `/api/forms/${encode(id)}/export.${extension}`
       const result = await requestBuffer(ctx.config, 'GET', path, bearer(ownerToken))
       ensureOk(result, path)
-      return saveExport(ctx, result, `collect-${id}.xlsx`, args)
+      const saved = saveExport(ctx, result, `collect-${id}.${extension}`, args, format)
+      if (summary === undefined) return saved
+      return { ...(saved as Record<string, unknown>), summary }
     },
   },
   {
@@ -811,29 +1069,47 @@ export const TOOLS: McpTool[] = [
   },
   {
     name: 'enroll_export_excel',
-    description: '创建者导出选课结果 .xlsx（系统信息、课程汇总、完整选课名单）；返回保存路径、文件名与字节数。',
+    description: '创建者导出选课结果：默认 .xlsx（系统信息、课程汇总、完整选课名单），也可用 format:"csv" 导出单表扁平名单 CSV（不是 xlsx）；返回保存路径、文件名与字节数，可选 includeSummary 返回课程与已选人数脱敏计数。',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string' }, ownerToken: ownerTokenProp, savePath: savePathProp },
+      properties: {
+        id: { type: 'string' },
+        ownerToken: ownerTokenProp,
+        savePath: savePathProp,
+        includeSummary: includeSummaryProp,
+        format: formatProp,
+      },
       required: ['id'],
       additionalProperties: false,
     },
     async run(args, ctx) {
       const id = readString(args, 'id', true)!
+      const format = readExportFormat(args)
+      const includeSummary = readBoolean(args, 'includeSummary', false) ?? false
       const ownerToken = resolveOwnerToken(ctx, 'enroll', id, args)
-      const path = `/api/enroll/systems/${encode(id)}/export.xlsx`
+      let summary: Record<string, unknown> | undefined
+      if (includeSummary) {
+        const adminPath = `/api/enroll/systems/${encode(id)}/admin`
+        const raw = await requestJson<unknown>(ctx.config, 'GET', adminPath, bearer(ownerToken))
+        summary = sanitizeEnrollSummaryResponse(raw)
+      }
+      const extension = format === 'csv' ? 'csv' : 'xlsx'
+      const path = `/api/enroll/systems/${encode(id)}/export.${extension}`
       const result = await requestBuffer(ctx.config, 'GET', path, bearer(ownerToken))
       ensureOk(result, path)
-      return saveExport(ctx, result, `enroll-${id}.xlsx`, args)
+      const saved = saveExport(ctx, result, `enroll-${id}.${extension}`, args, format)
+      if (summary === undefined) return saved
+      return { ...(saved as Record<string, unknown>), summary }
     },
   },
 ]
 
-export function listTools(): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+export function listTools(): Array<{ name: string; description: string; inputSchema: Record<string, unknown>; annotations?: Record<string, boolean> }> {
   return TOOLS.map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
+    ...(tool.annotations ? { annotations: tool.annotations } : {}),
   }))
 }
 
@@ -841,5 +1117,12 @@ export async function callTool(name: string, args: unknown, ctx: ToolContext): P
   const tool = TOOLS.find((item) => item.name === name)
   if (!tool) throw new ToolError(`未知工具：${name}`)
   if (args !== undefined && args !== null && !isRecord(args)) throw new ToolError('工具参数必须是对象')
+  if (isRecord(args)) {
+    for (const forbidden of ['adminToken', 'admin_token', 'COLANWRITE_ADMIN_TOKEN']) {
+      if (Object.prototype.hasOwnProperty.call(args, forbidden)) {
+        throw new ToolError('管理令牌只能通过环境变量 COLANWRITE_ADMIN_TOKEN 提供，不能通过工具参数传入')
+      }
+    }
+  }
   return tool.run(isRecord(args) ? args : {}, ctx)
 }

@@ -4,12 +4,20 @@
  * 目标：
  * - 统一格式与级别，便于 journald / 文件 / 日志平台收集
  * - 默认写 stdout（error 写 stderr），不引入依赖
+ * - 可选按大小写文件并轮转，避免长期运行占满磁盘
  * - 对常见敏感字段做脱敏，避免口令、令牌进入日志
  *
  * 环境变量：
  *   LOG_LEVEL=error|warn|info|debug   默认 info
  *   LOG_FORMAT=text|json              默认 text
+ *   LOG_FILE=<path>                   设置后写入文件并轮转
+ *   LOG_MAX_BYTES=<bytes>             单文件轮转阈值，默认 5242880（5 MiB）
+ *   LOG_MAX_FILES=<count>             保留历史文件数，默认 3，最大 20
  */
+
+import { appendFileSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+
 export type LogLevel = "error" | "warn" | "info" | "debug"
 export type LogFormat = "text" | "json"
 
@@ -22,6 +30,104 @@ export interface LoggerOptions {
   format?: LogFormat
   now?: () => Date
   write?: (line: string, level: LogLevel) => void
+  /** 设置后覆盖 LOG_FILE，写入该文件并按大小轮转 */
+  file?: string
+  /** 单文件轮转字节阈值，默认 LOG_MAX_BYTES 或 5 MiB */
+  maxFileBytes?: number
+  /** 保留历史文件数（.1 .. .N），0 表示截断，默认 LOG_MAX_FILES 或 3 */
+  maxFiles?: number
+}
+
+export interface RotatingFileWriterOptions {
+  file: string
+  maxBytes?: number
+  maxFiles?: number
+}
+
+const DEFAULT_MAX_FILE_BYTES = 5 * 1024 * 1024
+const DEFAULT_MAX_FILES = 3
+const HARD_MAX_FILES = 20
+
+function positiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback
+  const value = Number(raw)
+  return Number.isInteger(value) && value > 0 ? value : fallback
+}
+
+function nonNegativeInt(raw: string | undefined, fallback: number): number {
+  if (!raw || raw.trim() === "") return fallback
+  const value = Number(raw)
+  return Number.isInteger(value) && value >= 0 ? Math.min(HARD_MAX_FILES, value) : fallback
+}
+
+/** 最小文件写入器：按行追加，超过阈值时轮转为 `<file>.1` .. `<file>.N`。 */
+export function createRotatingFileWriter(options: RotatingFileWriterOptions): (line: string, level: LogLevel) => void {
+  const file = options.file
+  const maxBytes = options.maxBytes !== undefined && Number.isInteger(options.maxBytes) && options.maxBytes > 0
+    ? options.maxBytes
+    : DEFAULT_MAX_FILE_BYTES
+  const maxFiles = options.maxFiles !== undefined && Number.isInteger(options.maxFiles) && options.maxFiles >= 0
+    ? Math.min(HARD_MAX_FILES, options.maxFiles)
+    : DEFAULT_MAX_FILES
+  let dirReady = false
+  let warned = false
+
+  const warnOnce = (message: string): void => {
+    if (warned) return
+    warned = true
+    try { process.stderr.write("[logger] " + message + "\n") } catch { /* 忽略 stderr 写入失败 */ }
+  }
+
+  const ensureDir = (): void => {
+    if (dirReady) return
+    mkdirSync(dirname(file), { recursive: true })
+    dirReady = true
+  }
+
+  const exists = (path: string): boolean => {
+    try {
+      statSync(path)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const rotate = (): void => {
+    if (maxFiles <= 0) {
+      writeFileSync(file, "", { encoding: "utf8" })
+      return
+    }
+    rmSync(`${file}.${maxFiles}`, { force: true })
+    for (let index = maxFiles - 1; index >= 1; index--) {
+      const source = `${file}.${index}`
+      if (!exists(source)) continue
+      const target = `${file}.${index + 1}`
+      rmSync(target, { force: true })
+      renameSync(source, target)
+    }
+    renameSync(file, `${file}.1`)
+  }
+
+  return (line: string, _level: LogLevel): void => {
+    const payload = line + "\n"
+    try {
+      ensureDir()
+      let size = 0
+      try { size = statSync(file).size } catch { /* 文件尚不存在 */ }
+      if (size > 0 && size + Buffer.byteLength(payload, "utf8") > maxBytes) {
+        try {
+          rotate()
+        } catch (error) {
+          warnOnce("日志轮转失败，将继续追加当前文件: " + (error instanceof Error ? error.message : String(error)))
+        }
+      }
+      appendFileSync(file, payload, { encoding: "utf8", mode: 0o600 })
+    } catch (error) {
+      try { process.stderr.write(payload) } catch { /* 忽略 */ }
+      warnOnce("日志文件写入失败，已回退到标准错误: " + (error instanceof Error ? error.message : String(error)))
+    }
+  }
 }
 
 const LEVEL_WEIGHT: Record<LogLevel, number> = { error: 0, warn: 1, info: 2, debug: 3 }
@@ -43,10 +149,12 @@ function errorFields(error: Error): LogFields {
   const out: LogFields = { name: error.name, message: error.message }
   const code = (error as NodeJS.ErrnoException).code
   if (code) out["code"] = code
+  const syscall = (error as NodeJS.ErrnoException).syscall
+  if (syscall) out["syscall"] = syscall
   return out
 }
 
-/** 对字段值做归一化并脱敏；错误只保留 name/message/code，避免日志过大。 */
+/** 对字段值做归一化并脱敏；错误只保留 name/message/code/syscall，避免日志过大。 */
 export function normalizeFields(fields?: LogFields): LogFields {
   const out: LogFields = {}
   if (!fields) return out
@@ -86,10 +194,21 @@ export class Logger {
     this.level = options.level ?? envLevel()
     this.format = options.format ?? envFormat()
     this.now = options.now ?? (() => new Date())
-    this.write = options.write ?? ((line, level) => {
-      const stream = level === "error" ? process.stderr : process.stdout
-      stream.write(line + "\n")
-    })
+    const configuredFile = options.file ?? process.env["LOG_FILE"]
+    if (options.write) {
+      this.write = options.write
+    } else if (configuredFile) {
+      this.write = createRotatingFileWriter({
+        file: configuredFile,
+        maxBytes: options.maxFileBytes ?? positiveInt(process.env["LOG_MAX_BYTES"], DEFAULT_MAX_FILE_BYTES),
+        maxFiles: options.maxFiles ?? nonNegativeInt(process.env["LOG_MAX_FILES"], DEFAULT_MAX_FILES),
+      })
+    } else {
+      this.write = (line, level) => {
+        const stream = level === "error" ? process.stderr : process.stdout
+        stream.write(line + "\n")
+      }
+    }
     this.scope = scope
   }
 

@@ -1,3 +1,4 @@
+import { inflateRawSync } from 'node:zlib'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -64,6 +65,40 @@ async function startApi(extra: StackExtra = {}) {
 }
 
 interface ApiResult { status: number; body: any; headers: Headers }
+
+/** 读取 ZIP 条目名与文本内容（兼容 STORED 与 DEFLATE + data descriptor 的流式导出） */
+function readZipContents(bytes: Uint8Array): { names: string[]; text: string } {
+  const buf = Buffer.from(bytes)
+  let eocd = -1
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  }
+  assert.ok(eocd >= 0, '应包含 ZIP 目录结束记录')
+  const count = buf.readUInt16LE(eocd + 10)
+  let offset = buf.readUInt32LE(eocd + 16)
+  const names: string[] = []
+  const texts: string[] = []
+  for (let i = 0; i < count; i++) {
+    assert.equal(buf.readUInt32LE(offset), 0x02014b50, '中央目录条目签名')
+    const method = buf.readUInt16LE(offset + 10)
+    const compSize = buf.readUInt32LE(offset + 20)
+    const nameLen = buf.readUInt16LE(offset + 28)
+    const extraLen = buf.readUInt16LE(offset + 30)
+    const commentLen = buf.readUInt16LE(offset + 32)
+    const localOffset = buf.readUInt32LE(offset + 42)
+    const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString('utf8')
+    names.push(name)
+    assert.equal(buf.readUInt32LE(localOffset), 0x04034b50, '本地文件头签名')
+    const localNameLen = buf.readUInt16LE(localOffset + 26)
+    const localExtraLen = buf.readUInt16LE(localOffset + 28)
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen
+    const data = buf.subarray(dataStart, dataStart + compSize)
+    if (method === 8) texts.push(inflateRawSync(data).toString('utf8'))
+    else if (method === 0) texts.push(data.toString('utf8'))
+    offset += 46 + nameLen + extraLen + commentLen
+  }
+  return { names, text: names.join('\n') + '\n' + texts.join('\n') }
+}
 
 async function request(
   base: string,
@@ -182,6 +217,10 @@ test('选课 HTTP API：创建系统、公开脱敏、身份识别、凭 token �
   const admin = await request(app.base, 'GET', `/api/enroll/systems/${sid}/admin`, undefined, owner)
   assert.equal(admin.status, 200)
   assert.deepEqual((admin.body.state as EnrollAdminState).courses[0]!.roster, [])
+  const overCapOwner = await request(
+    app.base, 'GET', `/api/enroll/systems/${sid}/admin`, undefined, owner + '0'.repeat(65),
+  )
+  assert.equal(overCapOwner.status, 401, '创建者 Bearer token 仍受 128 长度上限约束')
 
   // 预留身份识别接口：默认占位实现
   const badIdentify = await identify(app.base, sid, { studentId: 'bad id' })
@@ -197,16 +236,29 @@ test('选课 HTTP API：创建系统、公开脱敏、身份识别、凭 token �
   if (!identifyBody.ok) throw new Error('identify failed')
   const tokenA = identifyBody.identityToken
   assert.ok(tokenA.length >= 16)
+  assert.ok(tokenA.length > 128, '签名身份 token 不应受创建者 128 字节上限限制')
+  assert.ok(tokenA.length <= 2048)
   assert.equal(identifyBody.identity.studentId, 'S001')
   assert.equal(identifyBody.identity.displayName, '张三')
   assert.equal(identifyBody.identity.provider, 'local-placeholder')
   assert.equal(identifyBody.identity.provisional, true)
   assert.equal(JSON.stringify(identifyBody.identity).includes('owner'), false)
 
-  // 公开快照带身份 token 时只返回本人状态；无效 token 明确 401
+  // 公开快照带身份 token 时只返回本人状态；无效/超长 token 明确 401
   const badTokenPublic = await request(app.base, 'GET', `/api/enroll/systems/${sid}/public`, undefined, 'not-a-real-token-value')
   assert.equal(badTokenPublic.status, 401)
   assert.equal(badTokenPublic.body.reason, 'IDENTITY_REQUIRED')
+  const oversizedPublic = await request(app.base, 'GET', `/api/enroll/systems/${sid}/public`, undefined, 'x'.repeat(2049))
+  assert.equal(oversizedPublic.status, 401, '超过身份 token 上限的 Bearer 不能降级为匿名')
+  assert.equal(oversizedPublic.body.reason, 'IDENTITY_REQUIRED')
+  const emptyBearerPublic = await fetch(app.base + `/api/enroll/systems/${sid}/public`, {
+    headers: { Authorization: 'Bearer' },
+  })
+  assert.equal(emptyBearerPublic.status, 401, '存在但格式错误的 Authorization 不能降级为匿名')
+  const malformedBearerPublic = await fetch(app.base + `/api/enroll/systems/${sid}/public`, {
+    headers: { Authorization: 'Basic abc' },
+  })
+  assert.equal(malformedBearerPublic.status, 401, '非 Bearer Authorization 不能降级为匿名')
   const mine = await request(app.base, 'GET', `/api/enroll/systems/${sid}/public`, undefined, tokenA)
   assert.equal(mine.status, 200)
   const mineState = mine.body.state as EnrollPublicState
@@ -600,6 +652,117 @@ test('选课生命周期 API：定时开始、到点自动广播、个人选课�
   assert.equal((await request(app.base, 'POST', `/api/enroll/systems/${sid}/close`, undefined, owner)).status, 200, '重复关闭幂等')
 })
 
+test('选课生命周期 API：定时结束设置/更新/取消、顺序校验、到点自动关闭广播与关闭后拒绝', { timeout: 15_000 }, async (t) => {
+  const app = await startApi()
+  const sockets: WebSocket[] = []
+  t.after(async () => {
+    for (const socket of sockets) { try { socket.terminate() } catch { /* 已断开 */ } }
+    await app.close()
+  })
+  const sys = await createSystem(app.base, '定时结束 API', [{ id: 'c1', title: '课程', capacity: 2 }], { autoStart: false })
+  const sid = sys.id
+  const owner = sys.ownerToken
+  const live = watchEnrollWs(app.wsBase, sid)
+  sockets.push(live.ws)
+  await live.opened
+  await waitFor(() => live.messages.length >= 1, '首帧')
+  assert.equal(live.messages[0]!.state.system.phase, 'pending')
+  assert.equal(live.messages[0]!.state.system.closeAt, null)
+
+  const closeUrl = `/api/enroll/systems/${sid}/schedule-close`
+  const startUrl = `/api/enroll/systems/${sid}/schedule`
+  const future = Date.now() + 600_000
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: future })).status, 401)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: future }, 'f'.repeat(64))).status, 403)
+  assert.equal((await request(app.base, 'POST', closeUrl, {}, owner)).status, 400)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: 'bad' }, owner)).status, 400)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: Date.now() - 1000 }, owner)).status, 400)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: Date.now() }, owner)).status, 400)
+
+  // 未开始阶段：设置、幂等、取消
+  const first = await request(app.base, 'POST', closeUrl, { closeAt: future }, owner)
+  assert.equal(first.status, 200)
+  assert.equal(first.body.system.phase, 'pending')
+  assert.equal(first.body.system.closeAt, future)
+  const admin1 = (await request(app.base, 'GET', `/api/enroll/systems/${sid}/admin`, undefined, owner)).body.state as EnrollAdminState
+  assert.equal(admin1.system.closeAt, future)
+  await waitFor(() => live.messages.some((msg) => msg.state.system.closeAt === future), '定时结束广播', 2000)
+  const same = await request(app.base, 'POST', closeUrl, { closeAt: future }, owner)
+  assert.equal(same.status, 200)
+  assert.equal(same.body.system.closeAt, future)
+  const adminSame = (await request(app.base, 'GET', `/api/enroll/systems/${sid}/admin`, undefined, owner)).body.state as EnrollAdminState
+  assert.equal(adminSame.version, admin1.version, '相同值幂等不推进版本')
+
+  const beforeCancel = live.messages.length
+  const cancelled = await request(app.base, 'POST', closeUrl, { closeAt: null }, owner)
+  assert.equal(cancelled.status, 200)
+  assert.equal(cancelled.body.system.closeAt, null)
+  await waitFor(
+    () => live.messages.length > beforeCancel && live.messages[live.messages.length - 1]!.state.system.closeAt === null,
+    '取消定时结束广播',
+    2000,
+  )
+
+  // 未开始阶段：定时开始与定时结束必须满足先后关系（双向）
+  const startAt = future - 120_000
+  const startScheduled = await request(app.base, 'POST', startUrl, { startAt }, owner)
+  assert.equal(startScheduled.status, 200)
+  assert.equal(startScheduled.body.system.startAt, startAt)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: startAt }, owner)).status, 400, '定时结束不能等于定时开始')
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: startAt - 1000 }, owner)).status, 400, '定时结束必须晚于定时开始')
+  const withBoth = await request(app.base, 'POST', closeUrl, { closeAt: future }, owner)
+  assert.equal(withBoth.status, 200)
+  assert.equal(withBoth.body.system.closeAt, future)
+  assert.equal(withBoth.body.system.startAt, startAt)
+  assert.equal((await request(app.base, 'POST', startUrl, { startAt: future }, owner)).status, 400, '定时开始不能等于定时结束')
+  assert.equal((await request(app.base, 'POST', startUrl, { startAt: future + 1000 }, owner)).status, 400, '定时开始必须早于定时结束')
+  const earlierStart = await request(app.base, 'POST', startUrl, { startAt: future - 180_000 }, owner)
+  assert.equal(earlierStart.status, 200)
+  assert.equal(earlierStart.body.system.startAt, future - 180_000)
+  assert.equal(earlierStart.body.system.closeAt, future)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: future - 180_000 }, owner)).status, 400)
+
+  // 手动开始保留定时结束，进行中可更新为最近时间并到点自动关闭
+  const manualStart = await request(app.base, 'POST', `/api/enroll/systems/${sid}/start`, undefined, owner)
+  assert.equal(manualStart.status, 200)
+  assert.equal(manualStart.body.system.phase, 'open')
+  assert.equal(manualStart.body.system.closeAt, future, '手动开始保留已设置的定时结束')
+  assert.equal(typeof manualStart.body.system.startedAt, 'number')
+  const startedAt = manualStart.body.system.startedAt as number
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: Date.now() }, owner)).status, 400)
+
+  const target = Date.now() + 700
+  const near = await request(app.base, 'POST', closeUrl, { closeAt: target }, owner)
+  assert.equal(near.status, 200)
+  assert.equal(near.body.system.phase, 'open')
+  assert.equal(near.body.system.closeAt, target)
+  await waitFor(() => live.messages.some((msg) => msg.state.system.phase === 'open' && msg.state.system.closeAt === target), '进行中定时结束广播', 2000)
+  await waitFor(() => live.messages.some((msg) => msg.state.system.phase === 'closed'), '定时结束自动关闭广播', 4000)
+  const autoClosed = (await request(app.base, 'GET', `/api/enroll/systems/${sid}/public`)).body.state as EnrollPublicState
+  assert.equal(autoClosed.system.phase, 'closed')
+  assert.equal(autoClosed.system.closeAt, null)
+  assert.equal(autoClosed.system.closedAt, target, 'closedAt 使用定时结束计划时间')
+  assert.equal(autoClosed.system.startedAt, startedAt)
+  assert.equal(autoClosed.system.startAt, null)
+
+  // 关闭后不能设置或取消定时结束
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: Date.now() + 60_000 }, owner)).status, 409)
+  assert.equal((await request(app.base, 'POST', closeUrl, { closeAt: null }, owner)).status, 409)
+
+  // 手动关闭同样清空定时结束
+  const manual = await createSystem(app.base, '手动关闭清空定时结束', [], { autoStart: false })
+  const manualCloseAt = Date.now() + 600_000
+  assert.equal(
+    (await request(app.base, 'POST', `/api/enroll/systems/${manual.id}/schedule-close`, { closeAt: manualCloseAt }, manual.ownerToken)).status,
+    200,
+  )
+  const manualClosed = await request(app.base, 'POST', `/api/enroll/systems/${manual.id}/close`, undefined, manual.ownerToken)
+  assert.equal(manualClosed.status, 200)
+  assert.equal(manualClosed.body.system.phase, 'closed')
+  assert.equal(manualClosed.body.system.closeAt, null)
+  assert.equal(typeof manualClosed.body.system.closedAt, 'number')
+})
+
 test('选课 WebSocket：必须指定系统、首帧公开快照、按系统隔离广播且不含名单', { timeout: 15_000 }, async (t) => {
   const app = await startApi()
   const sockets: WebSocket[] = []
@@ -761,9 +924,9 @@ test('选课 HTTP API：学生标识规则可视化配置接口、公开传播�
   assert.equal(bytes[1], 0x4b)
   assert.equal(bytes[2], 0x03)
   assert.equal(bytes[3], 0x04)
-  // STORED（不压缩）ZIP 内的 XML 可直接检索，验证工作表、规则、名单与统计
-  const archive = Buffer.from(bytes).toString('utf8')
-  assert.match(archive, /xl\/worksheets\/sheet1\.xml/)
+  const zip = readZipContents(bytes)
+  assert.ok(zip.names.includes('xl/worksheets/sheet1.xml'))
+  const archive = zip.text
   assert.equal(archive.includes('选课名单'), true)
   assert.equal(archive.includes('课程汇总'), true)
   assert.equal(archive.includes('系统信息'), true)

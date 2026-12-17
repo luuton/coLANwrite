@@ -10,6 +10,7 @@ import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
+import { ModeSwitch } from './ModeSwitch.tsx'
 import { SiteFooter } from './SiteFooter.tsx'
 import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
 import type { TemplateId } from './templates.ts'
@@ -23,12 +24,18 @@ interface LobbyProps {
   onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId, kind?: RoomKind) => void
   initialObserveOnly: boolean
   mode: CollabMode
+  onModeChange: (mode: CollabMode) => void
+  serverDisabled?: boolean
+  serverDisabledReason?: string
   invite: { code: string; rejected?: boolean; requiresPassword?: boolean; kind?: RoomKind } | null
   onCancelInvite: () => void
 }
 
 /** 首页：选择或创建房间。对应文档 §5.4 的方案 A（房间列表 + 手动短码）。 */
-export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly, mode, invite, onCancelInvite }: LobbyProps) {
+export function Lobby({
+  userName, onNameChange, onEnterRoom, initialObserveOnly, mode, onModeChange,
+  serverDisabled = false, serverDisabledReason, invite, onCancelInvite,
+}: LobbyProps) {
   const [rooms, setRooms] = useState<RoomSummary[]>([])
   const [serverOk, setServerOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
@@ -391,6 +398,22 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         ) : (
           <p className="lobby-hint">会显示在你的光标上，随时可改。</p>
         )}
+      </section>
+
+      <section className="lobby-card">
+        <h2>协作模式</h2>
+        <ModeSwitch
+          mode={mode}
+          peerCount={0}
+          onChange={onModeChange}
+          serverDisabled={serverDisabled}
+          serverDisabledReason={serverDisabledReason}
+        />
+        <p className="lobby-hint">
+          {mode === 'p2p'
+            ? 'P2P 直连：设备之间直接连接，只依赖信令；适合小规模房间。'
+            : '服务器模式：由服务端中转与持久化，适合较大规模；需要服务端在线。'}
+        </p>
       </section>
 
       <BackendPanel backend={resolveBackend()} />

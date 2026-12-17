@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { normalizeShortCode } from '@colanwrite/shared'
 import {
-  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSE_CAPACITY, MAX_ENROLL_TITLE_LENGTH,
+  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
+  MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
   MAX_STUDENT_ID_HINT_LENGTH, MAX_STUDENT_ID_PATTERN_LENGTH, STUDENT_ID_PATTERN_PRESETS,
   enrollPhaseText, isValidCapacity, isValidCourseId, normalizeEnrollTitle, normalizeStudentIdHint,
   testStudentIdPattern, validateStudentIdPattern,
@@ -12,12 +13,13 @@ import {
 } from '@colanwrite/shared/ownedFeatures'
 import {
   addEnrollCourse, closeEnrollSystem, deleteEnrollSystem, EnrollApiError,
-  exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollStart,
+  exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollClose, scheduleEnrollStart,
   setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse,
 } from '../../api/enroll.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
+import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 
 function formatCreatedAt(ts: number): string {
@@ -58,9 +60,34 @@ function isAuthError(error: unknown): boolean {
   return error instanceof EnrollApiError && (error.status === 401 || error.status === 403)
 }
 
+function parseAllowlistText(text: string): { ok: true; ids: string[] } | { ok: false; error: string } {
+  const parts = text
+    .split(/[\n,，;；]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const raw of parts) {
+    if (raw.length > MAX_ENROLL_STUDENT_ID_LENGTH) {
+      return { ok: false, error: `允许名单中的学号过长（最多 ${MAX_ENROLL_STUDENT_ID_LENGTH} 个字符）` }
+    }
+    if (/[\u0000-\u001F\u007F]/.test(raw)) {
+      return { ok: false, error: '允许名单不能包含控制字符' }
+    }
+    if (seen.has(raw)) continue
+    seen.add(raw)
+    ids.push(raw)
+  }
+  if (ids.length > MAX_ENROLL_ALLOWLIST) {
+    return { ok: false, error: `允许名单最多包含 ${MAX_ENROLL_ALLOWLIST} 个学号` }
+  }
+  return { ok: true, ids }
+}
+
 function AdminLanding({ invalid }: { invalid?: string }) {
   const dialog = useDialog()
   const [owned, setOwned] = useState<OwnedFeature[]>(() => loadOwnedFeatures('enroll'))
+  const [ownedQuery, setOwnedQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -68,6 +95,11 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [error, setError] = useState<string | null>(
     invalid ? '链接中的选课系统短码格式不正确' : null,
   )
+  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
+  const visibleOwned = trimmedOwnedQuery
+    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
+    : owned
+  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('enroll')
     setOwned(next)
@@ -92,9 +124,17 @@ function AdminLanding({ invalid }: { invalid?: string }) {
       return next
     })
   }
-  const allSelected = owned.length > 0 && owned.every((item) => selected.has(item.id))
+  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const toggleAll = (): void => {
-    setSelected(allSelected ? new Set() : new Set(owned.map((item) => item.id)))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (allSelected) {
+        for (const item of visibleOwned) next.delete(item.id)
+      } else {
+        for (const item of visibleOwned) next.add(item.id)
+      }
+      return next
+    })
   }
   const deleteSystems = async (items: OwnedFeature[]): Promise<void> => {
     if (deleteBusy || items.length === 0) return
@@ -174,8 +214,9 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             </div>
           </div>
           <p className="enroll-hint">
-            管理权限只保存在当前浏览器；换设备或清除浏览器数据后将无法进入管理后台。
-            可在首页「新建房间」中选择「选课系统」直接创建并进入后台。
+            管理权限只保存在当前浏览器，没有账号体系或后门找回；换设备或清除浏览器数据前，
+            请在原设备的选课系统管理后台生成一次性转移码，并在下方使用转移码导入。
+            也可在首页「新建房间」中选择「选课系统」直接创建并进入后台。
           </p>
         </section>
 
@@ -191,23 +232,46 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                     type="checkbox"
                     checked={allSelected}
                     onChange={toggleAll}
-                    disabled={deleteBusy}
-                    aria-label="全选选课系统"
+                    disabled={deleteBusy || visibleOwned.length === 0}
+                    aria-label="全选当前列表中的选课系统"
                   />
                   全选
                 </label>
-                <span className="enroll-owned-count">已选 {selected.size} / {owned.length}</span>
+                <span className="enroll-owned-count">
+                  已选 {selectedVisible.length} / {visibleOwned.length}
+                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
+                </span>
                 <button
                   type="button"
                   className="btn btn-danger enroll-owned-bulk-delete"
-                  disabled={deleteBusy || selected.size === 0}
-                  onClick={() => void deleteSystems(owned.filter((item) => selected.has(item.id)))}
+                  disabled={deleteBusy || selectedVisible.length === 0}
+                  onClick={() => void deleteSystems(selectedVisible)}
                 >
-                  {deleteBusy ? '正在删除…' : `删除所选（${selected.size}）`}
+                  {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
               </div>
-              <ul className="collect-form-list">
-                {owned.map((item) => (
+              <div className="collect-join-row enroll-owned-search">
+                <input
+                  className="input room-input"
+                  value={ownedQuery}
+                  onChange={(event) => setOwnedQuery(event.target.value)}
+                  placeholder="按短码或标题筛选我创建的选课系统"
+                  aria-label="按短码或标题筛选我创建的选课系统"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={deleteBusy}
+                />
+                {ownedQuery.trim() && (
+                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={deleteBusy}>
+                    清除
+                  </button>
+                )}
+              </div>
+              {visibleOwned.length === 0 ? (
+                <p className="collect-muted">没有匹配的选课系统。</p>
+              ) : (
+                <ul className="collect-form-list">
+                  {visibleOwned.map((item) => (
                   <li key={item.id} className="enroll-owned-row">
                     <input
                       type="checkbox"
@@ -238,7 +302,8 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                     </button>
                   </li>
                 ))}
-              </ul>
+                </ul>
+              )}
             </>
           )}
           {notice && (
@@ -265,6 +330,11 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             <button type="submit" className="btn-primary" disabled={!codeInput.trim() || deleteBusy}>打开管理后台</button>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
+          <OwnerTransferRedeemForm
+            idPrefix="enroll-landing"
+            note="在原设备的选课系统管理后台生成 12 位一次性转移码，输入后即可在本浏览器继续管理该选课系统。"
+          />
         </section>
       </main>
       <SiteFooter />
@@ -292,8 +362,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [phaseBusy, setPhaseBusy] = useState<string | null>(null)
   const [phaseError, setPhaseError] = useState<string | null>(null)
   const [scheduleInput, setScheduleInput] = useState('')
+  const [closeScheduleInput, setCloseScheduleInput] = useState('')
   const [patternInput, setPatternInput] = useState(DEFAULT_STUDENT_ID_PATTERN)
   const [studentIdHintInput, setStudentIdHintInput] = useState('')
+  const [allowlistInput, setAllowlistInput] = useState('')
   const [patternTestInput, setPatternTestInput] = useState('')
   const [ruleBusy, setRuleBusy] = useState(false)
   const [ruleError, setRuleError] = useState<string | null>(null)
@@ -333,24 +405,43 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setScheduleInput(state.system.phase === 'pending' && state.system.startAt !== null
       ? toDateTimeLocalValue(state.system.startAt)
       : '')
+    setCloseScheduleInput(state.system.phase !== 'closed' && state.system.closeAt !== null
+      ? toDateTimeLocalValue(state.system.closeAt)
+      : '')
   }, [state])
 
   const currentPattern = state?.system.studentIdPattern ?? ''
   const currentHint = state?.system.studentIdHint ?? ''
+  const currentAllowlistText = (state?.allowedStudentIds ?? []).join('\n')
   useEffect(() => {
     setPatternInput(currentPattern)
     setStudentIdHintInput(currentHint)
   }, [currentPattern, currentHint])
+  useEffect(() => {
+    setAllowlistInput(currentAllowlistText)
+  }, [currentAllowlistText])
 
   const patternValidation = validateStudentIdPattern(patternInput)
   const trimmedPatternInput = patternInput.trim()
   const trimmedHintInput = normalizeStudentIdHint(studentIdHintInput)
+  const allowlistParsed = parseAllowlistText(allowlistInput)
+  const currentAllowlistKey = allowlistParsed.ok ? allowlistParsed.ids.join('\n') : ''
+  const allowlistInvalidId = allowlistParsed.ok && patternValidation.ok
+    ? allowlistParsed.ids.find((id) => !testStudentIdPattern(patternValidation.value, id)) ?? null
+    : null
+  const allowlistError = !allowlistParsed.ok
+    ? allowlistParsed.error
+    : allowlistInvalidId !== null
+      ? `允许名单中的学号「${allowlistInvalidId}」不符合当前校验规则`
+      : null
   const patternTestResult = patternTestInput.trim().length > 0 && patternValidation.ok
     ? testStudentIdPattern(patternValidation.value, patternTestInput)
     : null
   const ruleDirty = !!state && (
     trimmedPatternInput !== state.system.studentIdPattern ||
-    (trimmedHintInput ?? '') !== state.system.studentIdHint
+    (trimmedHintInput ?? '') !== state.system.studentIdHint ||
+    !allowlistParsed.ok ||
+    currentAllowlistKey !== currentAllowlistText
   )
 
   const manualRefresh = async (): Promise<void> => {
@@ -457,7 +548,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     const ok = await dialog.confirm({
       title: `立即开始选课「${state.system.title}」？`,
       description: state.system.startAt !== null
-        ? '开始后学生即可选课或退课；已设置的定时开始会被取消。'
+        ? `开始后学生即可选课或退课；已设置的定时开始会被取消${state.system.closeAt !== null ? '，定时结束保持不变' : ''}。`
         : '开始后学生即可选课或退课。',
       confirmText: '开始选课',
       cancelText: '取消',
@@ -484,6 +575,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     const startAt = parseDateTimeLocalValue(scheduleInput)
     if (startAt === null) { setPhaseError('请选择有效的定时开始时间'); return }
     if (startAt <= Date.now()) { setPhaseError('定时开始时间必须晚于当前时间'); return }
+    if (state.system.closeAt !== null && startAt >= state.system.closeAt) {
+      setPhaseError('定时开始时间必须早于定时结束时间'); return
+    }
     setPhaseBusy('schedule')
     setPhaseError(null)
     setNotice(null)
@@ -525,14 +619,64 @@ function AdminConsole({ systemId }: { systemId: string }) {
     }
   }
 
+  const handleScheduleClose = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
+    const closeAt = parseDateTimeLocalValue(closeScheduleInput)
+    if (closeAt === null) { setPhaseError('请选择有效的定时结束时间'); return }
+    if (closeAt <= Date.now()) { setPhaseError('定时结束时间必须晚于当前时间'); return }
+    if (state.system.phase === 'pending' && state.system.startAt !== null && closeAt <= state.system.startAt) {
+      setPhaseError('定时结束时间必须晚于定时开始时间'); return
+    }
+    setPhaseBusy('schedule-close')
+    setPhaseError(null)
+    setNotice(null)
+    try {
+      const system = await scheduleEnrollClose(systemId, ownerToken, closeAt)
+      setNotice({ kind: 'ok', text: `已设置定时结束：${formatDateTime(system.closeAt ?? closeAt)}（到点自动关闭选课）。` })
+      await refresh()
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setPhaseError(errorText(error))
+    } finally {
+      setPhaseBusy(null)
+    }
+  }
+
+  const handleCancelCloseSchedule = async (): Promise<void> => {
+    if (phaseBusy || deleteBusy || !ownerToken || !state) return
+    if (state.system.phase === 'closed' || state.system.closeAt === null) return
+    const ok = await dialog.confirm({
+      title: '取消定时结束？',
+      description: '取消后选课不会自动关闭，你仍可手动关闭或重新设置定时结束时间。',
+      confirmText: '取消定时结束',
+      cancelText: '保留定时',
+      danger: true,
+    })
+    if (!ok) return
+    setPhaseBusy('cancel-close')
+    setPhaseError(null)
+    setNotice(null)
+    try {
+      await scheduleEnrollClose(systemId, ownerToken, null)
+      setNotice({ kind: 'ok', text: '已取消定时结束。' })
+      await refresh()
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setPhaseError(errorText(error))
+    } finally {
+      setPhaseBusy(null)
+    }
+  }
+
   const handleCloseSystem = async (): Promise<void> => {
     if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
     const pending = state.system.phase === 'pending'
     const ok = await dialog.confirm({
       title: `关闭选课「${state.system.title}」？`,
       description: pending
-        ? '当前系统尚未开始。关闭后学生将无法选课或退课，尚未到达的定时开始也会被取消；学生端仍可查看课程与个人选课结果，关闭后不能重新开始。'
-        : '关闭后学生将无法继续选课或退课，已选名单与名额结果会保留；学生端仍可查看个人选课结果，关闭后不能重新开始。',
+        ? '当前系统尚未开始。关闭后学生将无法选课或退课，尚未到达的定时开始或定时结束也会被取消；学生端仍可查看课程与个人选课结果，关闭后不能重新开始。'
+        : '关闭后学生将无法继续选课或退课，尚未到达的定时结束也会被取消；已选名单与名额结果会保留，学生端仍可查看个人选课结果，关闭后不能重新开始。',
       confirmText: '关闭选课',
       cancelText: '取消',
       danger: true,
@@ -604,12 +748,27 @@ function AdminConsole({ systemId }: { systemId: string }) {
       setRuleError(`学生端提示不能超过 ${MAX_STUDENT_ID_HINT_LENGTH} 个字符`)
       return
     }
+    if (!allowlistParsed.ok) { setRuleError(allowlistParsed.error); return }
+    const invalidAllowlistId = allowlistParsed.ids.find((id) => !testStudentIdPattern(validated.value, id))
+    if (invalidAllowlistId !== undefined) {
+      setRuleError(`允许名单中的学号「${invalidAllowlistId}」不符合当前校验规则`)
+      return
+    }
     setRuleBusy(true)
     setRuleError(null)
     setNotice(null)
     try {
-      await setEnrollStudentIdRule(systemId, ownerToken, { pattern: validated.value, hint })
-      setNotice({ kind: 'ok', text: '已保存学生标识校验规则，学生端会实时应用新规则。' })
+      await setEnrollStudentIdRule(systemId, ownerToken, {
+        pattern: validated.value,
+        hint,
+        allowedStudentIds: allowlistParsed.ids,
+      })
+      setNotice({
+        kind: 'ok',
+        text: allowlistParsed.ids.length > 0
+          ? `已保存学生标识校验规则与允许名单（${allowlistParsed.ids.length} 个学号），学生端会实时应用新规则。`
+          : '已保存学生标识校验规则，未启用允许名单；学生端会实时应用新规则。',
+      })
       await refresh()
     } catch (error) {
       if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
@@ -621,6 +780,15 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleExportExcel = async (): Promise<void> => {
     if (exportBusy || deleteBusy || !ownerToken || !state) return
+    const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
+    if (rosterCount >= 2000) {
+      const ok = await dialog.confirm({
+        title: '导出较大的选课结果？',
+        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
+      })
+      if (!ok) return
+    }
     setExportBusy(true)
     setNotice(null)
     try {
@@ -631,6 +799,32 @@ function AdminConsole({ systemId }: { systemId: string }) {
     } catch (error) {
       if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
       else setNotice({ kind: 'error', text: `导出 Excel 失败：${errorText(error)}` })
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
+  const handleExportCsv = async (): Promise<void> => {
+    if (exportBusy || deleteBusy || !ownerToken || !state) return
+    const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
+    if (rosterCount >= 2000) {
+      const ok = await dialog.confirm({
+        title: '导出较大的选课结果？',
+        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
+      })
+      if (!ok) return
+    }
+    setExportBusy(true)
+    setNotice(null)
+    try {
+      const blob = await exportEnrollCsv(systemId, ownerToken)
+      const fileName = buildFileName({ code: systemId, title: state.system.title, extension: 'csv' })
+      downloadBlob(fileName, blob)
+      setNotice({ kind: 'ok', text: `已导出 ${fileName}（单表扁平 CSV 名单；不含系统信息/课程汇总等工作表）。` })
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setNotice({ kind: 'error', text: `导出 CSV 失败：${errorText(error)}` })
     } finally {
       setExportBusy(false)
     }
@@ -662,7 +856,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
             <h2>仅创建者可见</h2>
             <p>当前浏览器没有选课系统 {systemId} 的管理权限，无法打开管理后台或查看完整名单。</p>
             <p className="collect-muted">
-              如果你要选课，请打开学生选课页面。管理权限仅在创建时保存到当前浏览器。
+              如果你要选课，请打开学生选课页面。管理权限仅在创建时保存到当前浏览器，没有后门也不能远程找回；
+              但原设备仍持有管理权限时可以生成一次性转移码，请在管理后台列表中使用转移码导入。
             </p>
             <div className="collect-state-actions">
               <a className="btn btn-primary" href={`${studentLink}`}>打开学生选课页面</a>
@@ -752,6 +947,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy}>
                 {exportBusy ? '正在导出…' : '导出 Excel'}
               </button>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy}>
+                导出 CSV
+              </button>
               <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy}>
                 {deleteBusy ? '正在删除…' : '删除选课系统'}
               </button>
@@ -762,17 +960,25 @@ function AdminConsole({ systemId }: { systemId: string }) {
           </p>
         </section>
 
+        <OwnerTransferGenerator
+          kind="enroll"
+          id={systemId}
+          ownerToken={ownerToken}
+          buttonLabel="转移管理权限"
+          onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
+        />
+
         <section className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
           <div className="enroll-lifecycle-head">
             <div>
               <h2>选课进行状态</h2>
               <p className="enroll-hint">
                 {state.system.phase === 'pending'
-                  ? state.system.startAt !== null
-                    ? `已设置定时开始：${formatDateTime(state.system.startAt)}。开始前学生可查看可选课程，但不能选课或退课。`
-                    : '尚未开始。学生可查看可选课程，但不能选课或退课；可手动立即开始或设置定时开始。'
+                  ? `${state.system.startAt !== null
+                      ? `已设置定时开始：${formatDateTime(state.system.startAt)}。开始前学生可查看可选课程，但不能选课或退课。`
+                      : '尚未开始。学生可查看可选课程，但不能选课或退课；可手动立即开始或设置定时开始。'}${state.system.closeAt !== null ? ` 已设置定时结束：${formatDateTime(state.system.closeAt)}，到点后自动关闭选课。` : ''}`
                   : state.system.phase === 'open'
-                    ? `选课进行中${state.system.startedAt !== null ? `（开始于 ${formatDateTime(state.system.startedAt)}）` : ''}，学生可以选课或退课。`
+                    ? `选课进行中${state.system.startedAt !== null ? `（开始于 ${formatDateTime(state.system.startedAt)}）` : ''}，学生可以选课或退课。${state.system.closeAt !== null ? `已设置定时结束：${formatDateTime(state.system.closeAt)}，到点后自动关闭选课。` : ''}`
                     : `选课已结束${state.system.startedAt !== null ? `（开始于 ${formatDateTime(state.system.startedAt)}）` : ''}${state.system.closedAt !== null ? `，关闭于 ${formatDateTime(state.system.closedAt)}` : ''}。学生端保留课程与个人选课结果，不能再选课或退课。`}
               </p>
             </div>
@@ -842,6 +1048,40 @@ function AdminConsole({ systemId }: { systemId: string }) {
               </button>
             </div>
           )}
+          {(state.system.phase === 'pending' || state.system.phase === 'open') && (
+            <form className="enroll-schedule-form" onSubmit={(event) => void handleScheduleClose(event)} noValidate>
+              <label htmlFor="admin-schedule-close-at">
+                <span>
+                  定时结束时间{state.system.closeAt !== null ? `（当前：${formatDateTime(state.system.closeAt)}）` : ''}
+                </span>
+                <input
+                  id="admin-schedule-close-at"
+                  className="input"
+                  type="datetime-local"
+                  value={closeScheduleInput}
+                  onChange={(event) => { setCloseScheduleInput(event.target.value); setPhaseError(null) }}
+                  disabled={!!phaseBusy || deleteBusy}
+                />
+              </label>
+              <button
+                type="submit"
+                className="btn-secondary"
+                disabled={!!phaseBusy || deleteBusy || !closeScheduleInput.trim()}
+              >
+                {phaseBusy === 'schedule-close' ? '正在保存…' : state.system.closeAt !== null ? '更新定时结束' : '保存定时结束'}
+              </button>
+              {state.system.closeAt !== null && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void handleCancelCloseSchedule()}
+                  disabled={!!phaseBusy || deleteBusy}
+                >
+                  {phaseBusy === 'cancel-close' ? '正在取消…' : '取消定时结束'}
+                </button>
+              )}
+            </form>
+          )}
           {phaseError && <p className="field-error" role="alert">{phaseError}</p>}
         </section>
 
@@ -907,6 +1147,26 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 aria-invalid={trimmedHintInput === null ? 'true' : 'false'}
               />
             </label>
+            <label htmlFor="admin-student-id-allowlist" className="enroll-rule-allowlist-field">
+              <span>允许名单（可选，每行或逗号分隔，最多 {MAX_ENROLL_ALLOWLIST} 个；留空表示不启用）</span>
+              <textarea
+                id="admin-student-id-allowlist"
+                className="input enroll-rule-allowlist"
+                rows={4}
+                value={allowlistInput}
+                onChange={(event) => { setAllowlistInput(event.target.value); setRuleError(null) }}
+                placeholder={'2026001\n2026002'}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={ruleBusy || deleteBusy}
+                aria-invalid={allowlistError !== null ? 'true' : 'false'}
+              />
+            </label>
+            <p className={`enroll-rule-status${allowlistError ? ' is-error' : ''}`} role="status">
+              {allowlistError ?? (allowlistParsed.ok && allowlistParsed.ids.length > 0
+                ? `名单包含 ${allowlistParsed.ids.length} 个学号；启用后只有名单内学号能通过身份验证，名单不会出现在学生端或公开接口中。`
+                : '未填写允许名单时，任何符合校验规则的学号都能识别身份；正式课堂建议导入班级名单并接入真实身份认证。')}
+            </p>
             <label htmlFor="admin-student-id-test">
               <span>测试输入（实时检查是否匹配当前规则）</span>
               <input
@@ -935,7 +1195,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={ruleBusy || deleteBusy || !patternValidation.ok || !ruleDirty || trimmedHintInput === null}
+                disabled={ruleBusy || deleteBusy || !patternValidation.ok || !ruleDirty || trimmedHintInput === null || !allowlistParsed.ok || allowlistInvalidId !== null}
               >
                 {ruleBusy ? '正在保存…' : '保存校验规则'}
               </button>

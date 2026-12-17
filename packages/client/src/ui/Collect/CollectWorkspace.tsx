@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type UIEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type UIEvent } from 'react'
 import type { CollabMode } from '@colanwrite/shared'
 import {
+  COLLECT_MAX_COLUMNS, COLLECT_MAX_LABEL_LENGTH,
   computeVisibleRange, collectColumnTypeLabel,
-  type CollectColumnSummary, type CollectForm, type CollectSummary,
+  type CollectColumnSummary, type CollectColumnType, type CollectForm, type CollectFormStatus,
+  type CollectSummary,
 } from '@colanwrite/shared/collect'
-import { exportFormExcel, getFormSummary } from '../../api/forms.ts'
+import {
+  exportFormCsv, exportFormExcel, getFormSummary, updateFormColumns, updateFormSettings,
+} from '../../api/forms.ts'
 import { useDialog } from '../Dialog.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 import { CellEditor } from './CollectCells.tsx'
@@ -12,6 +16,27 @@ import { collectFocusKey, useCollectSession, type CollectRowView } from './useCo
 
 const ROW_HEIGHT = 44
 const OVERSCAN_ROWS = 4
+const SUMMARY_DEBOUNCE_MS = 800
+
+const FORM_STATUS_LABELS: Record<CollectFormStatus, string> = {
+  open: '开放中',
+  closed: '已关闭',
+  archived: '已归档',
+}
+
+interface ColumnEditDraft {
+  key: string
+  /** 已有列保留稳定 ID；追加的新列没有 ID，由服务端分配 */
+  id?: string
+  label: string
+  type: CollectColumnType
+  required: boolean
+  optionsText: string
+}
+
+function parseOptionsText(text: string): string[] {
+  return text.split(/[\n,，]/).map((item) => item.trim()).filter((item) => item.length > 0)
+}
 
 export interface CollectWorkspaceProps {
   form: CollectForm
@@ -50,9 +75,14 @@ function summaryStatText(column: CollectColumnSummary): string {
 }
 
 export function CollectWorkspace({
-  form, userName, displayName, userColor, onNameChange, mode, ownerToken, onExit,
+  form: initialForm, userName, displayName, userColor, onNameChange, mode, ownerToken, onExit,
 }: CollectWorkspaceProps) {
   const dialog = useDialog()
+  const [form, setForm] = useState<CollectForm>(initialForm)
+  useEffect(() => { setForm(initialForm) }, [initialForm])
+  // 兼容旧版接口返回缺少新字段的表单对象
+  const formStatus = form.status ?? 'open'
+  const deadlineAt = form.deadlineAt ?? null
   const session = useCollectSession({
     form,
     userName: displayName,
@@ -63,6 +93,11 @@ export function CollectWorkspace({
   })
   const [adding, setAdding] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const [editingColumns, setEditingColumns] = useState(false)
+  const [columnDrafts, setColumnDrafts] = useState<ColumnEditDraft[]>([])
+  const [columnsBusy, setColumnsBusy] = useState(false)
+  const [columnsError, setColumnsError] = useState<string | null>(null)
   const [actionMessage, setActionMessage] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null)
   const [copied, setCopied] = useState(false)
   const [summary, setSummary] = useState<CollectSummary | null>(null)
@@ -70,6 +105,7 @@ export function CollectWorkspace({
   const [summaryLoading, setSummaryLoading] = useState(false)
   const summaryRequestRef = useRef(0)
   const summaryTimerRef = useRef<number | undefined>(undefined)
+  const summaryPendingRef = useRef(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const wantBottomRef = useRef(false)
   const [scrollTick, setScrollTick] = useState(0)
@@ -94,11 +130,29 @@ export function CollectWorkspace({
   }, [form.id, ownerToken])
 
   const scheduleSummary = useCallback((): void => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      // 页面在后台时跳过自动刷新，回到前台后再补一次，避免无意义抖动
+      summaryPendingRef.current = true
+      return
+    }
     if (summaryTimerRef.current !== undefined) window.clearTimeout(summaryTimerRef.current)
     summaryTimerRef.current = window.setTimeout(() => {
       summaryTimerRef.current = undefined
+      if (typeof document !== 'undefined' && document.hidden) {
+        summaryPendingRef.current = true
+        return
+      }
       void loadSummary()
-    }, 350)
+    }, SUMMARY_DEBOUNCE_MS)
+  }, [loadSummary])
+
+  const refreshSummaryNow = useCallback((): void => {
+    if (summaryTimerRef.current !== undefined) {
+      window.clearTimeout(summaryTimerRef.current)
+      summaryTimerRef.current = undefined
+    }
+    summaryPendingRef.current = false
+    void loadSummary()
   }, [loadSummary])
 
   useEffect(() => {
@@ -108,6 +162,18 @@ export function CollectWorkspace({
       if (summaryTimerRef.current !== undefined) window.clearTimeout(summaryTimerRef.current)
     }
   }, [loadSummary])
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const onVisibilityChange = (): void => {
+      if (!document.hidden && summaryPendingRef.current) {
+        summaryPendingRef.current = false
+        scheduleSummary()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [scheduleSummary])
 
   // 行数据指纹只随内容变化，用于让服务端汇总自动跟上远端填写者的提交与单元格修改；
   // 在线光标/连接状态变化不会改变指纹，避免无意义重算。
@@ -237,6 +303,14 @@ export function CollectWorkspace({
 
   const handleExportExcel = async (): Promise<void> => {
     if (exporting) return
+    if (summary && summary.totalRows >= 5000) {
+      const ok = await dialog.confirm({
+        title: '导出较大的收集表？',
+        description: `当前有效数据约 ${summary.totalRows} 行。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
+      })
+      if (!ok) return
+    }
     setExporting(true)
     setActionMessage(null)
     try {
@@ -248,6 +322,151 @@ export function CollectWorkspace({
       setActionMessage({ kind: 'error', text: `导出 Excel 失败：${err instanceof Error ? err.message : String(err)}` })
     } finally {
       setExporting(false)
+    }
+  }
+
+  const handleExportCsv = async (): Promise<void> => {
+    if (exporting) return
+    if (summary && summary.totalRows >= 5000) {
+      const ok = await dialog.confirm({
+        title: '导出较大的收集表？',
+        description: `当前有效数据约 ${summary.totalRows} 行。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
+      })
+      if (!ok) return
+    }
+    setExporting(true)
+    setActionMessage(null)
+    try {
+      const blob = await exportFormCsv(form.id, ownerToken)
+      const fileName = buildFileName({ code: form.id, title: form.title, extension: 'csv' })
+      downloadBlob(fileName, blob)
+      setActionMessage({ kind: 'ok', text: `已导出 ${fileName}（单表扁平 CSV，含全部有效数据；不含统计汇总工作表）。` })
+    } catch (err) {
+      setActionMessage({ kind: 'error', text: `导出 CSV 失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleLifecycleChange = async (next: CollectFormStatus): Promise<void> => {
+    if (lifecycleBusy) return
+    const confirmOptions = next === 'closed'
+      ? {
+          title: '关闭收集表？',
+          description: '关闭后填写者将无法继续提交，已收集的数据仍可查看和导出；之后可以重新开放。',
+          confirmText: '关闭收集',
+        }
+      : next === 'open'
+        ? {
+            title: '重新开放收集表？',
+            description: '重新开放后，填写者可以继续提交填写内容。',
+            confirmText: '重新开放',
+          }
+        : {
+            title: '归档收集表？',
+            description: '归档后不可恢复，填写者将无法继续填写，但已有数据仍可查看和导出。',
+            confirmText: '归档',
+            danger: true,
+          }
+    if (!(await dialog.confirm(confirmOptions))) return
+    setLifecycleBusy(true)
+    setActionMessage(null)
+    try {
+      const updated = await updateFormSettings(form.id, ownerToken, { status: next })
+      setForm(updated)
+      setActionMessage({
+        kind: 'ok',
+        text: next === 'closed'
+          ? '收集表已关闭，填写者不能再提交。'
+          : next === 'open'
+            ? '收集表已重新开放，填写者可以继续提交。'
+            : '收集表已归档，填写者不能再提交。',
+      })
+    } catch (err) {
+      setActionMessage({ kind: 'error', text: `更新收集表状态失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setLifecycleBusy(false)
+    }
+  }
+
+  const openColumnEditor = (): void => {
+    setColumnDrafts(form.columns.map((column) => ({
+      key: column.id,
+      id: column.id,
+      label: column.label,
+      type: column.type,
+      required: column.required === true,
+      optionsText: (column.options ?? []).join('\n'),
+    })))
+    setColumnsError(null)
+    setEditingColumns(true)
+  }
+
+  const closeColumnEditor = (): void => {
+    setEditingColumns(false)
+    setColumnsError(null)
+  }
+
+  const updateColumnDraft = (key: string, patch: Partial<ColumnEditDraft>): void => {
+    setColumnDrafts((current) => current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)))
+    setColumnsError(null)
+  }
+
+  const addColumnDraft = (): void => {
+    if (columnDrafts.length >= COLLECT_MAX_COLUMNS) {
+      setColumnsError(`最多 ${COLLECT_MAX_COLUMNS} 列`)
+      return
+    }
+    setColumnDrafts((current) => [...current, {
+      key: `new-${Date.now()}-${current.length}`,
+      label: '',
+      type: 'text',
+      required: false,
+      optionsText: '',
+    }])
+    setColumnsError(null)
+  }
+
+  const removeNewColumnDraft = (key: string): void => {
+    setColumnDrafts((current) => current.filter((draft) => draft.id !== undefined || draft.key !== key))
+    setColumnsError(null)
+  }
+
+  const handleSaveColumns = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (columnsBusy) return
+    const columns = []
+    for (let i = 0; i < columnDrafts.length; i++) {
+      const draft = columnDrafts[i]!
+      const label = draft.label.trim()
+      if (!label) {
+        setColumnsError(`第 ${i + 1} 列缺少标题`)
+        return
+      }
+      const entry: {
+        id?: string
+        label: string
+        type: CollectColumnType
+        required: boolean
+        options?: string[]
+      } = { label, type: draft.type, required: draft.required }
+      if (draft.id !== undefined) entry.id = draft.id
+      if (draft.type === 'select') entry.options = parseOptionsText(draft.optionsText)
+      columns.push(entry)
+    }
+    setColumnsBusy(true)
+    setColumnsError(null)
+    try {
+      const updated = await updateFormColumns(form.id, ownerToken, { columns })
+      setForm(updated)
+      setEditingColumns(false)
+      setActionMessage({ kind: 'ok', text: '列设置已保存；已有行的数据仍按原列 ID 对应。' })
+      scheduleSummary()
+    } catch (err) {
+      setColumnsError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setColumnsBusy(false)
     }
   }
 
@@ -267,6 +486,10 @@ export function CollectWorkspace({
         <div className="collect-title-group">
           <h1>{form.title}</h1>
           <span className="collect-code" title="收集表短码，可用于邀请他人填写">短码 {form.id}</span>
+          <span className="collect-owner-badge">状态：{FORM_STATUS_LABELS[formStatus] ?? formStatus}</span>
+          <span className="collect-meta">
+            截止：{deadlineAt !== null ? formatTimestamp(deadlineAt) : '不设截止'}
+          </span>
           <span className="collect-owner-badge">创建者管理 · 仅你可见全部内容</span>
         </div>
         <label className="collect-name-field">
@@ -310,8 +533,133 @@ export function CollectWorkspace({
         <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting}>
           {exporting ? '正在导出…' : '导出 Excel'}
         </button>
-        <span className="collect-actions-hint">只有你能看到全部填写内容与汇总；填写者只会看到表单并提交，无法进入此表格。</span>
+        <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting}>
+          导出 CSV
+        </button>
+        {formStatus === 'open' && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void handleLifecycleChange('closed')}
+            disabled={lifecycleBusy}
+          >
+            关闭收集
+          </button>
+        )}
+        {formStatus === 'closed' && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void handleLifecycleChange('open')}
+            disabled={lifecycleBusy}
+          >
+            重新开放
+          </button>
+        )}
+        {formStatus !== 'archived' && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void handleLifecycleChange('archived')}
+            disabled={lifecycleBusy}
+          >
+            归档
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => (editingColumns ? closeColumnEditor() : openColumnEditor())}
+          disabled={columnsBusy}
+        >
+          {editingColumns ? '收起列设置' : '编辑列'}
+        </button>
+        <span className="collect-actions-hint">只有你能看到全部填写内容与汇总；填写者只会看到表单并提交，无法进入此表格。关闭或归档后填写者不能再提交，已收集数据仍可导出。</span>
       </div>
+
+      {editingColumns && (
+        <form
+          className="collect-column-editor"
+          onSubmit={(event) => void handleSaveColumns(event)}
+          style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}
+        >
+          <div className="collect-summary-head">
+            <strong>编辑列</strong>
+            <span>已有列可改标题/必填并追加选项；新列只能追加在末尾，列类型不可修改。</span>
+          </div>
+          {columnDrafts.map((draft, index) => (
+            <div
+              key={draft.key}
+              className="collect-column-row"
+              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
+            >
+              <input
+                className="input"
+                value={draft.label}
+                maxLength={COLLECT_MAX_LABEL_LENGTH}
+                placeholder={`第 ${index + 1} 列标题`}
+                aria-label={`第 ${index + 1} 列标题`}
+                onChange={(event) => updateColumnDraft(draft.key, { label: event.target.value })}
+                disabled={columnsBusy}
+              />
+              <span className="collect-col-type">
+                {draft.id !== undefined ? `${draft.id} · ` : '新列 · '}{collectColumnTypeLabel(draft.type)}
+              </span>
+              <label className="collect-column-required">
+                <input
+                  type="checkbox"
+                  checked={draft.required}
+                  onChange={(event) => updateColumnDraft(draft.key, { required: event.target.checked })}
+                  disabled={columnsBusy}
+                />
+                必填
+              </label>
+              {draft.type === 'select' && (
+                <input
+                  className="input"
+                  value={draft.optionsText}
+                  placeholder="选项用换行或逗号分隔（只能追加，不能删除或改名已有选项）"
+                  aria-label={`第 ${index + 1} 列选项`}
+                  onChange={(event) => updateColumnDraft(draft.key, { optionsText: event.target.value })}
+                  disabled={columnsBusy}
+                />
+              )}
+              {draft.id === undefined && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => removeNewColumnDraft(draft.key)}
+                  disabled={columnsBusy}
+                >
+                  移除新列
+                </button>
+              )}
+            </div>
+          ))}
+          {columnsError && <p className="collect-alert is-error" role="alert">{columnsError}</p>}
+          <div className="collect-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={addColumnDraft}
+              disabled={columnsBusy || columnDrafts.length >= COLLECT_MAX_COLUMNS}
+            >
+              ＋ 添加新列
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={columnsBusy}>
+              {columnsBusy ? '正在保存…' : '保存列设置'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={closeColumnEditor}
+              disabled={columnsBusy}
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      )}
 
       <section className="collect-summary" aria-live="polite">
         <div className="collect-summary-head">
@@ -324,7 +672,7 @@ export function CollectWorkspace({
           <button
             type="button"
             className="btn-ghost collect-summary-refresh"
-            onClick={() => void loadSummary()}
+            onClick={refreshSummaryNow}
             disabled={summaryLoading}
           >
             {summaryLoading ? '刷新中…' : '刷新汇总'}

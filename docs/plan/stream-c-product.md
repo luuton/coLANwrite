@@ -108,7 +108,7 @@ checkServer()          // GET  /api/health
 ### 4.5 其他
 
 - [x] 版本回放时间轴（只读预览）
-- [ ] 移动端细节优化（软键盘、安全区）
+- [ ] 移动端细节优化（软键盘、安全区；2026-12-18 已做 `viewport-fit=cover` 安全区留白、输入框 16px 防缩放、选课身份表单与课程卡片窄屏布局，真机软键盘遮挡仍待验证）
 
 ---
 
@@ -199,3 +199,8 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-17 · Claude · 选课生命周期：新建系统默认未开始；`EnrollAdminPage` 增加生命周期状态卡片、手动开始、定时开始（本地 datetime-local 转毫秒时间戳保存/更新/取消）、关闭选课确认与阶段提示；学生 `EnrollPage` 显示未开始/进行中/已结束横幅，未开始/结束禁用操作，结束后展示「个人选课结果」并保留身份识别入口；`enrollOptimistic` 仅在进行中阶段叠加占位。新增生命周期服务/API/客户端测试，全量 313 测试、typecheck、`build:client` 与无头 Edge 冒烟（保存/取消定时、未开始预览、手动开始实时开放、关闭后个人结果）通过。
 
 - 2026-12-17 · Claude · 学生标识校验可视化配置与 Excel 导出入口：`EnrollAdminPage` 新增规则卡片（预设、正则校验状态、测试输入实时匹配、学生端提示、保存校验规则/恢复默认正则），学生端 `EnrollPage` 展示当前规则与自定义提示并用共享 `normalizeStudentIdForPattern`/`studentIdRuleErrorText` 校验；`CollectWorkspace` 与选课管理后台新增「导出 Excel」按钮，经 `api/forms.ts exportFormExcel`、`api/enroll.ts exportEnrollExcel` 与 `ui/export/download.ts downloadBlob` 下载真正 `.xlsx`。新增客户端/服务端规则与导出测试，全量 326 测试、typecheck、`build:client` 通过；实现与优化方向见 `docs/excel-export.md`、`docs/optimization-roadmap.md`。
+
+- 2026-12-18 · Claude · 0.4.0 路线图第一、二批（P0 加固、P1 持久化/导出、P2 体验）：
+  - P0/P1：生产默认 fail-closed 身份校验与允许名单、应用层令牌桶/冷却/导出互斥/输入上限、一次性创建者转移码与轮换、管理入口来源限制与 `sessionStorage`；选课 `enroll.json` 校验和快照 + `enroll.wal` 增量日志/压实/回滚与密钥环 HMAC 身份 token；收集表元数据校验和快照 + `forms.wal` 最小差异追加/重放/压实/停服写入；导出改为分块流式 DEFLATE、语义日期/数字与估算 API；日志可选按大小轮转。
+  - P2：DEFLATE/流式/估算与显式单表扁平 CSV（共享 `@colanwrite/shared/csv`、服务端 `export.csv` 路由、管理端「导出 CSV」按钮、MCP `format: "xlsx"|"csv"`）；选课新增 `closeAt` 定时自动关闭（`POST .../schedule-close`、250ms 到期裁决、管理端保存/取消、学生端截止提示与倒计时）；MCP 只读 `owned_resources`、resources/prompts、导出摘要与中文错误/TLS 覆盖。
+  - 同步版本号到 0.4.0（根目录及 client/server/shared/mcp 的 `package.json`、`package-lock.json` 与 MCP 硬编码版本）；typecheck、全量 483 测试、`build:client` 通过。剩余边界与未做项见 `docs/optimization-roadmap.md`、`docs/decisions.md` ADR-020。

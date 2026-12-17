@@ -1,6 +1,6 @@
 {
   "name": "@colanwrite/shared",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "main": "./src/index.ts",
@@ -12,9 +12,11 @@
     "./roomOwner": "./src/roomOwner.ts",
     "./enroll": "./src/enroll.ts",
     "./collect": "./src/collect.ts",
+    "./csv": "./src/csv.ts",
     "./ownedFeatures": "./src/ownedFeatures.ts",
     "./sheet": "./src/sheet.ts",
-    "./xlsx": "./src/xlsx.ts"
+    "./xlsx": "./src/xlsx.ts",
+    "./ownerTransfer": "./src/ownerTransfer.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

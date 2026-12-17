@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import type * as YTypes from 'yjs'
 import type { CollectForm, CollectPublicForm, CollectShardList, CollectSummary } from '@colanwrite/shared/collect'
+import { readZipText } from './xlsxZipReader.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'colanwrite-forms-api-'))
 const previousDir = process.env['COLANWRITE_DATA_DIR']
@@ -103,7 +104,7 @@ test('收集表 HTTP API：默认私密、创建者鉴权、公开表头/提交�
   const publicRes = await jsonReq(app.base, 'GET', `/api/forms/${form.id.toLowerCase()}/public`)
   assert.equal(publicRes.status, 200)
   const publicForm = publicRes.body.form as CollectPublicForm
-  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'id', 'title'])
+  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'deadlineAt', 'id', 'status', 'title'])
   assert.equal('shardCount' in publicForm, false)
   assert.equal((await jsonReq(app.base, 'GET', '/api/forms/ZZZZZZ/public')).status, 404)
   assert.equal((await jsonReq(app.base, 'GET', '/api/forms/BAD/public')).status, 400)
@@ -260,7 +261,7 @@ test('收集表分片同步：只有创建者 token 可连接分片，填写者�
     headers: { Authorization: `Bearer ${ownerToken}` },
   })
   assert.equal(exported.status, 200)
-  const archive = Buffer.from(await exported.arrayBuffer()).toString('utf8')
+  const archive = readZipText(new Uint8Array(await exported.arrayBuffer()))
   assert.equal(archive.includes('HTTP填写'), true)
   assert.equal(archive.includes('B-10'), true)
   assert.equal(archive.includes('A-1'), true)
@@ -294,7 +295,7 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   assert.equal(emptyDisposition.includes(`filename*=UTF-8''${emptyName}`), true, emptyDisposition)
   const emptyBytes = new Uint8Array(await emptyRes.arrayBuffer())
   assert.deepEqual([...emptyBytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04])
-  const emptyArchive = Buffer.from(emptyBytes).toString('utf8')
+  const emptyArchive = readZipText(emptyBytes)
   assert.equal(emptyArchive.includes('填写数据'), true)
   assert.equal(emptyArchive.includes('统计汇总'), true)
   assert.equal(emptyArchive.includes('选项统计'), true)
@@ -322,7 +323,7 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   const bytes = new Uint8Array(await res.arrayBuffer())
   assert.equal(bytes[0], 0x50)
   assert.equal(bytes[1], 0x4b)
-  const archive = Buffer.from(bytes).toString('utf8')
+  const archive = readZipText(bytes)
   // 数据 sheet、汇总 sheet、选项统计与原生数字单元格
   assert.equal(archive.includes('填写者0'), true)
   assert.equal(archive.includes('填写者2'), true)

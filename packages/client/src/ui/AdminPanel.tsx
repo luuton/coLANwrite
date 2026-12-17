@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom,
   adminRemoveCollectForm, adminRemoveEnrollSystem, verifyAdminToken,
@@ -14,7 +14,7 @@ import { clientLog } from '../log.ts'
  *
  * 能力：查看全部文档房间（含已关闭）、强制关闭/删除房间，查看并删除收集表与选课系统，
  * 以及运行时指标。收集表/选课系统属于统一短码命名空间下的「应用房间」。
- * 鉴权：管理接口需要 ADMIN_TOKEN；令牌存在 localStorage 仅为本机方便。
+ * 鉴权：管理接口需要 ADMIN_TOKEN；令牌仅保存在 sessionStorage（当前标签页会话），关闭标签页后需重新输入。
  */
 export function AdminPanel() {
   const dialog = useDialog()
@@ -32,6 +32,17 @@ export function AdminPanel() {
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [auto, setAuto] = useState(true)
+  const [query, setQuery] = useState('')
+  const trimmedQuery = query.trim().toLowerCase()
+  const filteredRooms = useMemo(() => trimmedQuery
+    ? rooms.filter((r) => r.code.toLowerCase().includes(trimmedQuery) || r.title.toLowerCase().includes(trimmedQuery))
+    : rooms, [rooms, trimmedQuery])
+  const filteredCollectForms = useMemo(() => trimmedQuery
+    ? collectForms.filter((form) => form.id.toLowerCase().includes(trimmedQuery) || form.title.toLowerCase().includes(trimmedQuery))
+    : collectForms, [collectForms, trimmedQuery])
+  const filteredEnrollSystems = useMemo(() => trimmedQuery
+    ? enrollSystems.filter((system) => system.id.toLowerCase().includes(trimmedQuery) || system.title.toLowerCase().includes(trimmedQuery))
+    : enrollSystems, [enrollSystems, trimmedQuery])
 
   const refresh = useCallback(async (t: string) => {
     if (!t) return
@@ -216,7 +227,8 @@ export function AdminPanel() {
         <section className="lobby-card">
           <h2>管理令牌</h2>
           <p className="lobby-hint">
-            请输入管理令牌（至少 8 个字符）。管理令牌由服务启动时提供。
+            请输入管理令牌（默认至少 8 个字符，推荐至少 32 位随机串）。管理令牌由服务启动时提供，
+            仅保存在当前标签页会话中，关闭标签页后需重新输入。
           </p>
           <div className="lobby-row">
             <input
@@ -259,6 +271,25 @@ export function AdminPanel() {
 
       {error && <p className="field-error" role="alert">{error}</p>}
 
+      <div className="admin-search">
+        <label htmlFor="admin-resource-filter">筛选资源</label>
+        <input
+          id="admin-resource-filter"
+          className="input room-input"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="按短码或标题筛选房间、收集表、选课系统"
+          aria-label="按短码或标题筛选资源"
+          autoComplete="off"
+          spellCheck={false}
+        />
+        {query.trim() && (
+          <button type="button" className="btn-ghost" onClick={() => setQuery('')}>
+            清除
+          </button>
+        )}
+      </div>
+
       {stats && (
         <dl className="admin-stats">
           <div><dt>房间总数</dt><dd>{stats.total}</dd></div>
@@ -282,9 +313,9 @@ export function AdminPanel() {
             </tr>
           </thead>
           <tbody>
-            {rooms.length === 0 ? (
-              <tr><td colSpan={9} className="admin-empty">暂无房间</td></tr>
-            ) : rooms.map((r) => (
+            {filteredRooms.length === 0 ? (
+              <tr><td colSpan={9} className="admin-empty">{trimmedQuery ? '没有匹配的房间' : '暂无房间'}</td></tr>
+            ) : filteredRooms.map((r) => (
               <tr key={r.code} className={r.closed ? 'is-closed' : ''}>
                 <td className="mono">
                   {r.code}
@@ -348,9 +379,9 @@ export function AdminPanel() {
               </tr>
             </thead>
             <tbody>
-              {collectForms.length === 0 ? (
-                <tr><td colSpan={7} className="admin-empty">暂无收集表</td></tr>
-              ) : collectForms.map((form) => (
+              {filteredCollectForms.length === 0 ? (
+                <tr><td colSpan={7} className="admin-empty">{trimmedQuery ? '没有匹配的收集表' : '暂无收集表'}</td></tr>
+              ) : filteredCollectForms.map((form) => (
                 <tr key={form.id}>
                   <td className="mono">{form.id}</td>
                   <td className="admin-title" title={form.title}>{form.title}</td>
@@ -386,9 +417,9 @@ export function AdminPanel() {
               </tr>
             </thead>
             <tbody>
-              {enrollSystems.length === 0 ? (
-                <tr><td colSpan={7} className="admin-empty">暂无选课系统</td></tr>
-              ) : enrollSystems.map((system) => (
+              {filteredEnrollSystems.length === 0 ? (
+                <tr><td colSpan={7} className="admin-empty">{trimmedQuery ? '没有匹配的选课系统' : '暂无选课系统'}</td></tr>
+              ) : filteredEnrollSystems.map((system) => (
                 <tr key={system.id}>
                   <td className="mono">{system.id}</td>
                   <td className="admin-title" title={system.title}>{system.title}</td>
