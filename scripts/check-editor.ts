@@ -378,6 +378,37 @@ async function checkLayout(a: Page, b: Page): Promise<void> {
   console.log('通过：表格、任务和链接共同恢复，桌面及 390px 页面和工具栏无横向溢出')
 }
 
+async function checkFollow(a: Page, b: Page): Promise<void> {
+  for (const page of [a, b]) await page.setViewportSize({ width: 1366, height: 900 })
+  await a.locator(editor).click()
+  await a.keyboard.press('Control+End')
+  for (let index = 1; index <= 30; index++) {
+    await a.keyboard.press('Enter')
+    await a.keyboard.insertText(`跟随测试段落 ${index}`)
+  }
+  await b.locator(`${editor} p`).filter({ hasText: '跟随测试段落 30' }).waitFor()
+  await b.locator('.editor-scroll').evaluate(el => { el.scrollTop = 0 })
+
+  const followButton = b.locator('.presence-panel .peer-follow-btn').filter({ hasText: '编辑甲' })
+  await followButton.click()
+  assert.equal(await followButton.getAttribute('aria-pressed'), 'true')
+  await b.locator('.editor-follow-banner').filter({ hasText: '正在跟随 编辑甲 的视口' }).waitFor()
+
+  const scrollTop = (page: Page) => page.locator('.editor-scroll').evaluate(el => el.scrollTop)
+  await a.locator(`${editor} p`).last().click()
+  await b.waitForFunction(() => (document.querySelector('.editor-scroll')?.scrollTop ?? 0) > 100)
+  assert.ok(await scrollTop(b) > 100, '乙应跟随甲的远端光标滚到文档后部')
+
+  await a.locator(`${editor} p`).first().click()
+  await b.waitForFunction(() => (document.querySelector('.editor-scroll')?.scrollTop ?? 1) < 20)
+  assert.ok(await scrollTop(b) < 20, '甲回到文档开头后乙的视口应跟随滚回')
+
+  await b.keyboard.press('Escape')
+  await b.locator('.editor-follow-banner').waitFor({ state: 'detached' })
+  assert.equal(await b.locator('.presence-panel .peer-follow-btn[aria-pressed="true"]').count(), 0)
+  console.log('通过：乙点击在线协作者开启跟随，甲移动光标时乙视口跟随，Esc 退出')
+}
+
 async function checkP2P(a: Page, b: Page): Promise<void> {
   for (const page of [a, b]) {
     await button(page, 'P2P 直连').click()
@@ -415,6 +446,7 @@ async function exercise(url: string): Promise<void> {
   await a.goto(url)
   await newRoom()
   await checkLayout(a, b)
+  await checkFollow(a, b)
   await checkP2P(a, b)
   assert.deepEqual(pageErrors, [], '页面出现未处理的异常')
 }
