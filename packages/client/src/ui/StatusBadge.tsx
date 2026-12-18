@@ -38,6 +38,9 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
     const timer = setTimeout(() => setSlow(true), 4000)
     return () => clearTimeout(timer)
   }, [disconnected, serverOrigin])
+  // ServerCheck 的检测结果属于用户操作，不能因 phase/slow 短暂抖动被卸载重置。
+  // 在 disconnected 期间保持挂载，仅用 hidden 控制是否显示。
+  const showServerCheck = slow || phase === 'offline' || phase === 'reconnecting'
 
   return (
     <div className={`status-badge phase-${phase}`}>
@@ -83,21 +86,21 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
           手动重连
         </button>
       )}
-      {disconnected && serverOrigin && (slow || phase === 'offline' || phase === 'reconnecting') && (
-        <ServerCheck key={serverOrigin} origin={serverOrigin} />
+      {disconnected && serverOrigin && (
+        <ServerCheck key={serverOrigin} origin={serverOrigin} hidden={!showServerCheck} />
       )}
     </div>
   )
 }
 
-function ServerCheck({ origin }: { origin: string }) {
+function ServerCheck({ origin, hidden }: { origin: string; hidden: boolean }) {
   const [result, setResult] = useState<'idle' | 'checking' | 'ok' | 'unavailable'>('idle')
   const check = async () => {
     setResult('checking')
     setResult(await checkServer(origin) ? 'ok' : 'unavailable')
   }
   return (
-    <div className="server-check">
+    <div className="server-check" hidden={hidden}>
       <span>当前修改尚未确认同步。服务 <strong>{origin}</strong></span>
       <button className="btn-reconnect" type="button" disabled={result === 'checking'} onClick={check}>
         {result === 'checking' ? '检测中…' : '检测连接'}

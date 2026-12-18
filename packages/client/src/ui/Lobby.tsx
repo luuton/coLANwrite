@@ -232,6 +232,9 @@ export function Lobby({
       return
     }
     if (mode === 'p2p') {
+      // P2P 分支不做异步房间检查，必须在所有提前 return 前结束 checking；
+      // 否则从「重新输入口令」以 invite 进入时 checking 初值为 true，口令输入框会一直禁用。
+      setChecking(false)
       // P2P 没有服务端房间记录：口令是否已设置只能依赖邀请参数或本机记忆
       const protectedP2p = invite?.requiresPassword || wasRoomProtected(normalized)
       if (rejected) {

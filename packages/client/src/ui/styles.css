@@ -322,6 +322,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: var(--text-muted);
   font-size: 0.75rem;
 }
+.server-check[hidden] { display: none; }
 .server-check [role="status"] { flex-basis: 100%; }
 .server-check a { color: var(--text); text-decoration: underline; }
 

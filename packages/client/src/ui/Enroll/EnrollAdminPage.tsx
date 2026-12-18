@@ -23,7 +23,11 @@ import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
-import { exportOwnedFeaturesZip, type BulkExportProgress } from '../export/bulkExport.ts'
+import {
+  exportOwnedFeaturesCsvZip, exportOwnedFeaturesZip, findLargeBulkExports, shouldConfirmLargeExport,
+  type BulkExportFormat, type BulkExportProgress,
+} from '../export/bulkExport.ts'
+import { buildEnrollArchive } from '../export/enrollArchive.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
 
 function formatCreatedAt(ts: number): string {
@@ -94,7 +98,8 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [ownedQuery, setOwnedQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [deleteBusy, setDeleteBusy] = useState(false)
-  const [exportBusy, setExportBusy] = useState(false)
+  const [exportPhase, setExportPhase] = useState<'checking' | 'exporting' | null>(null)
+  const [exportFormat, setExportFormat] = useState<BulkExportFormat | null>(null)
   const [exportProgress, setExportProgress] = useState<BulkExportProgress | null>(null)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [codeInput, setCodeInput] = useState(invalid ?? '')
@@ -106,6 +111,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
     : owned
   const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const exportBusy = exportPhase !== null
   const busy = deleteBusy || exportBusy
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('enroll')
@@ -200,29 +206,65 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     }
     setDeleteBusy(false)
   }
-  const exportSystems = async (items: OwnedFeature[]): Promise<void> => {
+  const exportSystems = async (items: OwnedFeature[], format: BulkExportFormat): Promise<void> => {
     if (busy || items.length === 0) return
     const single = items.length === 1 ? items[0]! : null
+    const csv = format === 'csv'
     const ok = await dialog.confirm({
-      title: single ? `导出选课系统「${single.title}」？` : `导出选中的 ${items.length} 个选课系统？`,
-      description: single
-        ? `将使用当前浏览器保存的创建者凭证导出该系统的 .xlsx（包含课程汇总与完整名单）。`
-        : `将依次使用当前浏览器保存的创建者凭证导出每个系统的 .xlsx（包含课程汇总与完整名单），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。`,
-      confirmText: '生成 ZIP',
+      title: csv
+        ? (single ? `导出选课系统「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个选课系统的 CSV？`)
+        : (single ? `导出选课系统「${single.title}」？` : `导出选中的 ${items.length} 个选课系统？`),
+      description: csv
+        ? (single
+          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .csv 扁平明细：每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个系统的 .csv 扁平明细（每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。')
+        : (single
+          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .xlsx（包含课程汇总与完整名单）。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个系统的 .xlsx（包含课程汇总与完整名单），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。'),
+      confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
       cancelText: '取消',
     })
     if (!ok) return
-    setExportBusy(true)
+    setExportPhase('checking')
+    setExportFormat(format)
     setNotice(null)
     setError(null)
     setExportProgress(null)
     try {
-      const result = await exportOwnedFeaturesZip(
-        'enroll',
-        items,
-        (item) => exportEnrollExcel(item.id, item.token),
-        { onProgress: setExportProgress, errorMessage: errorText },
-      )
+      if (csv) {
+        // 单资源导出对 ≥2000 条已选名单会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
+        const large = await findLargeBulkExports('enroll', items, async (item) => {
+          const snapshot = await fetchAdminEnrollState(item.id, item.token)
+          return snapshot.courses.reduce((sum, course) => sum + course.roster.length, 0)
+        }, setExportProgress)
+        if (large.length > 0) {
+          const largeText = large
+            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 条已选名单`)
+            .join('；')
+          const proceed = await dialog.confirm({
+            title: '导出较大的选课结果？',
+            description: `以下选课系统达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个系统吗？`,
+            confirmText: '继续导出',
+            cancelText: '取消',
+          })
+          if (!proceed) return
+        }
+      }
+      setExportPhase('exporting')
+      setExportProgress(null)
+      const result = csv
+        ? await exportOwnedFeaturesCsvZip(
+          'enroll',
+          items,
+          (item) => exportEnrollCsv(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: errorText },
+        )
+        : await exportOwnedFeaturesZip(
+          'enroll',
+          items,
+          (item) => exportEnrollExcel(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: errorText },
+        )
       const failureText = result.failures
         .map((item) => `「${item.title}」（${item.id}）：${item.message}`)
         .join('；')
@@ -237,17 +279,27 @@ function AdminLanding({ invalid }: { invalid?: string }) {
       const size = result.blob.size < 1048576
         ? `${(result.blob.size / 1024).toFixed(1)} KB`
         : `${(result.blob.size / 1048576).toFixed(2)} MB`
-      const okText = `${result.entries.length} 个选课系统已打包为 ${result.fileName}（${size}）`
+      const okText = csv
+        ? `${result.entries.length} 个选课系统的 CSV 已打包为 ${result.fileName}（${size}）`
+        : `${result.entries.length} 个选课系统已打包为 ${result.fileName}（${size}）`
+      const csvHint = csv ? '（每个条目为单表扁平 CSV 明细，不含系统信息、课程汇总等统计工作表）' : ''
       setNotice(result.failures.length > 0
-        ? { kind: 'error', text: `已导出 ${okText}；另有 ${result.failures.length} 个失败：${failureText}` }
-        : { kind: 'ok', text: `已导出 ${okText}。` })
+        ? { kind: 'error', text: `已导出 ${okText}${csvHint}；另有 ${result.failures.length} 个失败：${failureText}` }
+        : { kind: 'ok', text: `已导出 ${okText}${csvHint}。` })
     } catch (err) {
-      setExportProgress(null)
       setNotice({ kind: 'error', text: `导出失败：${errorText(err)}` })
     } finally {
-      setExportBusy(false)
+      setExportPhase(null)
+      setExportFormat(null)
       setExportProgress(null)
     }
+  }
+
+  const bulkExportLabel = (format: BulkExportFormat, idle: string): string => {
+    if (exportFormat !== format || exportPhase === null) return idle
+    if (exportPhase === 'checking') return '正在检查导出规模…'
+    if (exportProgress) return `正在导出 ${exportProgress.index}/${exportProgress.total}…`
+    return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
   }
   return (
     <div className="enroll-page enroll-admin-page">
@@ -301,11 +353,17 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
                   disabled={busy || selectedVisible.length === 0}
-                  onClick={() => void exportSystems(selectedVisible)}
+                  onClick={() => void exportSystems(selectedVisible, 'xlsx')}
                 >
-                  {exportBusy
-                    ? (exportProgress ? `正在导出 ${exportProgress.index}/${exportProgress.total}…` : '正在生成 ZIP…')
-                    : `导出所选 ZIP（${selectedVisible.length}）`}
+                  {bulkExportLabel('xlsx', `导出所选 ZIP（${selectedVisible.length}）`)}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary enroll-owned-bulk-export"
+                  disabled={busy || selectedVisible.length === 0}
+                  onClick={() => void exportSystems(selectedVisible, 'csv')}
+                >
+                  {bulkExportLabel('csv', `导出所选 CSV ZIP（${selectedVisible.length}）`)}
                 </button>
                 <button
                   type="button"
@@ -316,7 +374,14 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                   {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
               </div>
-              {exportProgress && (
+              {exportPhase === 'checking' && (
+                <p className="collect-muted" role="status">
+                  {exportProgress
+                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                    : '正在检查导出规模…'}
+                </p>
+              )}
+              {exportPhase === 'exporting' && exportProgress && (
                 <p className="collect-muted" role="status">
                   正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
                 </p>
@@ -441,6 +506,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [ruleBusy, setRuleBusy] = useState(false)
   const [ruleError, setRuleError] = useState<string | null>(null)
   const [exportBusy, setExportBusy] = useState(false)
+  const [archiveBusy, setArchiveBusy] = useState(false)
+  const [archiveStage, setArchiveStage] = useState<'xlsx' | 'csv' | 'pack' | null>(null)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -455,6 +522,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [importNotice, setImportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [importFailures, setImportFailures] = useState<Array<{ row: number; id: string; title: string; message: string }>>([])
   const importInputRef = useRef<HTMLInputElement>(null)
+
+  // 归档与导出/删除/阶段/规则/课程/导入互斥：任一侧进行中时另一侧都不能启动。
+  const archiveBlocked = archiveBusy || exportBusy || deleteBusy || importBusy ||
+    phaseBusy !== null || addBusy || ruleBusy || courseBusy !== null || refreshing
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!ownerToken) { setLoading(false); return }
@@ -524,7 +595,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   )
 
   const manualRefresh = async (): Promise<void> => {
-    if (importBusy) return
+    if (importBusy || archiveBusy) return
     setRefreshing(true)
     await refresh()
     setRefreshing(false)
@@ -540,7 +611,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleAddCourse = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (addBusy || importBusy || !ownerToken) return
+    if (addBusy || importBusy || archiveBusy || !ownerToken) return
     const id = newId.trim()
     const title = normalizeEnrollTitle(newTitle)
     const capacity = Number(newCapacity)
@@ -566,7 +637,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const startEdit = (course: EnrollCourseState): void => {
-    if (importBusy) return
+    if (importBusy || archiveBusy) return
     setEditingId(course.id)
     setEditTitle(course.title)
     setEditCapacity(String(course.capacity))
@@ -576,7 +647,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleSaveEdit = async (event: FormEvent<HTMLFormElement>, course: EnrollCourseState): Promise<void> => {
     event.preventDefault()
-    if (courseBusy || importBusy || !ownerToken) return
+    if (courseBusy || importBusy || archiveBusy || !ownerToken) return
     const title = normalizeEnrollTitle(editTitle)
     const capacity = Number(editCapacity)
     if (!title) { setCourseError(`课程标题需为 1-${MAX_ENROLL_TITLE_LENGTH} 个字符`); return }
@@ -599,7 +670,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleRemove = async (course: EnrollCourseState): Promise<void> => {
-    if (courseBusy || importBusy || !ownerToken || course.roster.length > 0) return
+    if (courseBusy || importBusy || archiveBusy || !ownerToken || course.roster.length > 0) return
     const ok = await dialog.confirm({
       title: `移除课程「${course.title}」？`,
       description: '只有无人选课的课程可以移除；移除后课程将从系统中删除。',
@@ -625,7 +696,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const clearImportPreview = (): void => {
-    if (importBusy) return
+    if (importBusy || archiveBusy) return
     setImportPreview(null)
     setImportProgress(null)
     setImportError(null)
@@ -636,7 +707,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file || importBusy || !state) return
+    if (!file || importBusy || archiveBusy || !state) return
     setImportPreview(null)
     setImportProgress(null)
     setImportError(null)
@@ -658,7 +729,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleConfirmImport = async (): Promise<void> => {
-    if (importBusy || !ownerToken || !state || !importPreview) return
+    if (importBusy || archiveBusy || !ownerToken || !state || !importPreview) return
     const { fileName, result } = importPreview
     if (result.errors.length > 0 || result.courses.length === 0) return
 
@@ -748,7 +819,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleStartSystem = async (): Promise<void> => {
-    if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
     const ok = await dialog.confirm({
       title: `立即开始选课「${state.system.title}」？`,
       description: state.system.startAt !== null
@@ -775,7 +846,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleScheduleStart = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
     const startAt = parseDateTimeLocalValue(scheduleInput)
     if (startAt === null) { setPhaseError('请选择有效的定时开始时间'); return }
     if (startAt <= Date.now()) { setPhaseError('定时开始时间必须晚于当前时间'); return }
@@ -798,7 +869,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCancelSchedule = async (): Promise<void> => {
-    if (phaseBusy || deleteBusy || !ownerToken || !state) return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     if (state.system.phase !== 'pending' || state.system.startAt === null) return
     const ok = await dialog.confirm({
       title: '取消定时开始？',
@@ -825,7 +896,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleScheduleClose = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
     const closeAt = parseDateTimeLocalValue(closeScheduleInput)
     if (closeAt === null) { setPhaseError('请选择有效的定时结束时间'); return }
     if (closeAt <= Date.now()) { setPhaseError('定时结束时间必须晚于当前时间'); return }
@@ -848,7 +919,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCancelCloseSchedule = async (): Promise<void> => {
-    if (phaseBusy || deleteBusy || !ownerToken || !state) return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     if (state.system.phase === 'closed' || state.system.closeAt === null) return
     const ok = await dialog.confirm({
       title: '取消定时结束？',
@@ -874,7 +945,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCloseSystem = async (): Promise<void> => {
-    if (phaseBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
     const pending = state.system.phase === 'pending'
     const ok = await dialog.confirm({
       title: `关闭选课「${state.system.title}」？`,
@@ -902,7 +973,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleDeleteSystem = async (): Promise<void> => {
-    if (deleteBusy || importBusy || !ownerToken || !state) return
+    if (deleteBusy || importBusy || archiveBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     const ok = await dialog.confirm({
       title: `删除选课系统「${state.system.title}」？`,
@@ -944,7 +1015,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleSaveRule = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (ruleBusy || deleteBusy || !ownerToken || !state) return
+    if (ruleBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     const validated = validateStudentIdPattern(patternInput)
     if (!validated.ok) { setRuleError(validated.error); return }
     const hint = normalizeStudentIdHint(studentIdHintInput)
@@ -983,9 +1054,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleExportExcel = async (): Promise<void> => {
-    if (exportBusy || deleteBusy || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
-    if (rosterCount >= 2000) {
+    if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
         title: '导出较大的选课结果？',
         description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
@@ -1009,9 +1080,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleExportCsv = async (): Promise<void> => {
-    if (exportBusy || deleteBusy || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
-    if (rosterCount >= 2000) {
+    if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
         title: '导出较大的选课结果？',
         description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
@@ -1033,6 +1104,58 @@ function AdminConsole({ systemId }: { systemId: string }) {
       setExportBusy(false)
     }
   }
+
+  const handleArchive = async (): Promise<void> => {
+    if (archiveBlocked || !ownerToken || !state || state.system.phase !== 'closed') return
+    const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
+    if (shouldConfirmLargeExport('enroll', rosterCount)) {
+      const ok = await dialog.confirm({
+        title: '归档较大的选课结果？',
+        description: `当前约 ${rosterCount} 条已选名单。将依次使用当前浏览器保存的创建者凭证导出完整 Excel 工作簿与扁平 CSV 名单，再在浏览器本地打包为含 manifest.json 的全量结束快照 ZIP；数据较大时可能需要数秒并占用较多内存，生成期间该系统的其他导出会被暂时拒绝。`,
+        confirmText: '继续归档',
+        cancelText: '取消',
+      })
+      if (!ok) return
+    }
+    setArchiveBusy(true)
+    setArchiveStage('xlsx')
+    setNotice(null)
+    try {
+      // 服务端导出互斥（同一系统同一时刻只允许一个导出），因此严格顺序调用，不能并发。
+      const xlsx = await exportEnrollExcel(systemId, ownerToken)
+      setArchiveStage('csv')
+      const csv = await exportEnrollCsv(systemId, ownerToken)
+      setArchiveStage('pack')
+      const archive = await buildEnrollArchive(state, { xlsx, csv })
+      downloadBlob(archive.fileName, archive.blob)
+      const size = archive.blob.size < 1048576
+        ? `${(archive.blob.size / 1024).toFixed(1)} KB`
+        : `${(archive.blob.size / 1048576).toFixed(2)} MB`
+      setNotice({
+        kind: 'ok',
+        text: `已生成结束归档 ${archive.fileName}（${size}；含完整 Excel 工作簿、扁平 CSV 名单与不含学号的 manifest.json）。`,
+      })
+    } catch (error) {
+      if (isAuthError(error)) {
+        setLoadError(errorText(error))
+        setLoadErrorAuth(true)
+        setNotice({ kind: 'error', text: '生成结束归档失败：创建者管理权限已失效，请重新确认管理权限后再试。' })
+      } else {
+        setNotice({ kind: 'error', text: `生成结束归档失败：${errorText(error)}` })
+      }
+    } finally {
+      setArchiveBusy(false)
+      setArchiveStage(null)
+    }
+  }
+
+  const archiveStageText = archiveStage === 'xlsx'
+    ? '正在生成结束归档 1 / 3：导出完整 Excel 工作簿…'
+    : archiveStage === 'csv'
+      ? '正在生成结束归档 2 / 3：导出扁平 CSV 名单…'
+      : archiveStage === 'pack'
+        ? '正在生成结束归档 3 / 3：本地打包 ZIP 与 manifest.json…'
+        : '正在生成结束归档…'
 
   const studentLink = `/enroll?system=${encodeURIComponent(systemId)}`
 
@@ -1142,23 +1265,37 @@ function AdminConsole({ systemId }: { systemId: string }) {
               </p>
             </div>
             <div className="enroll-admin-actions">
-              <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy}>
+              <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy || archiveBusy}>
                 {refreshing ? '刷新中…' : '刷新管理数据'}
               </button>
               <button type="button" className="btn-ghost" onClick={() => void handleCopyStudentLink()}>
                 {copiedLink ? '已复制学生链接' : '复制学生选课链接'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy}>
                 {exportBusy ? '正在导出…' : '导出 Excel'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy || archiveBusy}>
                 导出 CSV
               </button>
-              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy}>
+              {state.system.phase === 'closed' && (
+                <button
+                  type="button"
+                  className="btn btn-primary enroll-archive-button"
+                  onClick={() => void handleArchive()}
+                  disabled={archiveBlocked}
+                  title="打包完整 Excel 工作簿、扁平 CSV 名单与 manifest.json（不含学号）"
+                >
+                  {archiveBusy ? '正在归档…' : '一键归档 ZIP'}
+                </button>
+              )}
+              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy}>
                 {deleteBusy ? '正在删除…' : '删除选课系统'}
               </button>
             </div>
           </div>
+          {archiveBusy && (
+            <p className="collect-muted" role="status">{archiveStageText}</p>
+          )}
           <p className="enroll-hint">
             这是创建者专属页面，可查看完整名单并管理课程；请不要把本页链接当作学生选课链接分享。
           </p>
@@ -1195,7 +1332,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-primary"
                   onClick={() => void handleStartSystem()}
-                  disabled={!!phaseBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
                 >
                   {phaseBusy === 'start' ? '正在开始…' : '手动开始选课'}
                 </button>
@@ -1203,7 +1340,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-ghost"
                   onClick={() => void handleCloseSystem()}
-                  disabled={!!phaseBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
                 >
                   {phaseBusy === 'close' ? '正在关闭…' : '关闭选课'}
                 </button>
@@ -1217,13 +1354,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="datetime-local"
                     value={scheduleInput}
                     onChange={(event) => { setScheduleInput(event.target.value); setPhaseError(null) }}
-                    disabled={!!phaseBusy || deleteBusy}
+                    disabled={!!phaseBusy || archiveBusy || deleteBusy}
                   />
                 </label>
                 <button
                   type="submit"
                   className="btn-secondary"
-                  disabled={!!phaseBusy || deleteBusy || !scheduleInput.trim()}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !scheduleInput.trim()}
                 >
                   {phaseBusy === 'schedule' ? '正在保存…' : state.system.startAt !== null ? '更新定时开始' : '保存定时开始'}
                 </button>
@@ -1232,7 +1369,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="button"
                     className="btn-ghost"
                     onClick={() => void handleCancelSchedule()}
-                    disabled={!!phaseBusy || deleteBusy}
+                    disabled={!!phaseBusy || archiveBusy || deleteBusy}
                   >
                     {phaseBusy === 'cancel' ? '正在取消…' : '取消定时'}
                   </button>
@@ -1246,7 +1383,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 type="button"
                 className="btn btn-danger"
                 onClick={() => void handleCloseSystem()}
-                disabled={!!phaseBusy || deleteBusy}
+                disabled={!!phaseBusy || archiveBusy || deleteBusy}
               >
                 {phaseBusy === 'close' ? '正在关闭…' : '关闭选课'}
               </button>
@@ -1264,13 +1401,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="datetime-local"
                   value={closeScheduleInput}
                   onChange={(event) => { setCloseScheduleInput(event.target.value); setPhaseError(null) }}
-                  disabled={!!phaseBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
                 />
               </label>
               <button
                 type="submit"
                 className="btn-secondary"
-                disabled={!!phaseBusy || deleteBusy || !closeScheduleInput.trim()}
+                disabled={!!phaseBusy || archiveBusy || deleteBusy || !closeScheduleInput.trim()}
               >
                 {phaseBusy === 'schedule-close' ? '正在保存…' : state.system.closeAt !== null ? '更新定时结束' : '保存定时结束'}
               </button>
@@ -1279,7 +1416,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-ghost"
                   onClick={() => void handleCancelCloseSchedule()}
-                  disabled={!!phaseBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
                 >
                   {phaseBusy === 'cancel-close' ? '正在取消…' : '取消定时结束'}
                 </button>
@@ -1287,6 +1424,11 @@ function AdminConsole({ systemId }: { systemId: string }) {
             </form>
           )}
           {phaseError && <p className="field-error" role="alert">{phaseError}</p>}
+          {state.system.phase === 'closed' && (
+            <p className="enroll-hint">
+              选课已结束：可点击顶部「一键归档 ZIP」下载全量结束快照（完整 Excel 工作簿 + 扁平 CSV 名单 + 不含学号的 manifest.json）。
+            </p>
+          )}
         </section>
 
         <section className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
@@ -1311,7 +1453,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   setPatternInput(preset.pattern)
                   setRuleError(null)
                 }}
-                disabled={ruleBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy}
               >
                 {preset.label}
               </button>
@@ -1328,7 +1470,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 maxLength={MAX_STUDENT_ID_PATTERN_LENGTH}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy}
                 aria-invalid={!patternValidation.ok && patternInput.length > 0 ? 'true' : 'false'}
                 aria-describedby="admin-student-id-pattern-status"
               />
@@ -1347,7 +1489,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 onChange={(event) => { setStudentIdHintInput(event.target.value); setRuleError(null) }}
                 maxLength={MAX_STUDENT_ID_HINT_LENGTH}
                 placeholder="例如：请输入 10 位学号"
-                disabled={ruleBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy}
                 aria-invalid={trimmedHintInput === null ? 'true' : 'false'}
               />
             </label>
@@ -1362,7 +1504,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 placeholder={'2026001\n2026002'}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy}
                 aria-invalid={allowlistError !== null ? 'true' : 'false'}
               />
             </label>
@@ -1382,7 +1524,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 placeholder="输入示例学号查看是否匹配"
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy}
                 aria-invalid={patternTestResult === false ? 'true' : 'false'}
               />
             </label>
@@ -1399,7 +1541,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={ruleBusy || deleteBusy || !patternValidation.ok || !ruleDirty || trimmedHintInput === null || !allowlistParsed.ok || allowlistInvalidId !== null}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !patternValidation.ok || !ruleDirty || trimmedHintInput === null || !allowlistParsed.ok || allowlistInvalidId !== null}
               >
                 {ruleBusy ? '正在保存…' : '保存校验规则'}
               </button>
@@ -1407,7 +1549,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 type="button"
                 className="btn-ghost"
                 onClick={() => { setPatternInput(DEFAULT_STUDENT_ID_PATTERN); setRuleError(null) }}
-                disabled={ruleBusy || deleteBusy || (trimmedPatternInput === DEFAULT_STUDENT_ID_PATTERN && state.system.studentIdPattern === DEFAULT_STUDENT_ID_PATTERN)}
+                disabled={ruleBusy || archiveBusy || deleteBusy || (trimmedPatternInput === DEFAULT_STUDENT_ID_PATTERN && state.system.studentIdPattern === DEFAULT_STUDENT_ID_PATTERN)}
               >
                 恢复默认规则
               </button>
@@ -1454,22 +1596,22 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <span>课程编号</span>
               <input id="admin-new-course-id" className="input" value={newId}
                 onChange={(event) => { setNewId(event.target.value); setAddError(null) }}
-                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy || importBusy} />
+                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy || importBusy || archiveBusy} />
             </label>
             <label htmlFor="admin-new-course-title">
               <span>标题</span>
               <input id="admin-new-course-title" className="input" value={newTitle}
                 onChange={(event) => { setNewTitle(event.target.value); setAddError(null) }}
-                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy || importBusy} />
+                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy || importBusy || archiveBusy} />
             </label>
             <label htmlFor="admin-new-course-capacity">
               <span>容量</span>
               <input id="admin-new-course-capacity" className="input" type="number" min={1}
                 max={MAX_COURSE_CAPACITY} value={newCapacity}
                 onChange={(event) => { setNewCapacity(event.target.value); setAddError(null) }}
-                disabled={addBusy || importBusy} />
+                disabled={addBusy || importBusy || archiveBusy} />
             </label>
-            <button type="submit" className="btn-primary" disabled={addBusy || importBusy}>
+            <button type="submit" className="btn-primary" disabled={addBusy || importBusy || archiveBusy}>
               {addBusy ? '正在添加…' : '添加课程'}
             </button>
           </form>
@@ -1493,7 +1635,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               type="button"
               className="btn-secondary"
               onClick={() => importInputRef.current?.click()}
-              disabled={importBusy}
+              disabled={importBusy || archiveBusy}
             >
               {importBusy && !importProgress ? '正在解析文件…' : '选择 CSV/Excel 文件'}
             </button>
@@ -1502,12 +1644,12 @@ function AdminConsole({ systemId }: { systemId: string }) {
               type="file"
               accept=".csv,.xlsx"
               hidden
-              disabled={importBusy}
+              disabled={importBusy || archiveBusy}
               aria-label="选择课程导入文件（CSV 或 Excel）"
               onChange={(event) => { void handleImportFile(event) }}
             />
             {importPreview && (
-              <button type="button" className="btn-ghost" onClick={clearImportPreview} disabled={importBusy}>
+              <button type="button" className="btn-ghost" onClick={clearImportPreview} disabled={importBusy || archiveBusy}>
                 清除预览
               </button>
             )}
@@ -1573,7 +1715,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="button"
                     className="btn-primary"
                     onClick={() => void handleConfirmImport()}
-                    disabled={importBusy}
+                    disabled={importBusy || archiveBusy}
                   >
                     {importBusy && importProgress
                       ? `正在导入 ${importProgress.done}/${importProgress.total}…`
@@ -1592,7 +1734,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             state.courses.map((course) => {
               const editing = editingId === course.id
               const busy = courseBusy === course.id
-              const controlsDisabled = busy || importBusy
+              const controlsDisabled = busy || importBusy || archiveBusy
               const percent = course.capacity > 0
                 ? Math.min(100, Math.round((course.used / course.capacity) * 100))
                 : 0

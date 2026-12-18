@@ -8,14 +8,18 @@ import {
   type OwnedFeature,
 } from '@colanwrite/shared/ownedFeatures'
 import {
-  createForm, FormApiError, exportFormExcel, getForm, getPublicForm, type CollectFormCreateInput,
+  createForm, FormApiError, exportFormCsv, exportFormExcel, getForm, getFormSummary, getPublicForm,
+  type CollectFormCreateInput,
 } from '../../api/forms.ts'
 import { useUserName } from '../../hooks/useUserName.ts'
 import { clientLog } from '../../log.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { downloadBlob } from '../export/download.ts'
-import { exportOwnedFeaturesZip, type BulkExportProgress } from '../export/bulkExport.ts'
+import {
+  exportOwnedFeaturesCsvZip, exportOwnedFeaturesZip, findLargeBulkExports,
+  type BulkExportFormat, type BulkExportProgress,
+} from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { CollectFillPage } from './CollectFillPage.tsx'
@@ -89,7 +93,8 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   const [owned, setOwned] = useState(() => loadOwnedFeatures('collect'))
   const [ownedQuery, setOwnedQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
-  const [exportBusy, setExportBusy] = useState(false)
+  const [exportPhase, setExportPhase] = useState<'checking' | 'exporting' | null>(null)
+  const [exportFormat, setExportFormat] = useState<BulkExportFormat | null>(null)
   const [exportProgress, setExportProgress] = useState<BulkExportProgress | null>(null)
   const [exportNotice, setExportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [creating, setCreating] = useState(false)
@@ -99,6 +104,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
     : owned
   const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const exportBusy = exportPhase !== null
   const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('collect')
@@ -158,28 +164,64 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     }
   }
 
-  const exportForms = async (items: OwnedFeature[]): Promise<void> => {
+  const exportForms = async (items: OwnedFeature[], format: BulkExportFormat): Promise<void> => {
     if (exportBusy || items.length === 0) return
     const single = items.length === 1 ? items[0]! : null
+    const csv = format === 'csv'
     const ok = await dialog.confirm({
-      title: single ? `导出收集表「${single.title}」？` : `导出选中的 ${items.length} 个收集表？`,
-      description: single
-        ? `将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计）。`
-        : `将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .xlsx（包含填写数据、统计汇总与选项统计），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。`,
-      confirmText: '生成 ZIP',
+      title: csv
+        ? (single ? `导出收集表「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个收集表的 CSV？`)
+        : (single ? `导出收集表「${single.title}」？` : `导出选中的 ${items.length} 个收集表？`),
+      description: csv
+        ? (single
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细：每条有效响应一行，不含统计汇总与选项统计工作表。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。')
+        : (single
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计）。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .xlsx（包含填写数据、统计汇总与选项统计），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。'),
+      confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
       cancelText: '取消',
     })
     if (!ok) return
-    setExportBusy(true)
+    setExportPhase('checking')
+    setExportFormat(format)
     setExportNotice(null)
     setExportProgress(null)
     try {
-      const result = await exportOwnedFeaturesZip(
-        'collect',
-        items,
-        (item) => exportFormExcel(item.id, item.token),
-        { onProgress: setExportProgress, errorMessage: formErrorMessage },
-      )
+      if (csv) {
+        // 单资源导出对 ≥5000 行有效数据会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
+        const large = await findLargeBulkExports('collect', items, async (item) => {
+          const summary = await getFormSummary(item.id, item.token)
+          return summary.totalRows
+        }, setExportProgress)
+        if (large.length > 0) {
+          const largeText = large
+            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
+            .join('；')
+          const proceed = await dialog.confirm({
+            title: '导出较大的收集表？',
+            description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
+            confirmText: '继续导出',
+            cancelText: '取消',
+          })
+          if (!proceed) return
+        }
+      }
+      setExportPhase('exporting')
+      setExportProgress(null)
+      const result = csv
+        ? await exportOwnedFeaturesCsvZip(
+          'collect',
+          items,
+          (item) => exportFormCsv(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: formErrorMessage },
+        )
+        : await exportOwnedFeaturesZip(
+          'collect',
+          items,
+          (item) => exportFormExcel(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: formErrorMessage },
+        )
       const failureText = result.failures
         .map((item) => `「${item.title}」（${item.id}）：${item.message}`)
         .join('；')
@@ -194,17 +236,27 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
       const size = result.blob.size < 1048576
         ? `${(result.blob.size / 1024).toFixed(1)} KB`
         : `${(result.blob.size / 1048576).toFixed(2)} MB`
-      const okText = `${result.entries.length} 个收集表已打包为 ${result.fileName}（${size}）`
+      const okText = csv
+        ? `${result.entries.length} 个收集表的 CSV 已打包为 ${result.fileName}（${size}）`
+        : `${result.entries.length} 个收集表已打包为 ${result.fileName}（${size}）`
+      const csvHint = csv ? '（每个条目为单表扁平 CSV 明细，不含统计汇总与选项统计工作表）' : ''
       setExportNotice(result.failures.length > 0
-        ? { kind: 'error', text: `已导出 ${okText}；另有 ${result.failures.length} 个失败：${failureText}` }
-        : { kind: 'ok', text: `已导出 ${okText}。` })
+        ? { kind: 'error', text: `已导出 ${okText}${csvHint}；另有 ${result.failures.length} 个失败：${failureText}` }
+        : { kind: 'ok', text: `已导出 ${okText}${csvHint}。` })
     } catch (err) {
-      setExportProgress(null)
       setExportNotice({ kind: 'error', text: `导出失败：${formErrorMessage(err)}` })
     } finally {
-      setExportBusy(false)
+      setExportPhase(null)
+      setExportFormat(null)
       setExportProgress(null)
     }
+  }
+
+  const bulkExportLabel = (format: BulkExportFormat, idle: string): string => {
+    if (exportFormat !== format || exportPhase === null) return idle
+    if (exportPhase === 'checking') return '正在检查导出规模…'
+    if (exportProgress) return `正在导出 ${exportProgress.index}/${exportProgress.total}…`
+    return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
   }
 
   return (
@@ -280,14 +332,27 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
                   disabled={exportBusy || selectedVisible.length === 0}
-                  onClick={() => void exportForms(selectedVisible)}
+                  onClick={() => void exportForms(selectedVisible, 'xlsx')}
                 >
-                  {exportBusy
-                    ? (exportProgress ? `正在导出 ${exportProgress.index}/${exportProgress.total}…` : '正在生成 ZIP…')
-                    : `导出所选 ZIP（${selectedVisible.length}）`}
+                  {bulkExportLabel('xlsx', `导出所选 ZIP（${selectedVisible.length}）`)}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary enroll-owned-bulk-export"
+                  disabled={exportBusy || selectedVisible.length === 0}
+                  onClick={() => void exportForms(selectedVisible, 'csv')}
+                >
+                  {bulkExportLabel('csv', `导出所选 CSV ZIP（${selectedVisible.length}）`)}
                 </button>
               </div>
-              {exportProgress && (
+              {exportPhase === 'checking' && (
+                <p className="collect-muted" role="status">
+                  {exportProgress
+                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                    : '正在检查导出规模…'}
+                </p>
+              )}
+              {exportPhase === 'exporting' && exportProgress && (
                 <p className="collect-muted" role="status">
                   正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
                 </p>

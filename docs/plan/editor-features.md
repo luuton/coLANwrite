@@ -495,8 +495,7 @@ effect 依赖 `historySize`）。当前规模下成本可忽略，但它是上�
 根字段/原型安全、畸形输入、`focused` 显式判定与非有限数字、位置裁剪与反向选区；客户端 `tsc` 通过。
 临时 Edge/Playwright 双端实测通过（30 段文档；甲定位末段后乙 `.editor-scroll` 的 `scrollTop` 从 0 跟随到 655，
 甲回到首段后乙滚回 0；点击编辑区或 Esc 退出并清除 `aria-pressed`，无页面异常）；`scripts/check-editor.ts` 已增加
-`checkFollow` 双端冒烟，但本次整脚本在既有的 `checkLinks` 断言处失败（`<a>` 内文本被远端光标标签/后续文字影响），
-尚未纳入 `npm test` 自动回归。
+`checkFollow` 双端冒烟；`checkLinks` 的链接文字断言已改为克隆节点并剥离 `[class*=collaboration]` / `.ProseMirror-widget` / `.ProseMirror-separator` 后取 `textContent`，避免远端光标标签污染。`npm run test:editor` 已完整通过并复跑；`test:rooms` 仍是独立的本机浏览器回归脚本，未纳入 `npm test` 自动回归。
 
 ### 行内评论（成本最高的功能）
 

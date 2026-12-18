@@ -281,14 +281,22 @@ export function sheetExportRows(doc: Y.Doc, sheetId: string): SheetCell[][] {
   return readSheetSnapshot(doc, sheetId)
 }
 
-/** 读取当前文档的全部工作表快照（只读），生成共享 xlsx 生成器所需输入 */
+/**
+ * 读取当前文档的全部工作表快照（只读），生成共享 xlsx 生成器所需输入。
+ *
+ * 本地导出的每张工作表都启用共享层交互式表格（ListObject + AutoFilter）。
+ * 共享层 planWorkbookTables 会在空表/单行表（rowCount < 2）或表头不是非空、
+ * 互不重复（大小写不敏感）的字符串时自动跳过该表且不抛错；用 table: true
+ * 自动分配全工作簿唯一的 Table1…，不会触发显式表名非法/重复的错误。
+ * 电子表格房间只保存原始单元格值、没有列类型元数据，故不臆测 dataValidations。
+ */
 function collectWorkbookXlsxSheets(doc: Y.Doc): XlsxSheet[] {
   const infos = listSheets(doc)
   const usedNames = new Set<string>()
   const sheets: XlsxSheet[] = []
 
   if (infos.length === 0) {
-    sheets.push({ name: 'Sheet1', rows: [[null]] })
+    sheets.push({ name: 'Sheet1', rows: [[null]], table: true })
   } else {
     for (let index = 0; index < infos.length; index++) {
       const info = infos[index]!
@@ -296,7 +304,7 @@ function collectWorkbookXlsxSheets(doc: Y.Doc): XlsxSheet[] {
       usedNames.add(name)
       const snapshot = sheetExportRows(doc, info.id)
       const rows: SheetCell[][] = snapshot.length > 0 ? snapshot : [[null]]
-      sheets.push({ name, rows })
+      sheets.push({ name, rows, table: true })
     }
   }
 
@@ -452,7 +460,13 @@ export async function buildWorkbookXlsxAsync(
     // 显式传入空样式表以保持与同步 buildXlsx 相同的 styles.xml。
     const styles = createXlsxStyleTable()
     for await (const chunk of streamXlsx(
-      sheets.map((sheet) => ({ name: sheet.name, rows: sheet.rows, columnWidths: sheet.columnWidths })),
+      sheets.map((sheet) => ({
+        name: sheet.name,
+        rows: sheet.rows,
+        columnWidths: sheet.columnWidths,
+        table: sheet.table,
+        dataValidations: sheet.dataValidations,
+      })),
       { styles, compress: true, compressStream },
     )) {
       chunks.push(chunk)

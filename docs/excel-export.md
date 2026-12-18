@@ -1,9 +1,9 @@
 # Excel（.xlsx）导出与电子表格导入 / 导出说明
 
 收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名；
-收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充。
+收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充；创建者列表的批量 ZIP 归档也分别提供 `.xlsx` 与 `.csv` 两个入口，不混装（见第 2 节「批量 ZIP 归档」）。
 Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽；
-服务端选课/收集表导出的数据工作表还带 Excel 原生交互式表格（ListObject + AutoFilter），收集表 `select` 列附带列表数据验证下拉。
+服务端选课/收集表导出的数据工作表还带 Excel 原生交互式表格（ListObject + AutoFilter），收集表 `select` 列附带列表数据验证下拉；电子表格房间本地导出也会为表头合法且至少两行的数据表启用交互式表格（见 5.3，仍无数据验证）。
 收集表/选课结果导出由服务端零依赖实现；电子表格房间的导入与导出在浏览器本地完成（见第 5 节），同样复用仓库内的零依赖 `.xlsx` 生成器（本地导出优先尝试浏览器 `CompressionStream('deflate-raw')` 压缩，不支持时回退 STORED），不上传文件、不增加服务端接口。
 
 ## 1. 为什么是 ZIP + OOXML
@@ -131,18 +131,53 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 ### 批量 ZIP 归档（创建者，浏览器本地）
 
 入口：`/enroll/admin`（短码列表页，未进入单个系统时）与 `/collect` 首页的「我创建的…」列表新增勾选框、全选与
-「导出所选 ZIP（n）」按钮（选课列表保留原有批量删除）。归档完全在浏览器本地完成：
+「导出所选 ZIP（n）」「导出所选 CSV ZIP（n）」两个按钮（选课列表保留原有批量删除）。归档完全在浏览器本地完成：
 
-- 仍然逐项调用现有创建者导出接口（`GET /api/enroll/systems/:id/export.xlsx` / `GET /api/forms/:id/export.xlsx`），
-  每个请求只使用本机 `localStorage` 里该资源自己的 `ownerToken`；不新增服务端批量接口，也不向管理员或其他创建者开放导出。
+- 仍然逐项调用现有创建者导出接口（`.xlsx` 归档为 `GET /api/enroll/systems/:id/export.xlsx` / `GET /api/forms/:id/export.xlsx`，
+  `.csv` 归档为 `GET /api/enroll/systems/:id/export.csv` / `GET /api/forms/:id/export.csv`），
+  每个请求只使用本机 `localStorage` 里该资源自己的 `ownerToken`（不串用其他条目的凭证）；不新增服务端批量接口，也不向管理员或其他创建者开放导出。
 - 确认弹窗后顺序导出所选项（显示 `正在导出 i / n：标题`），在内存中收集每个 `.xlsx` 字节，再用共享 `buildStoredZip()`
   打包为外层 ZIP（外层条目 method 0：xlsx 内部已压缩，不再二次压缩）；归档文件名 `选课系统-ZIP-YYYYMMDD.zip` /
   `收集表-ZIP-YYYYMMDD.zip`，条目名沿用统一下载命名 `<标题>-<短码>-<YYYYMMDD>.xlsx`。条目名含中文时设置 ZIP UTF-8
   标志位（bit 11），重复条目名（防御性处理）自动追加序号。
 - 某个条目失败（401/403、网络、导出互斥等）会被记录并继续处理其余条目；只要有成功条目就下载 ZIP 并在页面提示成功数量与失败明细，
   全部失败或内容为空时不下载。导出期间禁用该列表的筛选、打开、删除/创建与重复导出操作；已展开的单个系统导出按钮行为不变。
+- **批量 CSV ZIP**：`导出所选 CSV ZIP（n）` 沿用同一套选择/确认/进度/部分失败流程与 `buildStoredZip()` 本地打包：每个条目调用创建者
+  CSV 接口并使用该条目自己的 `ownerToken`，归档文件名为 `选课系统-CSV-ZIP-YYYYMMDD.zip` / `收集表-CSV-ZIP-YYYYMMDD.zip`（区别于 xlsx 归档），
+  条目名为 `<标题>-<短码>-<YYYYMMDD>.csv`，中文条目名同样设置 ZIP UTF-8 标志位（bit 11）；条目字节即接口返回的 UTF-8（带 BOM）CSV，
+  不再二次压缩。确认弹窗明确说明 CSV 是单表扁平明细——选课每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表；
+  收集表每条有效响应一行，不含统计汇总与选项统计工作表。批量 CSV 不会绕过大体量确认：确认前逐项读取规模（选课用管理快照统计
+  已选名单条数，收集表用 `GET /api/forms/:id/summary` 的 `totalRows`），存在选课名单 ≥2000 条或收集表有效数据 ≥5000 行时，仍会弹出
+  与单资源一致的「导出较大的…？」确认，取消则不下载。
 - 边界：整个归档仍会在浏览器内存中组装（受本机已创建资源数量与各工作簿大小限制），不提供流式写盘、ZIP64（>4 GiB）或服务端后台任务；
-  归档内容是各资源当前的完整 `.xlsx` 快照（不打包 `.csv`、文档或电子表格房间导出），也不改变资源生命周期或服务端数据。
+  `.xlsx` 归档内容是各资源当前的完整 `.xlsx` 快照（不打包 `.csv`、文档或电子表格房间导出），`.csv` 归档只打包各资源的扁平 CSV 明细
+  （不打包 `.xlsx` 统计汇总），两者都不改变资源生命周期或服务端数据。
+
+### 选课结束后一键归档 ZIP（创建者，单系统）
+
+入口：`/enroll/admin?system=<短码>` 的单系统详情页；仅当该选课系统 `phase === 'closed'` 时，顶部操作栏显示「一键归档 ZIP」按钮。
+归档完全在浏览器本地编排，不新增服务端接口：用当前创建者 `ownerToken` 依次调用既有的
+`GET /api/enroll/systems/:id/export.xlsx` 与 `GET /api/enroll/systems/:id/export.csv`（严格顺序执行，遵守服务端导出互斥），
+把两份 Blob 与 `manifest.json` 用共享 `buildStoredZip()` 打成外层 ZIP（method 0，不再二次压缩）后下载；
+实现见 `packages/client/src/ui/export/enrollArchive.ts`（`buildEnrollArchive` / `buildEnrollArchiveManifest`）。
+
+- 归档文件名：`选课归档-<标题>-<短码>-<YYYYMMDD>.zip`（`buildFileName()` 清理标题非法字符并截断；日期取本地生成日）；
+  `manifest.generatedAt` 与文件名使用同一生成时间。
+- 条目：`<标题>-<短码>-<YYYYMMDD>.xlsx`（完整工作簿：系统信息、课程汇总、完整选课名单）、
+  `<标题>-<短码>-<YYYYMMDD>.csv`（扁平名单，含学号）、`manifest.json`（固定 ASCII 名）。中文条目名沿用 ZIP UTF-8 标志位（bit 11），
+  `manifest.json` 为不带 BOM 的 UTF-8 JSON（可直接 `JSON.parse`）；xlsx / csv 字节原样保留。
+- `manifest.json` 字段：`schema: "colanwrite.enroll-archive"`、`version: 1`、`generatedAt`、`systemId`、`title`、`phase`、
+  `createdAt` / `updatedAt` / `startAt` / `startedAt` / `closeAt` / `closedAt` / `stateUpdatedAt`（ISO 8601 或 `null`）、`stateVersion`、
+  `courseCount`、`enrolledCount`（各课程 `used` 之和）、`courses[]` 摘要（`id` / `title` / `capacity` / `used` / `remaining` /
+  `version` / `updatedAt`）、`files`（`xlsx` / `csv` / `manifest` 三个条目名）。**manifest 不包含任何学生学号**
+  （不含 `roster`、允许名单、身份 token 等；学号只出现在 xlsx / csv 快照里）。
+- 确认与互斥：已选名单 ≥2000 条时先沿用 `shouldConfirmLargeExport` 的大规模确认；归档使用独立的 `archiveBusy` 状态，
+  归档期间禁用导出、删除、阶段/规则/课程/导入等操作（反之这些操作或手动刷新进行中时归档按钮也不可点），防止并发触发服务端导出互斥。
+  失败（401/403、网络、导出互斥、内容为空等）不下载归档并显示易读错误；401/403 进入创建者权限失效提示。
+  归档完成后常规「导出 Excel」「导出 CSV」仍可继续使用。
+- 边界：归档是系统**关闭后的全量结束快照**，只打包当前 `state` 对应的 xlsx / csv / manifest，不做增量/差异或包内改写；
+  整个 ZIP 在浏览器内存中组装（无流式写盘、ZIP64 或服务端后台任务）；仅 `closed` 阶段可生成（helper 会拒绝 pending/open、
+  空内容或缺失快照）；两次既有导出仍各自记录 `enroll-exported` 审计事件，不新增服务端路由或审计事件类型。
 
 ## 3. HTTP 响应与下载
 
@@ -216,8 +251,9 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 - 字符串最长保留 32767 字符（Excel 单元格上限），非法 XML 控制字符被移除。
 - 导出接口要求创建者 Bearer；未授权 401、凭证错误 403、不存在 404；不会返回其它系统/表格的名单。
 - 当前服务端导出已包含交互式表格对象（ListObject）与 AutoFilter，收集表 `select` 列带列表数据验证下拉；仍不包含图表、透视表、
-  条件格式或跨工作表隐藏选项源；浏览器电子表格房间本地导出仍只写出数据网格（未传 `table`/`dataValidations`），不是交互式模板。
-  `.csv` 不是 `.xlsx` 的替代品，也不参与批量 ZIP 归档（批量归档仅打包各资源的 `.xlsx`）；客户端「导出 CSV」按钮在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）先弹窗确认。
+  条件格式或跨工作表隐藏选项源。浏览器电子表格房间本地导出也为表头合法且至少两行的数据表启用交互式表格与 AutoFilter
+  （空表/单行/非法或重复表头自动跳过），但不输出 dataValidations。
+  `.csv` 不是 `.xlsx` 的替代品；批量 ZIP 归档分为 `.xlsx` 与 `.csv` 两个独立入口（各入口只打包对应格式，互不混装）。客户端单资源「导出 CSV」与批量 CSV ZIP 在数据较大时（收集表 ≥5000 行、选课名单 ≥2000 条）都会先弹窗确认。
   表格/验证的 OOXML 部件、关系与内容类型由共享层测试与 ZIP 读取校验覆盖；尚未在本环境用桌面 Excel/WPS/LibreOffice 实机打开复核，
   若 Tablet/WPS 版本对表格样式或验证有差异，可只依赖数据本身或关闭相应配置。
 - 日期时间语义：选课/收集表导出中的有效时间戳写为 Excel 1900 日期系统序列号并带 `numFmtId=22`（日期用 `14`），按 UTC 纪元分量计算，
@@ -253,14 +289,15 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 - **异步本地导出（UI 实际调用）**：按钮调用 `buildWorkbookXlsxAsync(doc)`，采集与同步路径相同的工作表快照，并尝试用浏览器内置 `CompressionStream('deflate-raw')` 经共享 `streamXlsx()` / `streamZip()` 写入 DEFLATE（方法 8，data descriptor）条目，生成体积更小、可被 Excel/WPS/LibreOffice 与浏览器导入读取的 `.xlsx`。`createDeflateRawCompressionStream()` 负责把 `CompressionStream` 适配为共享流式压缩器；压缩流可注入（`compressStream` 选项）便于测试或非浏览器环境。
 - **回退 STORED**：若运行时没有 `CompressionStream`、不支持 `deflate-raw`（构造抛错），或压缩流在初始化/中途抛错，异步路径会丢弃可能已产生的半截输出并回退到同步 STORED 构建（结果与 `buildWorkbookXlsx()` 逐字节一致）；也可用 `{ compressStream: null }` 或 `{ compress: false }` 显式走 STORED。
 - **沿用共享生成器的约定**：首行加粗、行数大于 1 时冻结首行；按内容估算列宽。文本使用 `inlineStr`（转义 XML、去控制字符、32767 截断），数字写为原生数值单元格，布尔写为 `t="b"`，不写入 `<f>` 公式元素；因此像 `=1+2` 这样的文本不会被 Excel 当作公式执行（防公式注入）。压缩路径与 STORED 路径的 XML 内容一致，仅 ZIP 条目压缩方式与是否使用 data descriptor 不同。
+- **交互式表格**：每张工作表传 `table: true`，同步 `buildXlsx()` 与异步 `streamXlsx()` 路径一致；共享层 `planWorkbookTables` 仅在行数 ≥2 且首行是非空、互不重复（大小写不敏感）的字符串表头时才生成 ListObject（自动 `Table1`… 唯一命名）、`xl/tables/tableN.xml`、关系/内容类型与 `<tableParts>`，并带 AutoFilter 和隔行条纹。空表、单行表、表头为空/混入非字符串/重复时自动跳过该表而不报错。电子表格房间没有列类型/枚举元数据，因此不输出 `dataValidations`。
 - **UI 与下载**：导出处理器异步等待生成结果，用 ref 互斥防止重复点击/并发生成，生成期间按钮禁用并显示「正在生成…」；状态与错误沿用面板既有的 `ioNote` / `ioError`（`role="status"` / `role="alert"`）提示。文件名为 `buildFileName({ code: room, extension: 'xlsx' })`，即 `<短码>-<YYYYMMDD>.xlsx`（若已有标题上下文会前置标题）；导出的 `Uint8Array` 直接封装为 `Blob` 交给隐藏 `<a download>` 下载，只读快照，不修改文档、不产生协同更新，整个导出在浏览器本地完成、不经过服务端。
-- **不导出的内容**：公式（只导出当前显示值）、单元格样式/合并/批注、图表、透视表、条件格式与数据验证等。
+- **不导出的内容**：公式（只导出当前显示值）、单元格样式/合并/批注、图表、透视表、条件格式与数据验证等；合法数据表由交互式表格自带 AutoFilter。
 
 ### 5.4 边界与未做
 
 - **不计算公式**：本版本没有公式引擎，也不保存公式字符串（导入时仅保留结果值）；在表格中直接输入以 `=` 开头的内容会按普通文本保存，导出时也按文本写入。
 - **不支持旧格式与宏**：不解析 `.xls` OLE 二进制格式，不导入 `.xlsm` 或执行任何宏/脚本；不接受加密或损坏的 OOXML 包。
-- **不是完整 Excel 往返**：不支持单元格格式、合并单元格、多色样式、图表、透视表、条件格式、筛选、数据验证下拉、批注、图片等；日期在导入后为可读文本，不是 Excel 日期序列号。
+- **不是完整 Excel 往返**：不支持单元格格式、合并单元格、多色样式、图表、透视表、条件格式、复杂自定义筛选、数据验证下拉、批注、图片等；合法表头的数据表有交互式表格与 AutoFilter；日期在导入后为可读文本，不是 Excel 日期序列号。
 - **规模与内存**：浏览器本地异步导出经共享 `streamXlsx()` 按块产出压缩字节，但仍会在内存中把各块拼成完整 `.xlsx` 字节并封装为 `Blob` 供隐藏 `<a download>` 下载（尚未实现流式写盘、File System Access 直写或流式下载）；`CompressionStream` 不可用/失败时回退为一次性构造 STORED ZIP。服务端与 MCP 导出的选课/收集表工作簿默认 DEFLATE，体积更小；表格房间仍受 20 表 / 2000×100 / 20000 非空单元格等上限约束，不适合百万行级数据处理。
 - **协同语义**：同一单元格并发写入由 Yjs 收敛为单个值（不是逐字符合并）；插入/删除列需要按行平移列键，属 O(行数) 的局部写入。
 

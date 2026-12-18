@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright-core'
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core'
 import { DIST } from './startup-guard.ts'
 
 // 服务端在导入时读取配置。测试房间只存放在临时目录，不启动局域网广播。
@@ -33,6 +33,16 @@ async function launch(url: string, name: string): Promise<Page> {
 const cell = (page: Page, row: number, col: number) =>
   page.locator(`${editor} table tr`).nth(row).locator('td, th').nth(col)
 const metric = (page: Page) => page.locator('.traffic-panel .metric-value').first()
+
+/** 链接文字可能被远端光标标签或 ProseMirror 的 widget/separator 污染；克隆并剥离后再取真实文字。 */
+async function linkText(link: Locator): Promise<string> {
+  return link.evaluate(el => {
+    const copy = el.cloneNode(true) as HTMLElement
+    copy.querySelectorAll('[class*=collaboration], .ProseMirror-widget, .ProseMirror-separator')
+      .forEach(node => node.remove())
+    return copy.textContent ?? ''
+  })
+}
 
 async function updateBytes(page: Page): Promise<number> {
   const smallUpdate = metric(page).filter({ hasText: /^\d+ B$/ })
@@ -238,7 +248,7 @@ async function checkLinks(a: Page, b: Page): Promise<void> {
   for (const page of [a, b]) {
     await page.locator(`${editor} p`).filter({ hasText: '后续文字' }).waitFor()
     const link = page.locator(`${editor} a[href="${second}"]`)
-    assert.equal(await link.innerText(), second)
+    assert.equal(await linkText(link), second)
   }
   console.log('通过：拒绝 javascript: 地址、修改和移除链接、无选区插入网址并继续输入纯文本')
 }
