@@ -21,7 +21,13 @@ import {
 } from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
+import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
+import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
+import {
+  filterOwnedFeatures, getSelectedOwnedFeatures, toggleOwnedFeatureSelection,
+  toggleVisibleOwnedFeatureSelection,
+} from '../ownedFeatureList.ts'
 import { CollectFillPage } from './CollectFillPage.tsx'
 import { CollectWorkspace } from './CollectWorkspace.tsx'
 import { FormBuilder } from './FormBuilder.tsx'
@@ -63,13 +69,6 @@ function isOwnerAuthError(err: unknown): boolean {
   return err instanceof FormApiError && (err.status === 401 || err.status === 403)
 }
 
-function formatCreatedAt(ts: number): string {
-  const date = new Date(ts)
-  if (Number.isNaN(date.getTime())) return '—'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
 /** 更新地址栏但不触发路由重载；保留服务地址等查询参数，清掉新建预填参数 */
 function writeFormToUrl(code: string | null): void {
   const url = new URL(window.location.href)
@@ -101,36 +100,19 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   const [exportNotice, setExportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
-  const visibleOwned = trimmedOwnedQuery
-    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
-    : owned
-  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const visibleOwned = filterOwnedFeatures(owned, ownedQuery)
+  const selectedVisible = getSelectedOwnedFeatures(visibleOwned, selected)
   const exportBusy = exportPhase !== null
-  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('collect')
     setOwned(next)
     setSelected((prev) => new Set([...prev].filter((id) => next.some((item) => item.id === id))))
   }
   const toggleSelected = (id: string): void => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    setSelected((prev) => toggleOwnedFeatureSelection(prev, id))
   }
   const toggleAll = (): void => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (allSelected) {
-        for (const item of visibleOwned) next.delete(item.id)
-      } else {
-        for (const item of visibleOwned) next.add(item.id)
-      }
-      return next
-    })
+    setSelected((prev) => toggleVisibleOwnedFeatureSelection(prev, visibleOwned))
   }
 
   const handleJoin = (event: FormEvent<HTMLFormElement>): void => {
@@ -287,10 +269,11 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
       <a className="btn btn-primary collect-create-link" href="/collect/new">＋ 新建收集表</a>
 
-      <p className="collect-mode-note is-private">
-        管理权限只保存在当前浏览器，没有账号体系或后门找回；换浏览器或清除浏览器数据前，
-        请在原设备的收集表工作区生成一次性转移码，并在下方使用转移码导入。填写链接仍可正常使用。
-      </p>
+      <ManagementPermissionHelp
+        featureName="收集表"
+        sourceLocation="原设备的收集表工作区"
+        destinationLocation="新设备的收集表管理页"
+      />
 
       <div className="collect-landing-grid is-list">
         <section className="lobby-card collect-join-card">
@@ -326,23 +309,15 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
               刷新
             </button>
           </div>
-          {owned.length > 0 && (
-            <>
-              <div className="enroll-owned-toolbar">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    disabled={exportBusy || visibleOwned.length === 0}
-                    aria-label="全选当前列表中的收集表"
-                  />
-                  全选
-                </label>
-                <span className="enroll-owned-count">
-                  已选 {selectedVisible.length} / {visibleOwned.length}
-                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
-                </span>
+          <OwnedFeatureList
+            items={visibleOwned}
+            itemCount={owned.length}
+            itemName="收集表"
+            selectedIds={selected}
+            query={ownedQuery}
+            busy={exportBusy}
+            actions={(
+              <>
                 <button
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
@@ -359,69 +334,35 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
                 >
                   {bulkExportLabel('csv', `导出所选 CSV ZIP（${selectedVisible.length}）`)}
                 </button>
-              </div>
-              <p className="collect-export-hint">
-                单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
-              </p>
-              {exportPhase === 'checking' && (
-                <p className="collect-muted" role="status">
-                  {exportProgress
-                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
-                    : '正在检查导出规模…'}
+              </>
+            )}
+            toolbarNotice={(
+              <>
+                <p className="collect-export-hint">
+                  单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
                 </p>
-              )}
-              {exportPhase === 'exporting' && exportProgress && (
-                <p className="collect-muted" role="status">
-                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
-                </p>
-              )}
-              <div className="collect-join-row enroll-owned-search">
-                <input
-                  className="input room-input"
-                  value={ownedQuery}
-                  onChange={(event) => setOwnedQuery(event.target.value)}
-                  placeholder="按短码或标题筛选我创建的收集表"
-                  aria-label="按短码或标题筛选我创建的收集表"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={exportBusy}
-                />
-                {ownedQuery.trim() && (
-                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={exportBusy}>清除</button>
+                {exportPhase === 'checking' && (
+                  <p className="collect-muted" role="status">
+                    {exportProgress
+                      ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                      : '正在检查导出规模…'}
+                  </p>
                 )}
-              </div>
-            </>
-          )}
-          {owned.length === 0 ? (
-            <p className="collect-muted">当前浏览器还没有你创建的收集表；点击“新建收集表”即可开始收集。</p>
-          ) : visibleOwned.length === 0 ? (
-            <p className="collect-muted">没有匹配的收集表。</p>
-          ) : (
-            <ul className="collect-form-list">
-              {visibleOwned.map((item) => (
-                <li key={item.id} className="enroll-owned-row">
-                  <input
-                    type="checkbox"
-                    checked={selected.has(item.id)}
-                    onChange={() => toggleSelected(item.id)}
-                    disabled={exportBusy}
-                    aria-label={`选择收集表「${item.title}」`}
-                  />
-                  <button
-                    type="button"
-                    className="collect-form-item"
-                    onClick={() => onOpen(item.id)}
-                    disabled={exportBusy}
-                  >
-                    <span className="collect-form-item-title">{item.title}</span>
-                    <span className="collect-form-item-meta">
-                      短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · 创建者
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+                {exportPhase === 'exporting' && exportProgress && (
+                  <p className="collect-muted" role="status">
+                    正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                  </p>
+                )}
+              </>
+            )}
+            onQueryChange={setOwnedQuery}
+            onToggleAll={toggleAll}
+            onToggle={toggleSelected}
+            onOpen={(item) => onOpen(item.id)}
+            emptyMessage="当前浏览器还没有你创建的收集表；点击“新建收集表”即可开始收集。"
+            noMatchesMessage="没有匹配的收集表。"
+            metadataText={() => '创建者'}
+          />
           {exportNotice && (
             <p className={`enroll-notice is-${exportNotice.kind}`} role={exportNotice.kind === 'error' ? 'alert' : 'status'}>
               {exportNotice.text}

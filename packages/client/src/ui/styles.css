@@ -2854,6 +2854,23 @@ textarea.input { resize: vertical; min-height: 44px; }
 }
 .collect-brand-link:hover { opacity: 0.86; }
 .collect-page-lead { margin: 0; max-width: 78ch; font-size: 0.8125rem; color: var(--text-muted); }
+.management-permission-help {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border: 1px solid #bfdbfe;
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.management-permission-help p { margin: 0; }
+.management-permission-help details { font-size: 0.75rem; }
+.management-permission-help summary { cursor: pointer; font-weight: 600; }
+.management-permission-help details p { margin-top: 5px; }
 .management-page-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

@@ -21,6 +21,8 @@ import { fetchEnrollAudit } from '../../api/audit.ts'
 import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
 import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
+import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
+import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
@@ -35,13 +37,10 @@ import { hasActiveExportJob } from '../export/exportJobDisplay.ts'
 import { useExportJobs } from '../export/useExportJobs.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
 import { useEnrollEvents } from './useEnrollEvents.ts'
-
-function formatCreatedAt(ts: number): string {
-  const date = new Date(ts)
-  if (Number.isNaN(date.getTime())) return '—'
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
+import {
+  filterOwnedFeatures, getSelectedOwnedFeatures, toggleOwnedFeatureSelection,
+  toggleVisibleOwnedFeatureSelection,
+} from '../ownedFeatureList.ts'
 
 function formatDateTime(ts: number | null): string {
   if (ts === null) return '—'
@@ -112,11 +111,8 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [error, setError] = useState<string | null>(
     invalid ? '链接中的选课系统短码格式不正确' : null,
   )
-  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
-  const visibleOwned = trimmedOwnedQuery
-    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
-    : owned
-  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const visibleOwned = filterOwnedFeatures(owned, ownedQuery)
+  const selectedVisible = getSelectedOwnedFeatures(visibleOwned, selected)
   const exportBusy = exportPhase !== null
   const busy = deleteBusy || exportBusy
   const refreshOwned = (): void => {
@@ -136,24 +132,10 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     openSystem(code)
   }
   const toggleSelected = (id: string): void => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    setSelected((prev) => toggleOwnedFeatureSelection(prev, id))
   }
-  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const toggleAll = (): void => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (allSelected) {
-        for (const item of visibleOwned) next.delete(item.id)
-      } else {
-        for (const item of visibleOwned) next.add(item.id)
-      }
-      return next
-    })
+    setSelected((prev) => toggleVisibleOwnedFeatureSelection(prev, visibleOwned))
   }
   const deleteSystems = async (items: OwnedFeature[]): Promise<void> => {
     if (busy || items.length === 0) return
@@ -318,35 +300,23 @@ function AdminLanding({ invalid }: { invalid?: string }) {
         ]}
       />
       <main className="enroll-main">
-        <section className="enroll-intro">
-          <p className="enroll-hint">
-            管理权限只保存在当前浏览器，没有账号体系或后门找回；换设备或清除浏览器数据前，
-            请在原设备的选课系统管理后台生成一次性转移码，并在下方使用转移码导入。
-            也可在首页「新建房间」中选择「选课系统」直接创建并进入后台。
-          </p>
-        </section>
+        <ManagementPermissionHelp
+          featureName="选课系统"
+          sourceLocation="原设备的选课系统管理后台"
+          destinationLocation="新设备的选课系统管理页"
+        />
 
         <section className="lobby-card enroll-admin-list-card">
           <h2>我创建的选课系统</h2>
-          {owned.length === 0 ? (
-            <p className="collect-muted">当前浏览器还没有你创建的选课系统，请先到首页「新建房间」创建一个。</p>
-          ) : (
-            <>
-              <div className="enroll-owned-toolbar">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    onChange={toggleAll}
-                    disabled={busy || visibleOwned.length === 0}
-                    aria-label="全选当前列表中的选课系统"
-                  />
-                  全选
-                </label>
-                <span className="enroll-owned-count">
-                  已选 {selectedVisible.length} / {visibleOwned.length}
-                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
-                </span>
+          <OwnedFeatureList
+            items={visibleOwned}
+            itemCount={owned.length}
+            itemName="选课系统"
+            selectedIds={selected}
+            query={ownedQuery}
+            busy={busy}
+            actions={(
+              <>
                 <button
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
@@ -371,78 +341,46 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                 >
                   {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
-              </div>
-              <p className="collect-export-hint">
-                单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
-              </p>
-              {exportPhase === 'checking' && (
-                <p className="collect-muted" role="status">
-                  {exportProgress
-                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
-                    : '正在检查导出规模…'}
+              </>
+            )}
+            toolbarNotice={(
+              <>
+                <p className="collect-export-hint">
+                  单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
                 </p>
-              )}
-              {exportPhase === 'exporting' && exportProgress && (
-                <p className="collect-muted" role="status">
-                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
-                </p>
-              )}
-              <div className="collect-join-row enroll-owned-search">
-                <input
-                  className="input room-input"
-                  value={ownedQuery}
-                  onChange={(event) => setOwnedQuery(event.target.value)}
-                  placeholder="按短码或标题筛选我创建的选课系统"
-                  aria-label="按短码或标题筛选我创建的选课系统"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={busy}
-                />
-                {ownedQuery.trim() && (
-                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={busy}>
-                    清除
-                  </button>
+                {exportPhase === 'checking' && (
+                  <p className="collect-muted" role="status">
+                    {exportProgress
+                      ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                      : '正在检查导出规模…'}
+                  </p>
                 )}
-              </div>
-              {visibleOwned.length === 0 ? (
-                <p className="collect-muted">没有匹配的选课系统。</p>
-              ) : (
-                <ul className="collect-form-list">
-                  {visibleOwned.map((item) => (
-                  <li key={item.id} className="enroll-owned-row">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(item.id)}
-                      onChange={() => toggleSelected(item.id)}
-                      disabled={busy}
-                      aria-label={`选择选课系统「${item.title}」`}
-                    />
-                    <button
-                      type="button"
-                      className="collect-form-item"
-                      onClick={() => openSystem(item.id)}
-                      disabled={busy}
-                    >
-                      <span className="collect-form-item-title">{item.title}</span>
-                      <span className="collect-form-item-meta">
-                        短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · 创建者管理后台
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost enroll-owned-delete"
-                      disabled={busy}
-                      onClick={() => void deleteSystems([item])}
-                      aria-label={`删除选课系统「${item.title}」`}
-                    >
-                      删除
-                    </button>
-                  </li>
-                ))}
-                </ul>
-              )}
-            </>
-          )}
+                {exportPhase === 'exporting' && exportProgress && (
+                  <p className="collect-muted" role="status">
+                    正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                  </p>
+                )}
+              </>
+            )}
+            rowAction={(item) => (
+              <button
+                type="button"
+                className="btn-ghost enroll-owned-delete"
+                disabled={busy}
+                onClick={() => void deleteSystems([item])}
+                aria-label={`删除选课系统「${item.title}」`}
+              >
+                删除
+              </button>
+            )}
+            onQueryChange={setOwnedQuery}
+            onToggleAll={toggleAll}
+            onToggle={toggleSelected}
+            onOpen={(item) => openSystem(item.id)}
+            emptyMessage="当前浏览器还没有你创建的选课系统，请先到首页「新建房间」创建一个。"
+            noMatchesMessage="没有匹配的选课系统。"
+            metadataText={() => '创建者管理后台'}
+          />
           {notice && (
             <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
               {notice.text}
