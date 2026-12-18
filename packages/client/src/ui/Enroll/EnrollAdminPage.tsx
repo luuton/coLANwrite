@@ -29,6 +29,7 @@ import {
 } from '../export/bulkExport.ts'
 import { buildEnrollArchive } from '../export/enrollArchive.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
+import { useEnrollEvents } from './useEnrollEvents.ts'
 
 function formatCreatedAt(ts: number): string {
   const date = new Date(ts)
@@ -549,6 +550,18 @@ function AdminConsole({ systemId }: { systemId: string }) {
     void refresh()
     return () => { requestIdRef.current += 1 }
   }, [refresh])
+
+  // 学生端选课/退课、生命周期与规则变更都会通过 /enroll-ws 广播脱敏公开快照（不含名单）；
+  // 管理后台收到广播后自动重拉一次创建者鉴权的完整状态（含名单），无需手动刷新。
+  // 短防抖合并连续事件（如并发选课、批量操作），避免每个广播都打一次全量请求。
+  const liveRefreshTimer = useRef<number | undefined>(undefined)
+  const scheduleLiveRefresh = useCallback((): void => {
+    if (!ownerToken) return
+    window.clearTimeout(liveRefreshTimer.current)
+    liveRefreshTimer.current = window.setTimeout(() => { void refresh() }, 120)
+  }, [ownerToken, refresh])
+  useEnrollEvents(systemId, scheduleLiveRefresh)
+  useEffect(() => () => window.clearTimeout(liveRefreshTimer.current), [])
 
   useEffect(() => {
     if (!state) return
