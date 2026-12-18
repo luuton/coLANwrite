@@ -115,6 +115,7 @@ checkServer()          // GET  /api/health
   `.editor-scroll` 被压扁且外层 `.app-main` 不可滚 → 编辑区无法滑动
   （实测 OnePlus Ace 3 Pro + Edge：键盘打开 + 查找框可正常输入，但编辑区无法滑动）。
   要修需另做键盘视口/外层滚动/工具栏折叠一整套移动布局，收益低，明确不做。
+  2026-12-18 平板横屏 1200×848dp 复测：软键盘打开后 `.editor-scroll` 仍可滑动并输入多行；以上“不修”的限制仍指手机窄屏，手机端定位不变。
 
 ---
 
@@ -236,3 +237,4 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-18 · wula-Jin · 修复选课管理后台不实时更新（学生端手机操作后需手动刷新）：`EnrollAdminPage` 的 `AdminConsole` 接入 `useEnrollEvents(systemId, …)`，收到 `/enroll-ws` 广播（脱敏公开快照，不含名单）后 120ms 防抖调用 `refresh()` 重新拉取创建者鉴权的完整状态（含名单/名额/阶段），完整名单仍走 HTTP 鉴权、不进广播。回归脚本新增 ⑪b：加课→开始→学生端选课→管理端自动出现名单→学生退课→管理端自动移除。 · fix
 - 2026-12-18 · wula-Jin · 新增「删除收集表」（创建者）：服务端 `DELETE /api/forms/:id`（`authorizeFormOwner` 鉴权，401/403/404；`CollectService.deleteForm` 删除记录并压实，清理全部分片连接/`.ydoc`（`FeatureApiContext.dropDocument` 由 stack 注入 `collab.dropDocument`），审计 `collect-form-deleted`）；客户端 `api/forms.ts#deleteForm`；`CollectWorkspace` 操作区新增危险按钮「删除收集表」（二次确认 → 删除 → 清本机凭证 → 返回列表）；大厅房间列表的收集表行新增「删除」按钮（二次确认）。服务端单测 +1（无凭证 401/错凭证 403/删除后公开表头、提交、分片、汇总均 404）；回归脚本加 ⑩c（大厅删除收集表）。 · feature
 - 2026-12-18 · wula-Jin · C 线「真机扫码验证」完成：用户手机（OnePlus Ace 3 Pro + Edge）真机复测五项通过（UDP 通告/大厅二维码、扫码进房、短码手输兜底、只读观察者、P2P 等「已同步」后关服务继续协同）——手机端完整编辑按 2026-12-18 决定不做（仅保留只读查看/观察者、扫码第二端等只读/轻量角色）。README C 线进行中清零。 · test
+- 2026-12-18 · lead · 平板真机复测（OPPO OPD2506，Android 17，3000×2120 / 400dpi，系统浏览器，USB 经 adb reverse 到 https://localhost:8443）：选课学生端可完成身份识别（软键盘可弹出、可输入学号）→ 选课成功显示座位号 1 → 服务端 admin 快照 roster 含 20260001；收集表可填写文本、数字、原生 select 并提交成功，服务端 summary totalRows=1（人数合计 2，现场 1）；文档房间能连接并显示「已同步」，键盘打开时编辑区仍可滑动并输入多行。平板横屏 1200×848dp 下页面排版正常、未见横向溢出；手机端「不承诺完整编辑」的定位不变。
