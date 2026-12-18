@@ -229,7 +229,7 @@ export function Lobby({
     if (chosen.id === 'tool:collect') {
       setCreating(true)
       const title = `${userName.trim().slice(0, 40) || '我的'} 的收集表`
-      window.location.assign(`/collect?new=1&title=${encodeURIComponent(title)}`)
+      window.location.assign(`/collect/new?title=${encodeURIComponent(title)}`)
       return
     }
     if (chosen.id === 'tool:enroll') {

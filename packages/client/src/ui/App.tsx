@@ -42,7 +42,8 @@ type RoomTarget =
 
 function readInitialRoom(): RoomTarget | null {
   if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status'
-    || location.pathname === '/enroll' || location.pathname === '/enroll/admin' || location.pathname === '/collect') return null
+    || location.pathname === '/enroll' || location.pathname === '/enroll/admin'
+    || location.pathname === '/collect' || location.pathname === '/collect/new') return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
@@ -212,7 +213,7 @@ export function App() {
     )
   }
 
-  if (location.pathname === '/collect') {
+  if (location.pathname === '/collect' || location.pathname === '/collect/new') {
     return (
       <div className="app-shell">
         <CollectPage />

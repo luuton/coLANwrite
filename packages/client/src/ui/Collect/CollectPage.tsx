@@ -87,6 +87,8 @@ interface CollectLandingProps {
 }
 
 function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
+  const isCreatePage = location.pathname === '/collect/new'
+    || new URLSearchParams(location.search).get('new') === '1'
   const dialog = useDialog()
   const [joinCode, setJoinCode] = useState('')
   const [joinError, setJoinError] = useState<string | null>(null)
@@ -259,6 +261,29 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
   }
 
+  if (isCreatePage) {
+    return (
+      <div className="collect-page collect-landing">
+        <header className="collect-page-head">
+          <a className="collect-back-link" href="/collect">← 返回收集表管理</a>
+          <div className="collect-page-title">
+            <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
+              <BrandMark size={30} />
+            </a>
+            <h1>新建收集表</h1>
+          </div>
+          <p className="collect-page-lead">
+            设置标题与填写列，创建后即可分享填写链接并管理收集结果。
+          </p>
+        </header>
+        <section className="lobby-card collect-create-card">
+          <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
+        </section>
+        <SiteFooter />
+      </div>
+    )
+  }
+
   return (
     <div className="collect-page collect-landing">
       <header className="collect-page-head">
@@ -267,19 +292,21 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
           <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
             <BrandMark size={30} />
           </a>
-          <h1>收集表</h1>
+          <h1>收集表管理</h1>
         </div>
         <p className="collect-page-lead">
-          默认只有创建者可见全部填写内容与汇总；填写者只填写并提交表单。
+          管理当前浏览器保存的收集表，或输入短码打开其他收集表。
         </p>
       </header>
+
+      <a className="btn btn-primary collect-create-link" href="/collect/new">＋ 新建收集表</a>
 
       <p className="collect-mode-note is-private">
         管理权限只保存在当前浏览器，没有账号体系或后门找回；换浏览器或清除浏览器数据前，
         请在原设备的收集表工作区生成一次性转移码，并在下方使用转移码导入。填写链接仍可正常使用。
       </p>
 
-      <div className="collect-landing-grid">
+      <div className="collect-landing-grid is-list">
         <section className="lobby-card collect-join-card">
           <h2>打开收集表</h2>
           <form className="collect-join-row" onSubmit={handleJoin}>
@@ -377,7 +404,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
             </>
           )}
           {owned.length === 0 ? (
-            <p className="collect-muted">当前浏览器还没有你创建的收集表；在右侧创建一个即可开始收集。</p>
+            <p className="collect-muted">当前浏览器还没有你创建的收集表；点击“新建收集表”即可开始收集。</p>
           ) : visibleOwned.length === 0 ? (
             <p className="collect-muted">没有匹配的收集表。</p>
           ) : (
@@ -411,10 +438,6 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
               {exportNotice.text}
             </p>
           )}
-        </section>
-
-        <section className="lobby-card collect-create-card">
-          <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
         </section>
       </div>
 
