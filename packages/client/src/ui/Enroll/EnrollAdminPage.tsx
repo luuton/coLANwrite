@@ -380,6 +380,9 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                   {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
               </div>
+              <p className="collect-export-hint">
+                单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
+              </p>
               {exportPhase === 'checking' && (
                 <p className="collect-muted" role="status">
                   {exportProgress

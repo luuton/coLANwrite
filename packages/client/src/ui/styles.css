@@ -3050,6 +3050,39 @@ textarea.input { resize: vertical; min-height: 44px; }
 .collect-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .collect-actions .btn { padding: 8px 13px; }
 .collect-actions-hint { flex: 1 1 220px; font-size: 0.75rem; color: var(--text-faint); line-height: 1.45; }
+.collect-more-actions { flex: 1 1 100%; }
+.collect-more-actions > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.collect-more-actions > summary:hover { border-color: var(--primary); color: var(--primary); }
+.collect-more-actions-content { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.collect-action-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.collect-action-group h2 { margin: 0; font-size: 0.8125rem; }
+.collect-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.collect-action-group .collect-actions-hint { flex: none; margin: 0; }
+.collect-action-group.is-danger { border-color: #fecaca; background: #fffafa; }
+.collect-action-group.is-danger h2 { color: var(--danger); }
+.collect-export-hint { margin: -2px 0 8px; font-size: 0.6875rem; color: var(--text-muted); line-height: 1.45; }
 .collect-summary {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -3270,6 +3303,7 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   .collect-builder-options { flex: 1 1 100%; }
   .collect-name-field .input { width: 104px; }
   .collect-actions .btn { flex: 1 1 auto; }
+  .collect-more-actions-content { grid-template-columns: 1fr; }
   .collect-table-scroll { height: min(54vh, 460px); }
   .collect-summary-grid { grid-template-columns: 1fr 1fr; }
 }

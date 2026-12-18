@@ -605,60 +605,84 @@ export function CollectWorkspace({
         <button type="button" className="btn btn-ghost" onClick={() => void handleLoadNext()}>
           加载更多
         </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting || hasActiveJob}>
-          {exporting ? '正在导出…' : '导出 Excel'}
-        </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting || hasActiveJob}>
-          导出 CSV
-        </button>
-        {formStatus === 'open' && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => void handleLifecycleChange('closed')}
-            disabled={lifecycleBusy}
-          >
-            关闭收集
-          </button>
-        )}
-        {formStatus === 'closed' && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => void handleLifecycleChange('open')}
-            disabled={lifecycleBusy}
-          >
-            重新开放
-          </button>
-        )}
-        {formStatus !== 'archived' && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => void handleLifecycleChange('archived')}
-            disabled={lifecycleBusy}
-          >
-            归档
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn btn-ghost"
-          onClick={() => (editingColumns ? closeColumnEditor() : openColumnEditor())}
-          disabled={columnsBusy}
-        >
-          {editingColumns ? '收起列设置' : '编辑列'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-danger"
-          onClick={() => void handleDeleteForm()}
-          disabled={deleting || exporting || hasActiveJob || columnsBusy || lifecycleBusy}
-          title="永久删除收集表及其全部填写数据（不可恢复）"
-        >
-          {deleting ? '正在删除…' : '删除收集表'}
-        </button>
-        <span className="collect-actions-hint">只有你能看到全部填写内容与汇总；填写者只会看到表单并提交，无法进入此表格。关闭或归档后填写者不能再提交，已收集数据仍可导出。</span>
+        <details className="collect-more-actions">
+          <summary>导出与管理设置</summary>
+          <div className="collect-more-actions-content">
+            <section className="collect-action-group" aria-labelledby="collect-export-heading">
+              <h2 id="collect-export-heading">导出</h2>
+              <div className="collect-action-buttons">
+                <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting || hasActiveJob}>
+                  {exporting ? '正在导出…' : '导出 Excel'}
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting || hasActiveJob}>
+                  导出 CSV
+                </button>
+              </div>
+              <p className="collect-actions-hint">
+                小表直接由服务端生成后下载；大表自动转为后台导出任务。列表批量导出会在当前浏览器打包 ZIP。
+              </p>
+            </section>
+            <section className="collect-action-group" aria-labelledby="collect-lifecycle-heading">
+              <h2 id="collect-lifecycle-heading">状态与列设置</h2>
+              <div className="collect-action-buttons">
+                {formStatus === 'open' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void handleLifecycleChange('closed')}
+                    disabled={lifecycleBusy}
+                  >
+                    关闭收集
+                  </button>
+                )}
+                {formStatus === 'closed' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void handleLifecycleChange('open')}
+                    disabled={lifecycleBusy}
+                  >
+                    重新开放
+                  </button>
+                )}
+                {formStatus !== 'archived' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void handleLifecycleChange('archived')}
+                    disabled={lifecycleBusy}
+                  >
+                    归档
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => (editingColumns ? closeColumnEditor() : openColumnEditor())}
+                  disabled={columnsBusy}
+                >
+                  {editingColumns ? '收起列设置' : '编辑列'}
+                </button>
+              </div>
+              <p className="collect-actions-hint">
+                关闭或归档后填写者不能再提交；已收集数据仍可查看和导出。归档不可恢复。
+              </p>
+            </section>
+            <section className="collect-action-group is-danger" aria-labelledby="collect-danger-heading">
+              <h2 id="collect-danger-heading">危险操作</h2>
+              <p className="collect-actions-hint">删除会永久移除收集表及全部填写数据，且无法恢复。</p>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void handleDeleteForm()}
+                disabled={deleting || exporting || hasActiveJob || columnsBusy || lifecycleBusy}
+                title="永久删除收集表及其全部填写数据（不可恢复）"
+              >
+                {deleting ? '正在删除…' : '删除收集表'}
+              </button>
+            </section>
+          </div>
+        </details>
       </div>
 
       <ExportJobPanel
