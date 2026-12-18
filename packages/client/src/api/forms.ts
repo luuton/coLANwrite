@@ -92,6 +92,21 @@ export async function getForm(id: string, ownerToken: string, signal?: AbortSign
   return data.form
 }
 
+export interface CollectFormDeleteResult {
+  ok: boolean
+  id: string
+  shardCount: number
+  filesRemoved: number
+}
+
+/** 创建者删除收集表：凭证由创建时一次性返回的 ownerToken 提供；删除后数据与填写链接不可恢复 */
+export async function deleteForm(id: string, ownerToken: string): Promise<CollectFormDeleteResult> {
+  return requestJson<CollectFormDeleteResult>(
+    `/api/forms/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: ownerHeaders(ownerToken) },
+  )
+}
+
 /** 填写者公开定义：只返回标题与列结构，不含任何行内容/汇总/分片数 */
 export async function getPublicForm(id: string, signal?: AbortSignal): Promise<CollectPublicForm> {
   const data = await requestJson<{ form: CollectPublicForm }>(

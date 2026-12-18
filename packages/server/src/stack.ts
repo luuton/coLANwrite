@@ -296,6 +296,7 @@ export async function startStack(opts: StackOptions = {}) {
   }
   const featureContext = opts.featureContext ?? createFeatureApiContext()
   if (collab) featureContext.compactRows = (documentName) => collab.compactCollectRows(documentName)
+  if (collab) featureContext.dropDocument = (documentName) => collab.dropDocument(documentName)
   featureContext.auditStore = auditStore
   const signaling = wantSignaling ? createSignalingServer({ compression: wsCompression }) : null
   const enrollEvents = enroll ? createEnrollEvents(enroll, { compression: wsCompression }) : null

@@ -7,8 +7,9 @@ import {
   type CollectSummary,
 } from '@colanwrite/shared/collect'
 import {
-  exportFormCsv, exportFormExcel, getFormSummary, updateFormColumns, updateFormSettings,
+  deleteForm, exportFormCsv, exportFormExcel, getFormSummary, updateFormColumns, updateFormSettings,
 } from '../../api/forms.ts'
+import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 import { CellEditor } from './CollectCells.tsx'
@@ -94,6 +95,7 @@ export function CollectWorkspace({
   const [adding, setAdding] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [editingColumns, setEditingColumns] = useState(false)
   const [columnDrafts, setColumnDrafts] = useState<ColumnEditDraft[]>([])
   const [columnsBusy, setColumnsBusy] = useState(false)
@@ -403,6 +405,28 @@ export function CollectWorkspace({
     setEditingColumns(true)
   }
 
+  const handleDeleteForm = async (): Promise<void> => {
+    if (deleting) return
+    const ok = await dialog.confirm({
+      title: `删除收集表「${form.title}」？`,
+      description: '删除后全部填写记录、分片与填写链接都会失效，且不可恢复；本机的管理记录也会一并移除。',
+      confirmText: '删除收集表',
+      danger: true,
+    })
+    if (!ok) return
+    setDeleting(true)
+    setActionMessage(null)
+    try {
+      await deleteForm(form.id, ownerToken)
+    } catch (err) {
+      setActionMessage({ kind: 'error', text: err instanceof Error ? err.message : '删除失败，请稍后重试' })
+      setDeleting(false)
+      return
+    }
+    forgetOwnedFeature('collect', form.id)
+    onExit()
+  }
+
   const closeColumnEditor = (): void => {
     setEditingColumns(false)
     setColumnsError(null)
@@ -573,6 +597,15 @@ export function CollectWorkspace({
           disabled={columnsBusy}
         >
           {editingColumns ? '收起列设置' : '编辑列'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger"
+          onClick={() => void handleDeleteForm()}
+          disabled={deleting || exporting || columnsBusy || lifecycleBusy}
+          title="永久删除收集表及其全部填写数据（不可恢复）"
+        >
+          {deleting ? '正在删除…' : '删除收集表'}
         </button>
         <span className="collect-actions-hint">只有你能看到全部填写内容与汇总；填写者只会看到表单并提交，无法进入此表格。关闭或归档后填写者不能再提交，已收集数据仍可导出。</span>
       </div>

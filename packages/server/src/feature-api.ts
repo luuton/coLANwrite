@@ -50,6 +50,8 @@ export interface FeatureApiContext {
   ownerTransfers: OwnerTransferStore
   /** 由 stack 注入：物理移除分片中的墓碑行（未连接协同层时不可用） */
   compactRows?: (documentName: string) => Promise<{ removed: number; remaining: number }>
+  /** 由 stack 注入：断开分片连接并清理 .ydoc（未连接协同层时不可用） */
+  dropDocument?: (documentName: string) => Promise<boolean>
   /** 由 stack 注入：持久化操作审计存储（未启用时为 null/undefined） */
   auditStore?: AuditStore | null
 }
@@ -686,6 +688,33 @@ export async function handleFormsApi(
       const result = await service.submitResponse(formId, body)
       audit.info('collect-response', { form: formId, ip: requestIp(req) })
       json(res, 201, result)
+      return true
+    }
+
+    if (tail === '' && req.method === 'DELETE') {
+      // 创建者删除收集表：先校验归属（未带凭证 401，非创建者 403），成功删除记录后再清理分片文档
+      if (!(await authorizeFormOwner(req, res, service, guards, formId))) return true
+      let removed: { id: string; shardCount: number } | null
+      try {
+        removed = await service.deleteForm(formId)
+      } catch (error) {
+        if (error instanceof CollectPersistenceError) {
+          log.error('collect-delete-persist-failed', { form: formId, error })
+          json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
+          return true
+        }
+        throw error
+      }
+      if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
+      let filesRemoved = 0
+      for (let index = 0; index < removed.shardCount; index += 1) {
+        const docName = collectShardDocName(removed.id, index)
+        if (context.dropDocument && await context.dropDocument(docName)) filesRemoved += 1
+      }
+      audit.info('collect-form-deleted', {
+        form: removed.id, actor: 'owner', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
+      })
+      json(res, 200, { ok: true, id: removed.id, shardCount: removed.shardCount, filesRemoved })
       return true
     }
 

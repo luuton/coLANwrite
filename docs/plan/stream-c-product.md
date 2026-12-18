@@ -108,7 +108,13 @@ checkServer()          // GET  /api/health
 ### 4.5 其他
 
 - [x] 版本回放时间轴（只读预览）
-- [ ] 移动端细节优化（软键盘、安全区；2026-12-18 已做 `viewport-fit=cover` 安全区留白、输入框 16px 防缩放、选课身份表单与课程卡片窄屏布局，真机软键盘遮挡仍待验证）
+- [x] **移动端收口（2026-12-18 决定不再投入手机端完整编辑）**：
+  保留已做的 `viewport-fit=cover` 安全区留白、表单输入框 16px 防缩放、选课身份表单与课程卡片窄屏布局；
+  **手机定位 = 只读查看 / 观察者、填写收集表、选课学生端、扫码第二端**，不承诺手机端写文档。
+  **已知限制（不修）**：手机软键盘弹出后，桌面式固定高度布局里剩余高度被页头/工具栏/查找框占满，
+  `.editor-scroll` 被压扁且外层 `.app-main` 不可滚 → 编辑区无法滑动
+  （实测 OnePlus Ace 3 Pro + Edge：键盘打开 + 查找框可正常输入，但编辑区无法滑动）。
+  要修需另做键盘视口/外层滚动/工具栏折叠一整套移动布局，收益低，明确不做。
 
 ---
 
@@ -226,3 +232,6 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-18 · lead · 电子表格本地 xlsx 交互式表格：`Sheet/xlsxIo.ts` 的 `collectWorkbookXlsxSheets` 为每张表传 `table: true`，同步 buildXlsx 与异步 streamXlsx 同步传 table（空表/单行/非法重复表头由共享层自动跳过，仍无 dataValidations）；新增 2 条测试验证同步/异步一致与跳过条件，数 549 测试全绿。
 - 2026-12-18 · lead · 选课结束后一键归档 ZIP：新增 `ui/export/enrollArchive.ts`（`buildEnrollArchive` / `buildEnrollArchiveManifest`，仅接受 closed 状态，manifest 不含学号）与 7 条测试；`EnrollAdminPage` 在 closed 状态的详情页新增「一键归档 ZIP」按钮，独立 archiveBusy 互斥、复用 ≥2000 的大规模确认，按 xlsx→csv 顺序调用既有创建者导出后本地打包 `<标题>-<短码>-<YYYYMMDD>.xlsx` / `.csv` / `manifest.json`，失败不下载并可重试；`docs/excel-export.md` 新增归档格式与边界。全量 556 测试、typecheck、build:client 与 Edge 冒烟通过。
 - 2026-12-18 · lead · 集成复验：整合全部改动后 `npm run typecheck`、`npm test`（556/556）、`npm run build:client`、`npm run test:editor`（12 段全过）、`npm run test:rooms`（10 段全过）、`npm audit --audit-level=high`（无 high/critical，8 moderate）全部通过。
+- 2026-12-18 · wula-Jin · 大厅「房间列表」补本机创建的收集表入口：`Lobby.tsx` 读取 `loadOwnedFeatures('collect')`，与公开房间同一列表显示（短码 + 收集表 chip + 标题 + 本机创建·管理），点击直达 `/collect?form=<id>`；刷新按钮与窗口 focus 同步本机列表。原 `/collect` 页的「我创建的收集表」保留（批量导出/搜索）。回归脚本补 1 条断言（大厅显示→点击直达管理页）。 · fix
+- 2026-12-18 · wula-Jin · 修复选课管理后台不实时更新（学生端手机操作后需手动刷新）：`EnrollAdminPage` 的 `AdminConsole` 接入 `useEnrollEvents(systemId, …)`，收到 `/enroll-ws` 广播（脱敏公开快照，不含名单）后 120ms 防抖调用 `refresh()` 重新拉取创建者鉴权的完整状态（含名单/名额/阶段），完整名单仍走 HTTP 鉴权、不进广播。回归脚本新增 ⑪b：加课→开始→学生端选课→管理端自动出现名单→学生退课→管理端自动移除。 · fix
+- 2026-12-18 · wula-Jin · 新增「删除收集表」（创建者）：服务端 `DELETE /api/forms/:id`（`authorizeFormOwner` 鉴权，401/403/404；`CollectService.deleteForm` 删除记录并压实，清理全部分片连接/`.ydoc`（`FeatureApiContext.dropDocument` 由 stack 注入 `collab.dropDocument`），审计 `collect-form-deleted`）；客户端 `api/forms.ts#deleteForm`；`CollectWorkspace` 操作区新增危险按钮「删除收集表」（二次确认 → 删除 → 清本机凭证 → 返回列表）；大厅房间列表的收集表行新增「删除」按钮（二次确认）。服务端单测 +1（无凭证 401/错凭证 403/删除后公开表头、提交、分片、汇总均 404）；回归脚本加 ⑩c（大厅删除收集表）。 · feature

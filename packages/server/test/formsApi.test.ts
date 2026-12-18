@@ -332,3 +332,43 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   assert.equal(archive.includes('合计'), true)
   assert.match(archive, /<v>2<\/v>/, '数字列以数值单元格写入（合计 1+2+3=6，另有计数等）')
 })
+
+test('收集表删除：仅创建者可删，删除后公开表头与管理接口失效', { timeout: 15_000 }, async (t) => {
+  const app = await startApp(t)
+  t.after(() => app.stack.close())
+
+  const created = await jsonReq(app.base, 'POST', '/api/forms', INPUT)
+  assert.equal(created.status, 201)
+  const formId = created.body.form.id as string
+  const ownerToken = created.body.ownerToken as string
+
+  // 提交一条数据，确认删除前可正常读取与提交
+  const submitted = await jsonReq(app.base, 'POST', `/api/forms/${formId}/responses`, {
+    answers: { c1: '张三', c2: '2', c3: '现场', c4: '2026-12-17T09:30' }, author: '张三',
+  })
+  assert.equal(submitted.status, 201)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 200)
+
+  // 未带凭证 401、错误凭证 403，均不能删
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`)).status, 401)
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, 'b'.repeat(64))).status, 403)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 200)
+
+  // 创建者删除成功
+  const removed = await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, ownerToken)
+  assert.equal(removed.status, 200)
+  assert.equal(removed.body.ok, true)
+  assert.equal(removed.body.id, formId)
+  assert.ok(removed.body.shardCount >= 1)
+
+  // 删除后：管理接口、公开表头、提交、分片、汇总都不再可用
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/public`)).status, 404)
+  assert.equal((await jsonReq(app.base, 'POST', `/api/forms/${formId}/responses`, {
+    answers: { c1: '李四', c2: '1', c3: '线上', c4: '' }, author: '李四',
+  })).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/shards`, undefined, ownerToken)).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/summary`, undefined, ownerToken)).status, 404)
+  // 重复删除返回 404，不会变成 500
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, ownerToken)).status, 404)
+})
