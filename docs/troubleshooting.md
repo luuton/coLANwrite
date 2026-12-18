@@ -8,11 +8,11 @@
 
 ## 更新后打不开，或能进编辑器但一直离线
 
-1. 先保留未同步的文字，不要清空站点数据。停止旧实例（Ctrl+C，或 Windows 双击 `start.cmd`）。
+1. 先保留未同步的文字，不要清空站点数据。停止旧实例（Ctrl+C；Windows 双击 `stop.cmd` 或运行 `npm run stop`，Linux/macOS 运行 `./stop.sh`）。
 2. 依次执行 `npm ci`、`npm run build:client`、`npm run dev:full`。仅开前端开发服务器无法提供协作服务。
 3. 主机先访问 `/api/health`；其他设备再访问 `https://<主机局域网IP>:8443/api/health`。
    本机通、其他设备超时需要检查地址、端口、防火墙与 Wi-Fi 是否允许设备互访。
-4. 接口可达但仍不同步：检查「服务端」是否指向当前主机，开发者工具里 `/collab` 的 WebSocket 是否连通。
+4. 接口可达但仍不同步：检查「服务」面板中的「服务地址」是否指向当前主机，开发者工具里 `/collab` 的 WebSocket 是否连通。
    浏览器可以从缓存加载编辑器，未同步的内容只有本机可见。
 
 ## 常见启动错误
@@ -48,8 +48,7 @@
 | 收集表行修改/删除后总数未立即减少，或提示压实失败 | 删除写入 `_deleted` 墓碑，汇总与导出会忽略；`POST /api/forms/:id/compact` 物理移除墓碑并由在线文档广播；删除/压实需要完整服务和创建者凭证 | 在创建者工作区执行“压实”；若返回 503 检查 `data/` 写权限与在线协同连接后重试 |
 | 旧版收集表/选课数据看不到或无法管理 | v1 数据没有 `ownerHash`，加载为隐藏存档（旧选课短码 `ARCH24`） | 旧数据不公开、创建者接口也不可管理；请创建新的收集表/选课系统；残留旧数据可由管理员在 `/admin` 中以“旧版无凭证”识别并删除，不要手工改数据文件 |
 | 学生端提示“请先完成身份识别”或收到 401 | 身份 token 为签名令牌（默认 2 小时有效）；过期、密钥环丢失/更换 `COLANWRITE_ENROLL_IDENTITY_SECRET`、系统删除或同短码重建都会失效；学生端收到 401 会清除本地会话 | 在 `/enroll?system=<短码>` 重新点击“验证身份”；课程、名单和已选状态不会丢失 |
-| 旧版收集表/选课数据看不到或无法管理 | v1 数据没有 `ownerHash`，加载为隐藏存档（旧选课短码 `ARCH24`） | 旧数据不公开、创建者接口也不可管理；请创建新的收集表/选课系统；残留旧数据可由管理员在 `/admin` 中以“旧版无凭证”识别并删除，不要手工改数据文件 |
-| `/enroll` 实时推送一直重连 | `/enroll-ws?system=<短码>` 被代理丢弃、缺少/写错系统短码，或后端不是完整服务 | 检查代理是否转发 WebSocket 且保留查询参数；确认打开的是有效系统短码；HTTP「刷新名额」仍可读取权威快照，不影响选课/退课 |
+| `/enroll` 实时推送一直重连 | `/enroll-ws?system=<短码>` 被代理丢弃、缺少/写错系统短码，或后端不是完整服务 | 检查代理是否转发 WebSocket（Nginx 的 WebSocket location 需包含 `/enroll-ws`）且保留查询参数；确认打开的是有效系统短码；HTTP「刷新名额」仍可读取权威快照，不影响选课/退课 |
 | 学生端看不到完整名单 | 管理后台与学生端已分离，公开接口/WS 广播均脱敏 | 这是默认隐私设置：使用创建时的浏览器打开 `/enroll/admin?system=<短码>` 查看完整名单并管理课程 |
 | 学生看到课程但按钮显示“选课尚未开始/选课已结束” | 新建系统默认未开始；定时时间未到或创建者已关闭选课 | 在 `/enroll/admin?system=<短码>` 手动开始、等待定时开始或检查是否已关闭；关闭后不可重新开始，只能查看个人结果。接口返回 `NOT_STARTED`/`CLOSED` |
 | 定时开始/自动关闭没有在预期秒数触发 | 服务端使用 250ms 轮询并需要能写 `enroll.json`/`enroll.wal`；服务时间/重启后以持久化 `startAt`/`closeAt` 为准 | 确认服务运行且时间设置晚于当前时间（管理端会校验）；若持久化失败会回滚并在下一轮重试，检查 `data/` 写权限 |
@@ -75,34 +74,32 @@
 | MCP 工具报 `缺少管理令牌` / `缺少创建者凭证` | 管理工具需要 `COLANWRITE_ADMIN_TOKEN`；创建者工具需要 `ownerToken` 参数或 `COLANWRITE_OWNER_TOKENS` / 映射文件 | 参考 [mcp.md](./mcp.md)；映射键写成 `room:短码` / `collect:短码` / `enroll:短码` 或短码；不要将管理令牌写入映射文件 |
 | MCP 工具无响应或 stdout 出现非 JSON 行 | 客户端误把 stderr 当协议、或配置了 `COLANWRITE_MCP_DEBUG=1` 但混读日志；stdin 必须每行一条 JSON-RPC | 协议输出只在 stdout；stderr 仅诊断。客户端启动命令应为 `node --experimental-strip-types packages/mcp/src/index.ts` 且 `cwd` 为仓库根目录 |
 
-## 电子表格房间与 Word 文档导入导出
+## 电子表格房间与 Word / Excel 导入导出
 
-- 电子表格房间是独立房间类型（`kind='sheet'`），与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；服务器模式短码入房由服务端判定类型，P2P 手动输入短码默认文档，邀请链接带 `type=sheet`。
-- 电子表格的 Excel 导入/导出与文档的 Word 导入/导出都在当前浏览器本地完成，文件不会上传服务器，也不依赖额外服务端接口；观察者可以导出，但不能导入或编辑。
-- Excel 导入仅接受 `.xlsx`（≤ 5 MB，解压后 ≤ 20 MB、条目 ≤ 500，并做压缩比预检）；不支持 `.xls`/`.xlsm`，不执行公式/宏，公式只保留导入时的结果值，不重新计算；导出使用浏览器生成真正 `.xlsx`（文本按文本写入防公式注入，数字/布尔原生）。收集表/选课服务端导出可显式选 `.xlsx` 或单表扁平 `.csv`（CSV 不含汇总工作表，不支持回填导入）。
-- Word 导入仅接受 `.docx`（≤ 5 MB，ZIP 预检），旧版 `.doc` 需在 Word/WPS 中另存为 `.docx`；内嵌图片不保留（保留替代文字并提示），导出外链图片降级为文字提示；链接仅允许 http/https/mailto，不执行宏/脚本，不加载远程资源。
-- 具体限制与未做项见 [excel-export.md](./excel-export.md) 第 5 节与 [decisions.md](./decisions.md) ADR-018 / ADR-019；第三方组件许可见 [third-party.md](./third-party.md)。
+| 现象 | 排查要点 | 详见 |
+| --- | --- | --- |
+| 通过短码加入电子表格却进入了文档界面 | 电子表格是独立房间类型 `kind='sheet'`；服务器模式以服务端房间类型为准，P2P 手动输入短码默认按文档处理，新建电子表格或邀请链接才携带 `type=sheet` | [excel-export.md](./excel-export.md) |
+| Excel 导入/导出失败，或提示不支持 `.xls`/`.xlsm` | 全程在浏览器本地处理，不上传服务器；导入仅接受 `.xlsx`（≤ 5 MB，ZIP 预检），不执行公式/宏，公式只保留结果值、不重算；观察者可导出不可导入 | [excel-export.md](./excel-export.md) 第 5 节 |
+| Word 导入/导出失败、提示旧版 `.doc` 或图片丢失 | 仅接受 `.docx`（≤ 5 MB，ZIP 预检），旧版 `.doc` 需先另存为 `.docx`；内嵌图片不保留（保留替代文字并提示），导出外链图片降级为文字提示，合并单元格降级；链接仅允许 http/https/mailto，不执行宏/脚本 | [decisions.md](./decisions.md) ADR-019 |
+| 服务端导出与浏览器本地导出的格式/行为差异 | 服务端收集表/选课导出可选 `.xlsx` 或单表扁平 `.csv`（不含汇总工作表、不支持回填）；浏览器电子表格导出为本地生成，支持交互式表格但不做日期/数字格式推断与数据验证 | [excel-export.md](./excel-export.md)、[operations.md](./operations.md) |
+| 第三方组件许可与再分发 | Excel/Word 解析生成库在客户端按需加载，所有第三方组件以 npm 依赖使用、未修改源码 | [third-party.md](./third-party.md) |
 
 ## 创建者凭证、身份识别与旧数据
 
-- 收集表和选课系统创建时，服务端只返回一次 `ownerToken`，随后只保存摘要；浏览器把它存在
-  `localStorage`（`colanwrite:ownedCollectForms` / `colanwrite:ownedEnrollSystems`）。更换浏览器、无痕窗口或清除站点数据后，
-  服务端无法证明你是创建者，因此不会显示完整内容、汇总或管理后台。这不是故障，也不存在后门绕过。
-- 收集表填写者不需要创建者凭证：打开创建者复制的 `/collect?form=<短码>` 链接只显示最小表头表单；
-  提交由服务端校验并写入分片，填写者浏览器不会收到行内容、汇总或协同口令。填写者提交需要完整服务的 `/api/forms` 可达。
-- 选课学生端 `/enroll?system=<短码>` 不必登录创建者后台。非生产环境默认使用占位身份实现，只按创建者配置的学生标识正则校验格式（页面会标注“占位实现”）；`NODE_ENV=production` 默认 fail-closed（识别返回 503），需要部署方注入真实 `EnrollIdentityVerifier`，或仅在明确接受演示风险时设置 `COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1`。
-- 创建者可在管理后台配置 `allowedStudentIds` 允许名单（最多 2000 个，仅管理接口可见）；启用后名单外学号识别返回 `REJECTED`。`POST /api/enroll/systems/:id/identify` 返回的 `identityToken` 为无状态 HMAC 签名令牌（默认 2 小时、上限 2048 字符），密钥保存在 `data/enroll.identity-keyring.json`（权限 0600，不含学号）或 `COLANWRITE_ENROLL_IDENTITY_SECRET` 固定密钥；重启后未过期仍有效，密钥环丢失/篡改、系统删除或同短码重建后失效。选课与退课请求不信任客户端自报学号。
-- 创建者凭证转移：仍持有当前 `ownerToken` 的设备可在管理界面生成 10 分钟一次性转移码（只存服务内存摘要、单次使用）；新设备兑换成功后服务端轮换摘要并返回新 `ownerToken`，旧凭证立即失效。无后台绕过后门，原设备凭证已丢失时仍无法恢复。
-- `forms.json` / `enroll.json` 为 v2 格式，包含创建者凭证摘要；请把整个 `data/` 当作敏感目录备份，不要手工把 `ownerHash` 改成
-  `null` 或伪造。旧 v1 数据的 `ownerHash` 为 `null`，只能作为存档保留在文件中，所有公开/管理/选课接口均不暴露它。
+| 现象 | 排查要点 | 详见 |
+| --- | --- | --- |
+| 换浏览器/无痕窗口/清站点数据后看不到自己创建的收集表或选课后台 | 创建时只返回一次 `ownerToken`，服务端只存摘要，浏览器存本机 `localStorage`（`colanwrite:ownedCollectForms` / `colanwrite:ownedEnrollSystems`）；仍持有旧设备凭证时可在管理界面生成 10 分钟一次性转移码，在新设备兑换后旧凭证立即失效；旧设备凭证也已丢失则无绕过方式 | [operations.md](./operations.md)「应用凭证、旧数据与身份 token」 |
+| 收集表填写者为何看不到行数据、汇总或协同口令 | 填写者打开 `/collect?form=<短码>` 只得到最小表头表单，提交由服务端校验并写入分片；填写者提交依赖完整服务的 `/api/forms` 可达 | [operations.md](./operations.md) |
+| 学生身份识别 401/503、换机或重启后失效 | 身份 token 为无状态 HMAC 签名令牌（默认 2 小时、上限 2048 字符）；密钥环 `data/enroll.identity-keyring.json` 或 `COLANWRITE_ENROLL_IDENTITY_SECRET` 变化/丢失、系统删除或同短码重建均会失效，401 后重新识别即可；`NODE_ENV=production` 默认 fail-closed（503），需部署方注入真实 `EnrollIdentityVerifier`，仅在明确接受演示风险时设置 `COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1`；允许名单 `allowedStudentIds` 启用后名单外学号返回 `REJECTED` | [operations.md](./operations.md) |
+| 备份/迁移 `data/` 或怀疑凭证/数据损坏 | `forms.json` / `enroll.json` 为 v2 且含创建者凭证摘要，把整个 `data/` 当敏感目录备份；不要手改 `ownerHash`、校验和或 WAL；旧 v1 无 `ownerHash` 只作为隐藏存档 | [operations.md](./operations.md)「数据与备份」、[security-audit.md](./security-audit.md) |
 
 ## 统一入房入口与后台删除
 
-- 主页不再提供“局域网协作小工具”直达分块，收集表与选课页面也不互相转跳；创建仍走大厅「新建房间」，进入已有资源在大厅「加入房间」输入 6 位短码。
-- 统一入口由 `GET /api/join/<短码>` 解析：文档房间沿用口令/观察者流程；收集表跳转 `/collect?form=<短码>`；选课系统在没有本机创建者凭证时跳转 `/enroll?system=<短码>`，有凭证时进入 `/enroll/admin?system=<短码>`。
-- `/admin` 的服务端后台同时列出文档房间、收集表、选课系统（旧版无凭证存档标记为“旧版无凭证”）。删除收集表会清理全部分片 `.ydoc` 与填写数据；删除选课系统会清理课程、名单、nonce 与实时订阅。两类删除均不可恢复，操作前请确认短码并备份 `data/`。
-- 创建者可在选课系统独立管理后台点击“删除选课系统”，二次确认会显示将被删除的课程数与已选名单数；删除成功后本机创建记录自动移除。`/enroll/admin` 列表页可逐条删除或全选批量删除，服务端返回 404 的记录会清理本机残留记录，失败项保留并显示原因。
-- 若选课列表条目在鼠标悬停时出现横向滚动条，是旧版 hover 位移样式与 `overflow-y:auto` 容器叠加导致；现已移除位移、限制横向溢出并让长标题换行，更新前端构建后刷新即可。
+| 现象 | 排查要点 | 详见 |
+| --- | --- | --- |
+| 大厅输入 6 位短码后直接跳到收集表/选课页面 | 统一入口 `GET /api/join/<短码>` 解析类型：文档房间走口令/观察者流程，收集表跳 `/collect?form=<短码>`，选课系统无本机创建者凭证跳 `/enroll?system=<短码>`、有凭证进 `/enroll/admin?system=<短码>`；P2P 模式不解析服务端应用 | [operations.md](./operations.md)「服务端后台管理与统一短码」 |
+| 后台删除收集表/选课系统后提示不存在，或旧页面仍能打开 | 删除不可恢复：收集表清理分片 `.ydoc` 与填写数据，选课清理课程/名单/nonce/实时订阅；旧页面可能缓存旧状态，刷新并确认 `/api/...` 返回 404；操作前确认短码并备份 `data/` | [operations.md](./operations.md) |
+| 创建者列表删除项残留或部分失败 | `/enroll/admin` 列表可逐条删除或全选批量删除；服务端返回 404 的记录会清理本机残留，失败项保留并显示原因 | [operations.md](./operations.md) |
 
 ## 双击脚本提示 npm.cmd 或 npm 不存在
 
@@ -113,8 +110,7 @@
 
 - 用 `call npm`，由 PATHEXT 自动选择 `.cmd` / `.exe`
 - 启动前执行 `ensure-node.cmd`，自动补常见 Node 安装目录
-- 新电脑没有 Node 时，会询问是否下载**便携版 Node 22 LTS** 到 `%LOCALAPPDATA%\coLANwrite
-ode`，无需管理员权限（约 30 MB 下载）
+- 新电脑没有 Node 时，会询问是否下载**便携版 Node 22 LTS** 到 `%LOCALAPPDATA%\coLANwrite\node`，无需管理员权限（约 30 MB 下载）
 - 拒绝下载或下载失败时，明确提示手动安装
 - 区分「缺 Node」与「缺 npm」，给出具体处理建议
 
@@ -143,11 +139,14 @@ ode`，无需管理员权限（约 30 MB 下载）
 
 解决（任选其一）：
 
-```bash
-npm run open:p2p    # 用带正确参数的浏览器启动，仅影响本次会话
+```powershell
+npm run open:p2p    # Windows 专用：用带正确参数的浏览器启动，仅影响本次会话
 ```
 
-或手动启动浏览器：
+> `npm run open:p2p` 只查找 Windows 版 Edge/Chrome 的安装路径；Linux/macOS 请手动启动浏览器并加
+> `--disable-features=WebRtcHideLocalIpsWithMdns`。
+
+或手动启动浏览器（Windows 示例）：
 
 ```text
 msedge.exe --disable-features=WebRtcHideLocalIpsWithMdns
@@ -209,7 +208,7 @@ certutil -d sql:$HOME/.pki/nssdb -A -t "C,," -n "coLANwrite Local CA" \
 
 处理顺序：
 
-1. 打开「服务端」设置，点「打开服务器地址（检查证书）」；
+1. 打开「服务」面板的「设置」（服务地址），点「打开服务地址（检查证书）」（面板上的按钮是「打开服务地址（信任证书）」）；
 2. 在新窗口的证书提示页选择继续访问；
 3. 回到原页面保存并刷新，再看 `/status`；
 4. 若仍失败，说明浏览器拒绝后台请求，需要给后端配受信任证书：

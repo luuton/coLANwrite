@@ -1,15 +1,17 @@
 # 运维手册
 
-日常启动、数据、日志与管理令牌。首次部署见 [deploy-server.md](./deploy-server.md)。
+日常启动、数据、日志与管理令牌。部署文档索引见 [docs/README.md](./README.md#部署与运维)；相关部署文档：
+[deploy-server.md](./deploy-server.md)、[deploy-nginx.md](./deploy-nginx.md)、[deploy-docker.md](./deploy-docker.md)、
+[deploy-cloudflare.md](./deploy-cloudflare.md)、[deploy-p2p-relay.md](./deploy-p2p-relay.md)。
 
 ## 一键脚本
 
 | 脚本 | 平台 | 作用 |
 | --- | --- | --- |
 | `start.cmd` | Windows | 检查依赖/证书/构建；缺 Node 时可下载便携版，然后启动完整服务 |
-| `start.cmd p2p` | Windows | 以方案 A（P2P，仅信令）启动 |
+| `start.cmd p2p` | Windows | 以方案 A 启动：静态页 + 信令 + `/api`（无 `/collab`） |
 | `start.sh` | Linux/macOS | 同上；支持 `--no-build`、`--admin-token=值` |
-| `start.sh p2p` | Linux/macOS | P2P 模式 |
+| `start.sh p2p` | Linux/macOS | 方案 A：静态页 + 信令 + `/api`（无 `/collab`） |
 | `start-backend.sh` / `start-backend.cmd` | Linux / Windows | 只启动后端（API + 协同 + 信令） |
 | `stop.cmd` / `stop.sh` | Windows / Linux | 停止服务并清理端口 |
 | `rebuild.cmd` / `rebuild.sh` | Windows / Linux | 重新构建前端 |
@@ -40,18 +42,24 @@ start.cmd backend          # 也等价
 npm run dev:signal
 ```
 
-此时只有 `/signaling` 可用，`/api/*` 返回 404。
-前端用 `?server=https://<主机IP>:8443` 或大厅「服务端」面板指向后端。
+此时只有 `/signaling` 可用；`/api/info` 与 `/api/health` 在 signal 模式下仍始终可用，其余 `/api/*` 返回 404。
+前端用 `?server=https://<主机IP>:8443`，或在「服务」面板的「服务地址」设置中指向后端。
 后端仍使用 HTTPS，页面与后端都必须是 `https/wss`，否则会被混合内容规则拦截。
+
+> 注意：`start.cmd p2p` / `start.sh p2p` / `npm run dev:p2p` 是方案 A（**静态页 + 信令 + `/api`，没有 `/collab`**），
+> 不是仅信令；仅信令请用 `npm run dev:signal`（Docker 对应 `COLANWRITE_MODE=signal`）。
 
 ## 端口与进程
 
 ```bash
-npm run stop                  # 停止占用 8443 的服务
-PORT=8447 npm run stop        # 停止指定端口
-PORT=8443,8447 npm run stop   # 一次停止多个端口
+npm run stop                  # 停止占用 8443 的服务（仅 Windows）
+PORT=8447 npm run stop        # 停止指定端口（仅 Windows）
+PORT=8443,8447 npm run stop   # 一次停止多个端口（仅 Windows）
 PORT=8444 npm run dev:full    # 换端口启动
 ```
+
+> `npm run stop`（`scripts/stop.ts`）内部使用 Windows 的 `netstat`/`taskkill`，**仅适用于 Windows**；
+> Linux/macOS 请使用 `./stop.sh`（等价写法：`./stop.sh --port=8447`、`PORT=8443,8447 ./stop.sh`；端口被非 coLANwrite 进程占用时加 `--force`）。
 
 前端独立开发（热更新）：
 
@@ -211,13 +219,10 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 
 ### 本地 MCP
 
-`npm run mcp` 启动 `packages/mcp` 本地 stdio MCP 服务，将房间/收集表/选课/导出暴露为工具，
-并提供 `owned_resources` 只读发现、标准 `resources`/`prompts`、可选导出摘要（`includeSummary`）与导出进度通知（`params._meta.progressToken`）；两个导出工具的 `format` 可选 `xlsx`（默认）或 `csv`。
-配置示例（复制为已被忽略的 `.mcp.json` 并填写本机密钥）、环境变量、工具/资源/提示词清单与权限边界见
-[mcp.md](./mcp.md) 与 [.mcp.example.json](../.mcp.example.json)。MCP 不监听额外端口；
-`COLANWRITE_URL` 指向服务根地址（默认 `https://127.0.0.1:8443`），`COLANWRITE_ADMIN_TOKEN` 只用于 `admin_*` 工具，
-创建者凭证可用 `COLANWRITE_OWNER_TOKENS` / `COLANWRITE_OWNER_TOKENS_FILE` 的 `room:短码`、`collect:短码`、`enroll:短码` 或短码映射配置；
-自签证书推荐传 `COLANWRITE_CA_FILE` 指向本地 `ca.pem`。导出工具默认写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`（`.xlsx`/`.csv`），返回本机路径与字节数。
+`npm run mcp` 启动 `packages/mcp` 本地 stdio MCP 服务，将房间/收集表/选课/导出暴露为工具，不监听额外端口。
+配置示例（复制为已被忽略的 `.mcp.json` 并填写本机密钥，参考 [.mcp.example.json](../.mcp.example.json)）、
+环境变量（`COLANWRITE_URL`、`COLANWRITE_ADMIN_TOKEN`、`COLANWRITE_OWNER_TOKENS` / `COLANWRITE_OWNER_TOKENS_FILE`、
+`COLANWRITE_CA_FILE`、`COLANWRITE_EXPORT_DIR` 等）、工具/资源/提示词清单与权限边界见 [mcp.md](./mcp.md)。
 MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入仓库或提交的配置。
 
 ### 服务端后台管理与统一短码
@@ -248,7 +253,8 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
 
 ### 第三方依赖与许可
 
-项目的 `.xlsx` / `.docx` 解析与生成库（`fflate`、`read-excel-file`、`mammoth`、`docx`）均在客户端按需加载，不引入服务端解析依赖；所有第三方组件以 npm 依赖方式使用，未修改源码。版本、许可证、用途与再分发注意事项见 [third-party.md](./third-party.md)。发布便携包、Docker 镜像或静态构建产物时，请保留各组件版权与许可声明；依赖由构建工具打包为本地静态资源，运行时不从公网 CDN 加载。
+所有第三方组件以 npm 依赖方式使用，未修改源码；`.xlsx` / `.docx` 解析与生成库在客户端按需加载，运行时不从公网 CDN 加载。
+版本、许可证、用途与再分发注意事项（发布便携包、Docker 镜像或静态构建产物需保留许可声明）见 [third-party.md](./third-party.md)。
 
 ## 服务能力声明
 
@@ -258,38 +264,51 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
 curl -sk https://<主机>:8443/api/info
 ```
 
-返回服务名、协议版本、版本号、运行模式、能力与端点：
+返回服务名、协议版本、版本号、运行模式、能力与端点（下面是完整服务 `full` 模式的示例；`mode` 可能是 `full` / `backend` / `p2p` / `signaling`）：
 
 ```json
 {
   "service": "colanwrite",
   "protocol": 1,
-  "version": "0.1.0",
-  "mode": "signaling",
+  "version": "0.4.0",
+  "mode": "full",
   "capabilities": {
-    "static": false,
-    "collab": false,
+    "static": true,
+    "collab": true,
     "signaling": true,
-    "rooms": false,
-    "roomPassword": false,
-    "readonly": false,
-    "persistence": false,
-    "websocketCompression": true,
-    "export": ["md", "html", "pdf"]
+    "rooms": true,
+    "roomPassword": true,
+    "readonly": true,
+    "persistence": true,
+    "export": ["md", "html", "pdf"],
+    "enroll": true,
+    "forms": true,
+    "exportJobs": true,
+    "websocketCompression": true
   },
   "endpoints": {
     "info": "/api/info",
     "health": "/api/health",
-    "api": null,
-    "collab": null,
-    "signaling": "/signaling"
+    "api": "/api",
+    "collab": "/collab",
+    "signaling": "/signaling",
+    "enroll": "/api/enroll",
+    "enrollEvents": "/enroll-ws",
+    "forms": "/api/forms"
+  },
+  "auth": {
+    "roomPassword": true,
+    "admin": true
+  },
+  "limits": {
+    "maxBodyBytes": 1048576
   }
 }
 ```
 
-- `mode`：`full` / `backend` / `p2p` / `signaling`
+- `mode`：`full` / `backend` / `p2p` / `signaling`（例如仅信令时返回 `signaling`；`backend`、`signaling` 等模式下 `static`、`collab` 及对应端点会按实际能力为 `false` / `null`）
 - `/api/health` 与 `/api/info` 始终可用
-- 房间 API 只在 `rooms: true` 时提供
+- 房间 API、选课/收集表接口只在 `rooms` / `enroll` / `forms` 为 `true` 时提供（仅信令时均为 `false`）
 - 不会返回房间、在线人数、令牌、口令或磁盘路径
 - `websocketCompression`：`/collab`、`/signaling` 与 `/enroll-ws` 是否启用 per-message-deflate（RFC 7692）。
   默认开启：小于 1024 字节的消息不压缩，双向关闭上下文接管，同时压缩/解压上限 10；
@@ -335,11 +354,6 @@ npm run dev:full -- --admin-token=my-long-admin-token
 - 管理页默认仅允许内网/回环访问；确需公网入口时优先使用 VPN/Tailscale，或通过 `ADMIN_ALLOWED_IPS`/`ADMIN_ALLOWED_CIDRS` 指定来源；
   `ADMIN_ALLOW_PUBLIC=1` 仅作为明确接受风险的兜底
 - 页面只在 `sessionStorage` 保存令牌（关闭标签页失效），并对连续错误令牌执行冷却（429 `Retry-After`）
-
-## Tailscale 管理入口
-
-当前后端只提供 P2P 信令，没有房间 API 与 `/admin`，因此 Tailscale 的 `:8088` 管理入口已移除。
-服务器管理继续使用 Dockge（`:5001`）与 DPanel（`:8807`）。
 
 ## 局域网发现
 

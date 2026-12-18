@@ -1,5 +1,7 @@
 # Excel（.xlsx）导出与电子表格导入 / 导出说明
 
+> 最后核对：2026-12-19，v0.4.0（dev @ `2e8ab0d`）。本文为功能/接口参考手册；决策背景见 [decisions.md](./decisions.md)。
+
 收集表、选课结果与电子表格房间导出的都是真正的 Excel 工作簿（Office Open XML，`.xlsx`），不是把 CSV 改扩展名；
 收集表与选课结果另提供**显式单表扁平 CSV**（`export.csv`）作为轻量兼容出口，CSV 与 `.xlsx` 是完全独立的两种格式，不互相冒充；创建者列表的批量 ZIP 归档也分别提供 `.xlsx` 与 `.csv` 两个入口，不混装（见第 2 节「批量 ZIP 归档」）。
 Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元格，含多工作表、加粗表头、冻结首行与列宽；
@@ -47,7 +49,7 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 
 ### 选课结果 `buildEnrollWorkbook` / `streamEnrollWorkbook` / `estimateEnrollExport`
 
-入口：`GET /api/enroll/systems/:id/export.xlsx`（创建者 Bearer），前端「导出 Excel」与 MCP `enroll_export_excel` 调用同一接口。
+入口：`GET /api/enroll/systems/:id/export.xlsx`（创建者 Bearer）。前端小规模导出直接调用该接口，达到阈值（名单 ≥2000）时改为创建后台导出任务（见下方“后台导出任务”）；MCP `enroll_export_excel` 仍直接调用流式接口。
 
 | 工作表 | 列 |
 | --- | --- |
@@ -65,7 +67,7 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 
 ### 收集表结果 `buildCollectWorkbook` / `streamCollectWorkbook` / `estimateCollectExport`
 
-入口：`GET /api/forms/:id/export.xlsx`（创建者 Bearer），前端「导出 Excel」与 MCP `collect_export_excel` 调用同一接口。
+入口：`GET /api/forms/:id/export.xlsx`（创建者 Bearer）。前端小规模导出直接调用该接口，达到阈值（收集表 ≥5000 行）时改为创建后台导出任务（见下方“后台导出任务”）；MCP `collect_export_excel` 仍直接调用流式接口。
 
 | 工作表 | 说明 |
 | --- | --- |
@@ -126,12 +128,13 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 - **文件名**：`sanitizeCsvFilename()` 清理非法字符、空白转 `-`、截断到 80 字符并保留 `.csv`；服务端文件名
   `选课结果-<短码>.csv`（ASCII 回退 `enroll-<短码>.csv`）与 `收集表-<短码>-<标题>.csv`（ASCII 回退 `collect-<短码>.csv`）。
 - **与 xlsx 的独立性**：CSV 不包含系统信息/统计汇总/选项统计等工作表，也不含任何 Excel 样式或日期序列号；需要汇总统计时请导出 `.xlsx`。
-  导入回填仍只面向 `.xlsx`（见第 4 节），不支持把 CSV 上传回填。
+  收集表/选课结果的上传回填导入（`.xlsx` 与 `.csv` 均未实现，见第 4 节）。
 
 ### 后台导出任务（持久化队列，选课 / 收集表）
 
 较大导出可改为服务端后台任务：`ExportJobService`（`packages/server/src/export-jobs.ts`）在数据目录中持久化任务与生成文件，
-`docs/optimization-roadmap.md` 的 P1-1「后台导出任务/持久化队列」与 P2-1「流式写盘」由该实现覆盖；共享契约在
+覆盖大导出分块写盘、重启恢复与 24 小时可下载；尚未完成项（跨资源服务端归档、ZIP64 等）见
+`docs/optimization-roadmap.md`。共享契约在
 `packages/shared/src/exportJobs.ts`（`ExportJobView`、状态/格式校验、路径辅助、24 小时 TTL、列表上限 20）。
 
 **HTTP 接口（均需资源创建者 Bearer；任务与资源短码绑定，不能跨资源读取）**：
@@ -305,7 +308,7 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 - 日期时间语义：选课/收集表导出中的有效时间戳写为 Excel 1900 日期系统序列号并带 `numFmtId=22`（日期用 `14`），按 UTC 纪元分量计算，
   不受运行环境时区影响；Excel 中按对应墙上时间显示。无效/超出范围的日期保留可读文本回退（收集表 time 列保留原字符串）；
   非时间文本不会被误转。1900-03-01 之前的日期遵循 Excel 1900 日期系统兼容规则，当前不支持 1904 日期系统。
-- 收集表/选课结果的上传回填导入不在本轮范围：上传 `.xlsx` 并回填收集表需要额外解析 ZIP/XML 与共享字符串（`sharedStrings.xml`）支持。
+- 收集表/选课结果的上传回填导入均不在当前范围（`.xlsx` 与 `.csv` 都未实现）：上传 `.xlsx` 并回填需要额外解析 ZIP/XML 与共享字符串（`sharedStrings.xml`）支持。
   电子表格房间的本地 `.xlsx` 导入见第 5 节。
 
 ## 5. 电子表格房间的导入 / 导出
@@ -356,5 +359,5 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 | ZIP 预检 | 条目 ≤ 500；解压总量 ≤ 20 MB；大文件高压缩比（>10 MB 且 >100 倍）拒绝；拒绝多卷/截断/ZIP64 |
 | 单元格来源 | 仅文本、数字、布尔、日期；不执行公式/宏，不发起网络请求 |
 | 工作簿上限 | 20 个工作表；每表 2000 行 × 100 列；非空单元格 20000；单格文本 32767 字符 |
-| 导出安全 | 文本按 `inlineStr` 写入，不生成公式单元格；数字/布尔/日期语义值为原生数值；观察者可导出但不可导入；日期时间带 number format（`numFmtId` 14/22），无效时间回退文本 |
+| 导出安全 | 电子表格房间本地导出：文本按 `inlineStr` 写入，不生成公式单元格；数字/布尔为原生数值；日期按可读文本保存（不使用日期序列号/`numFmt`）；观察者可导出但不可导入。服务端选课/收集表导出另支持日期/数字语义单元格（`numFmtId` 14/22/1/2，见第 2-4 节），无效时间回退文本 |
 | 传输 | 导入文件只留在浏览器本地，不上传服务器；导出由浏览器直接下载 |

@@ -1,4 +1,6 @@
-# 工作流 C · 产品与业务形态
+# 工作流 C · 产品与业务形态（历史归档）
+
+> **历史归档，不再维护为现行契约或状态源。** 文中的功能状态、身份 token 描述与待办记录的是当时快照（例如 identityToken 已在 ADR-020 改为 HMAC 签名）；现行状态以 [README.md](../../README.md)、[project.llm.md](../../project.llm.md) 与 issue #7 为准，详见 [plan/README.md](./README.md)。
 
 > **主责**：界面、PWA、WebDAV 存储、收集表、选课配额裁决（前端部分）
 > **主目录**：`packages/client/src/{ui,storage,pwa,api}`、`packages/client/public`

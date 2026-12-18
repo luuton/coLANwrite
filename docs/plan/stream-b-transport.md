@@ -1,4 +1,6 @@
-# 工作流 B · 传输与服务端
+# 工作流 B · 传输与服务端（历史归档）
+
+> **历史归档，不再维护为现行契约或状态源。** 文中的 REST 表、`/api/info` 样例、身份 token/CORS 描述与待办状态记录的是当时快照；现行接口以 `packages/shared/src/` 与 `packages/server/src/` 源码、[decisions.md](../decisions.md) 为准，详见 [plan/README.md](./README.md)。
 
 > **主责**：TLS 单端口复用、Hocuspocus 挂载、自建信令、房间 API、局域网通告
 > **主目录**：`packages/server/`、`scripts/`

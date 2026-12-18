@@ -1,4 +1,6 @@
-# 工作流 A · 协同核心与编辑器
+# 工作流 A · 协同核心与编辑器（历史归档）
+
+> **历史归档，不再维护为现行契约或状态源。** 文中的接口样例、测试数量与待办状态记录的是当时快照；现行接口以 `packages/shared/src/` 源码与 [decisions.md](../decisions.md) 为准，详见 [plan/README.md](./README.md)。
 
 > **主责**：CRDT 抽象层、TipTap 绑定、光标、离线持久化、重连策略
 > **主目录**：`packages/shared/`、`packages/client/src/{editor,collab}`
