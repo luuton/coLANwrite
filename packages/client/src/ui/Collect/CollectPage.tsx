@@ -13,7 +13,6 @@ import {
 } from '../../api/forms.ts'
 import { useUserName } from '../../hooks/useUserName.ts'
 import { clientLog } from '../../log.ts'
-import { BrandMark } from '../BrandMark.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { downloadBlob } from '../export/download.ts'
 import {
@@ -21,6 +20,7 @@ import {
   type BulkExportFormat, type BulkExportProgress,
 } from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
+import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { CollectFillPage } from './CollectFillPage.tsx'
 import { CollectWorkspace } from './CollectWorkspace.tsx'
@@ -264,18 +264,11 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   if (isCreatePage) {
     return (
       <div className="collect-page collect-landing">
-        <header className="collect-page-head">
-          <a className="collect-back-link" href="/collect">← 返回收集表管理</a>
-          <div className="collect-page-title">
-            <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
-              <BrandMark size={30} />
-            </a>
-            <h1>新建收集表</h1>
-          </div>
-          <p className="collect-page-lead">
-            设置标题与填写列，创建后即可分享填写链接并管理收集结果。
-          </p>
-        </header>
+        <ManagementPageHeader
+          title="新建收集表"
+          description="设置标题与填写列，创建后即可分享填写链接并管理收集结果。"
+          links={[{ href: '/collect', label: '返回收集表管理' }]}
+        />
         <section className="lobby-card collect-create-card">
           <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
         </section>
@@ -286,18 +279,11 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
   return (
     <div className="collect-page collect-landing">
-      <header className="collect-page-head">
-        <a className="collect-back-link" href="/">← 返回大厅</a>
-        <div className="collect-page-title">
-          <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
-            <BrandMark size={30} />
-          </a>
-          <h1>收集表管理</h1>
-        </div>
-        <p className="collect-page-lead">
-          管理当前浏览器保存的收集表，或输入短码打开其他收集表。
-        </p>
-      </header>
+      <ManagementPageHeader
+        title="收集表管理"
+        description="管理当前浏览器保存的收集表，或输入短码打开其他收集表。"
+        links={[{ href: '/', label: '返回大厅' }]}
+      />
 
       <a className="btn btn-primary collect-create-link" href="/collect/new">＋ 新建收集表</a>
 

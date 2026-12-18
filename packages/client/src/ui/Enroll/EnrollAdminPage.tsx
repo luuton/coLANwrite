@@ -20,7 +20,7 @@ import {
 import { fetchEnrollAudit } from '../../api/audit.ts'
 import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
-import { BrandMark } from '../BrandMark.tsx'
+import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
@@ -309,24 +309,16 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   }
   return (
     <div className="enroll-page enroll-admin-page">
-      <header className="enroll-header">
-        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
-        <nav className="enroll-nav" aria-label="页面导航">
-          <a href="/enroll">学生选课页面</a>
-          <a href="/">返回大厅</a>
-        </nav>
-      </header>
+      <ManagementPageHeader
+        title="选课系统 · 管理后台"
+        description="管理后台仅供创建者进入，可管理课程、查看完整名单并安排选课时间；学生端只显示名额与本人状态。"
+        links={[
+          { href: '/enroll', label: '学生选课页面' },
+          { href: '/', label: '返回大厅' },
+        ]}
+      />
       <main className="enroll-main">
         <section className="enroll-intro">
-          <div className="enroll-intro-head">
-            <div>
-              <h1>选课系统 · 管理后台</h1>
-              <p>
-                管理后台仅供创建者进入，可管理课程、查看完整名单并安排选课时间；
-                学生端只显示名额与本人状态。
-              </p>
-            </div>
-          </div>
           <p className="enroll-hint">
             管理权限只保存在当前浏览器，没有账号体系或后门找回；换设备或清除浏览器数据前，
             请在原设备的选课系统管理后台生成一次性转移码，并在下方使用转移码导入。
@@ -1236,23 +1228,16 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (!ownerToken) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <header className="enroll-header">
-          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
-          <nav className="enroll-nav" aria-label="页面导航">
-            <a href="/enroll/admin">管理后台列表</a>
-            <a href={studentLink}>学生选课页面</a>
-            <a href="/">返回大厅</a>
-          </nav>
-        </header>
+        <ManagementPageHeader
+          title="选课系统管理后台"
+          description="仅创建者可进入，用于管理课程、名单与选课时间。"
+          links={[
+            { href: '/enroll/admin', label: '管理后台列表' },
+            { href: studentLink, label: '学生选课页面' },
+            { href: '/', label: '返回大厅' },
+          ]}
+        />
         <main className="enroll-main">
-          <section className="enroll-intro">
-            <div className="enroll-intro-head">
-              <div>
-                <h1>选课系统管理后台</h1>
-                <p>仅创建者可进入，用于管理课程、名单与选课时间。</p>
-              </div>
-            </div>
-          </section>
           <section className="lobby-card enroll-admin-denied" role="alert">
             <h2>仅创建者可见</h2>
             <p>当前浏览器没有选课系统 {systemId} 的管理权限，无法打开管理后台或查看完整名单。</p>
@@ -1274,13 +1259,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (loadError && !state) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <header className="enroll-header">
-          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
-          <nav className="enroll-nav" aria-label="页面导航">
-            <a href="/enroll/admin">管理后台列表</a>
-            <a href="/">返回大厅</a>
-          </nav>
-        </header>
+        <ManagementPageHeader
+          title="选课系统管理后台"
+          description="正在读取管理数据。"
+          links={[
+            { href: '/enroll/admin', label: '管理后台列表' },
+            { href: '/', label: '返回大厅' },
+          ]}
+        />
         <main className="enroll-main">
           <section className="enroll-empty" role="alert">
             <p>{loadErrorAuth ? '管理权限已失效或该系统已被删除，无法打开管理后台。' : `读取管理数据失败：${loadError}`}</p>
@@ -1300,13 +1286,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (!state) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <header className="enroll-header">
-          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
-          <nav className="enroll-nav" aria-label="页面导航">
-            <a href="/enroll/admin">管理后台列表</a>
-            <a href="/">返回大厅</a>
-          </nav>
-        </header>
+        <ManagementPageHeader
+          title="选课系统管理后台"
+          description="正在加载管理数据。"
+          links={[
+            { href: '/enroll/admin', label: '管理后台列表' },
+            { href: '/', label: '返回大厅' },
+          ]}
+        />
         <main className="enroll-main">
           <p className="enroll-empty" role="status">
             {loading ? '正在加载管理数据…' : '暂无管理数据'}
@@ -1319,25 +1306,19 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   return (
     <div className="enroll-page enroll-admin-page">
-      <header className="enroll-header">
-        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
-        <nav className="enroll-nav" aria-label="页面导航">
-          <a href="/enroll/admin">管理后台</a>
-          <a href={studentLink} target="_blank" rel="noreferrer">学生选课页面</a>
-          <a href="/">返回大厅</a>
-        </nav>
-      </header>
+      <ManagementPageHeader
+        title={state.system.title}
+        description={<>管理后台 · 短码 <strong>{systemId}</strong>。完整名单仅创建者可见，学生端不会看到他人信息。</>}
+        links={[
+          { href: '/enroll/admin', label: '管理后台列表' },
+          { href: studentLink, label: '学生选课页面', target: '_blank' },
+          { href: '/', label: '返回大厅' },
+        ]}
+      />
 
       <main className="enroll-main">
         <section className="enroll-intro">
           <div className="enroll-intro-head">
-            <div>
-              <h1>{state.system.title}</h1>
-              <p>
-                管理后台 · 短码 <strong>{systemId}</strong>。
-                完整名单仅创建者可见，学生端不会看到他人信息。
-              </p>
-            </div>
             <div className="enroll-admin-actions">
               <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy || archiveBusy}>
                 {refreshing ? '刷新中…' : '刷新管理数据'}
