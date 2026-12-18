@@ -17,6 +17,9 @@ import {
   applyEnrollSuccess, applyPendingEnroll, mergeEnrollState,
   type PendingEnrollAction, type PendingEnrollKind,
 } from './enrollOptimistic.ts'
+import {
+  detectEnrollSeatAlerts, mergeEnrollSeatAlerts, pruneEnrollSeatAlerts, type EnrollSeatAlert,
+} from './enrollSeatAlerts.ts'
 import { useEnrollEvents, type EnrollLiveStatus } from './useEnrollEvents.ts'
 
 const IDENTITY_PREFIX = 'colanwrite:enrollIdentity:'
@@ -187,6 +190,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const [identifyError, setIdentifyError] = useState<string | null>(null)
   const [editingIdentity, setEditingIdentity] = useState(false)
   const [clockNow, setClockNow] = useState(() => Date.now())
+  const [seatAlerts, setSeatAlerts] = useState<EnrollSeatAlert[]>([])
+  const previousStateRef = useRef<EnrollPublicState | null>(null)
 
   const applyIncoming = useCallback((incoming: EnrollPublicState) => {
     if (incoming.system.id !== systemId) return
@@ -240,6 +245,26 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     return () => { requestIdRef.current += 1 }
   }, [refresh])
 
+  // 空位提醒：只比较相邻两份「权威公开 state」（WS 快照与 /public 刷新），
+  // 不读取叠加了 pending 乐观动作的 displayState，避免乐观占位/回滚造成误报。
+  // 初次加载 state=null（previousStateRef 为 null）不提醒；失联/404 清空后重新加载同样不提醒。
+  useEffect(() => {
+    const previous = previousStateRef.current
+    previousStateRef.current = state
+    if (!state) {
+      setSeatAlerts((current) => (current.length === 0 ? current : []))
+      return
+    }
+    if (!previous) return
+    const added = detectEnrollSeatAlerts(previous, state)
+    setSeatAlerts((current) => {
+      const kept = pruneEnrollSeatAlerts(current, state)
+      const unchanged = added.length === 0 && kept.length === current.length &&
+        kept.every((alert, index) => alert === current[index])
+      return unchanged ? current : mergeEnrollSeatAlerts(kept, added)
+    })
+  }, [state])
+
   useEffect(() => {
     saveStudentId(systemId, studentIdInput)
   }, [systemId, studentIdInput])
@@ -251,6 +276,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     await refresh()
     setRefreshing(false)
   }, [refresh])
+
+  const dismissSeatAlerts = useCallback((): void => {
+    setSeatAlerts([])
+  }, [])
 
   const displayState = useMemo(() => {
     if (!state) return null
@@ -513,6 +542,33 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
           )}
           {identifyError && <p className="field-error" role="alert">{identifyError}</p>}
         </section>
+
+        {displayState && seatAlerts.length > 0 && (
+          <section
+            className="enroll-notice is-ok enroll-seat-alert"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            aria-label="空位提醒"
+          >
+            <div className="enroll-seat-alert-body">
+              <strong>空位提醒</strong>
+              <ul>
+                {seatAlerts.map((alert) => (
+                  <li key={alert.courseId}>{alert.message}</li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              className="btn-ghost enroll-seat-alert-dismiss"
+              onClick={dismissSeatAlerts}
+              title="关闭空位提醒"
+            >
+              知道了
+            </button>
+          </section>
+        )}
 
         {notice && (
           <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
