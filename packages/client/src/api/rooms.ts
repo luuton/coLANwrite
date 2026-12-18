@@ -295,16 +295,33 @@ export async function adminRemoveEnrollSystem(id: string, token: string): Promis
   await adminDelete(`/api/admin/enroll-systems/${encodeURIComponent(id)}`, token)
 }
 
-/** 管理令牌本地读写：仅方便本机使用，不写入任何服务端 */
+/**
+ * 管理令牌只保存在 sessionStorage（当前标签页会话），避免长期残留在
+ * localStorage 中被其他脚本或后续使用者读取；兼容迁移一次旧版 localStorage 中的令牌并清理。
+ */
 export function loadAdminToken(): string {
-  try { return localStorage.getItem(ADMIN_TOKEN_KEY) ?? '' } catch { return '' }
+  try {
+    const current = sessionStorage.getItem(ADMIN_TOKEN_KEY)
+    if (current) return current
+  } catch { /* sessionStorage 不可用时按未保存处理 */ }
+  try {
+    const legacy = localStorage.getItem(ADMIN_TOKEN_KEY)
+    if (legacy) {
+      try { sessionStorage.setItem(ADMIN_TOKEN_KEY, legacy) } catch { /* 仅清理旧存储 */ }
+      localStorage.removeItem(ADMIN_TOKEN_KEY)
+      return legacy
+    }
+  } catch { /* 忽略 */ }
+  return ''
 }
 
 export function saveAdminToken(token: string): void {
   try {
-    if (token) localStorage.setItem(ADMIN_TOKEN_KEY, token)
-    else localStorage.removeItem(ADMIN_TOKEN_KEY)
+    if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token)
+    else sessionStorage.removeItem(ADMIN_TOKEN_KEY)
   } catch { /* 隐私模式忽略 */ }
+  // 清理旧版本遗留在 localStorage 中的管理令牌
+  try { localStorage.removeItem(ADMIN_TOKEN_KEY) } catch { /* 忽略 */ }
 }
 
 /** 创建者修改房间标题 */

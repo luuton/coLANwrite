@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   COLLECT_MAX_TEXT_LENGTH, collectColumnTypeLabel, parseCollectCellInput,
   type CollectColumn, type CollectPublicForm, type CollectSubmitResult,
@@ -29,6 +29,20 @@ function formatSubmittedAt(ts: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+/** 每次提交尝试的幂等令牌：网络重试复用同一令牌，服务端不会重复写入 */
+function createSubmitToken(): string {
+  try {
+    const cryptoObj = globalThis.crypto
+    if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID()
+    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16)
+      cryptoObj.getRandomValues(bytes)
+      return 't-' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+    }
+  } catch { /* 回退到非加密随机令牌 */ }
+  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
 /** 填写者页面：只展示表头字段与提交表单，不连接 Y.Doc、不展示行内容/汇总。 */
 export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPageProps) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -37,6 +51,36 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
   const [submitted, setSubmitted] = useState<CollectSubmitResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [clientToken, setClientToken] = useState(createSubmitToken)
+  const [now, setNow] = useState(() => Date.now())
+
+  const status = form.status ?? 'open'
+  const deadlineAt = form.deadlineAt ?? null
+  const deadlinePassed = deadlineAt !== null && now >= deadlineAt
+  const unavailableMessage = status === 'archived'
+    ? '该收集表已归档，不再接受填写。'
+    : status === 'closed'
+      ? '该收集表已关闭，不再接受填写。'
+      : deadlinePassed
+        ? '该收集表已过截止时间，不再接受填写。'
+        : null
+  const unavailable = unavailableMessage !== null
+  const locked = busy || unavailable
+
+  // 到达截止时间后自动切换到“已截止”不可填写状态
+  useEffect(() => {
+    if (deadlineAt === null || status !== 'open') return
+    const delay = deadlineAt - Date.now()
+    if (delay <= 0) {
+      if (now <= deadlineAt) setNow(Date.now())
+      return
+    }
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(delay + 20, 2_147_483_647),
+    )
+    return () => window.clearTimeout(timer)
+  }, [deadlineAt, status, now])
 
   const updateAnswer = (columnId: string, value: string): void => {
     setAnswers((current) => ({ ...current, [columnId]: value }))
@@ -51,7 +95,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (busy) return
+    if (busy || unavailable) return
     const nextErrors: Record<string, string> = {}
     for (const column of form.columns) {
       const parsed = parseCollectCellInput(column, answers[column.id] ?? '')
@@ -68,7 +112,8 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     setBusy(true)
     setError(null)
     try {
-      const result = await submitFormResponse(form.id, { answers, author: author.trim() })
+      // 同一填写尝试的网络重试复用 clientToken；成功前不更换
+      const result = await submitFormResponse(form.id, { answers, author: author.trim(), clientToken })
       setSubmitted(result)
     } catch (err) {
       setError(fieldErrorText(err))
@@ -82,6 +127,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     setFieldErrors({})
     setError(null)
     setSubmitted(null)
+    setClientToken(createSubmitToken())
   }
 
   const renderField = (column: CollectColumn) => {
@@ -90,7 +136,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     const common = {
       className: errorText ? 'input collect-fill-input is-invalid' : 'input collect-fill-input',
       id: `fill-${column.id}`,
-      disabled: busy,
+      disabled: locked,
       'aria-invalid': errorText ? true : undefined,
       'aria-describedby': errorText ? `fill-error-${column.id}` : undefined,
     }
@@ -136,6 +182,14 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
           <span className="collect-fill-badge">填写表单</span>
           {' '}只需填写以下内容；你的提交仅创建者可见，不会展示他人填写内容或汇总。
         </p>
+        {(status !== 'open' || deadlineAt !== null) && (
+          <p className="collect-page-lead collect-fill-deadline">
+            <span>状态：{status === 'open' ? '开放中' : status === 'closed' ? '已关闭' : '已归档'}</span>
+            {deadlineAt !== null && (
+              <span> · 截止时间：{formatSubmittedAt(deadlineAt)}</span>
+            )}
+          </p>
+        )}
       </header>
 
       {submitted ? (
@@ -152,6 +206,9 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
         </section>
       ) : (
         <section className="lobby-card collect-fill-card">
+          {unavailableMessage && (
+            <p className="collect-alert is-error" role="alert">{unavailableMessage}</p>
+          )}
           <form className="collect-fill-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
             <div className="collect-fill-fields">
               {form.columns.map((column) => {
@@ -178,13 +235,13 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
                 </label>
                 <input id="fill-author" className="input collect-fill-input" value={author}
                   onChange={(event) => setAuthor(event.target.value)} maxLength={64}
-                  placeholder="匿名填写者" disabled={busy} autoComplete="off" />
+                  placeholder="匿名填写者" disabled={locked} autoComplete="off" />
               </div>
             </div>
             {error && <p className="field-error" role="alert">{error}</p>}
             <div className="collect-fill-actions">
-              <button type="submit" className="btn btn-primary" disabled={busy}>
-                {busy ? '正在提交…' : '提交填写'}
+              <button type="submit" className="btn btn-primary" disabled={locked}>
+                {busy ? '正在提交…' : unavailable ? '已停止收集' : '提交填写'}
               </button>
               <span className="collect-builder-hint">
                 短码 {form.id} · 共 {form.columns.length} 项

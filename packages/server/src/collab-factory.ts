@@ -4,6 +4,7 @@ import type { CollectRowData } from '@colanwrite/shared/collect'
 import { authThrottle } from './authThrottle.ts'
 import { logger } from './logger.ts'
 import { ipFromForwarded } from './request.ts'
+import { wsCompressionOptions } from './wsCompression.ts'
 
 const log = logger.child('collab')
 const authLog = logger.child('auth')
@@ -65,6 +66,8 @@ export interface CollabOptions {
    * 不受 allowUnknownRoom 的匿名放行影响。
    */
   mustExist?: (documentName: string) => boolean
+  /** WebSocket per-message-deflate 压缩；省略时读取 WS_COMPRESSION（默认开启） */
+  compression?: boolean
 }
 
 /**
@@ -91,6 +94,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     // 落盘节流：100ms 内的多次修改合并写一次，最多拖 500ms
     debounce: 100,
     maxDebounce: 500,
+    // 传给 Hocuspocus 内部 crossws 节点适配器，最终落到 ws WebSocketServer
+    websocketOptions: wsCompressionOptions(opts.compression),
 
     async onLoadDocument({ documentName, document }) {
       if (!persist) return
@@ -262,6 +267,82 @@ export async function createCollaboration(opts: CollabOptions = {}) {
             rowMap.set(key, value)
           }
         })
+      } finally {
+        await connection.disconnect()
+      }
+    },
+
+    /**
+     * 创建者编辑/删除单条收集表记录（经 DirectConnection 写入 Y.Doc，自动广播并落盘）。
+     * - update：按列 ID 覆盖给出的单元格；null 表示清除该单元格
+     * - delete：标记 `_deleted=true` 墓碑（与协同端删除语义一致，后续可压实）
+     * 返回 'not-found' 表示分片中不存在该存活行。
+     */
+    async mutateCollectRow(
+      documentName: string,
+      rowId: string,
+      op: { type: 'update'; cells: Record<string, string | number | null> } | { type: 'delete' },
+    ): Promise<'ok' | 'not-found'> {
+      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
+      try {
+        let outcome: 'ok' | 'not-found' = 'not-found'
+        await connection.transact((document: unknown) => {
+          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
+          const rows = doc.getArray('rows')
+          for (let index = 0; index < rows.length; index++) {
+            const item = rows.get(index)
+            if (!item || typeof item !== 'object') continue
+            const rowMap = item as {
+              get?: (key: string) => unknown
+              set?: (key: string, value: unknown) => void
+              delete?: (key: string) => void
+            }
+            if (typeof rowMap.get !== 'function' || rowMap.get('_deleted') === true) continue
+            if (rowMap.get('_id') !== rowId) continue
+            if (op.type === 'delete') {
+              rowMap.set?.('_deleted', true)
+            } else {
+              for (const [key, value] of Object.entries(op.cells)) {
+                if (value === null || value === undefined) rowMap.delete?.(key)
+                else rowMap.set?.(key, value)
+              }
+            }
+            outcome = 'ok'
+            break
+          }
+        })
+        return outcome
+      } finally {
+        await connection.disconnect()
+      }
+    },
+
+    /**
+     * 压实收集表分片的墓碑行：把 `_deleted === true` 的行从 Y.Array 物理移除（并发协作安全，
+     * 已删除行本来就对读取/统计不可见）。返回移除与剩余行数。
+     */
+    async compactCollectRows(documentName: string): Promise<{ removed: number; remaining: number }> {
+      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
+      try {
+        let removed = 0
+        let remaining = 0
+        await connection.transact((document: unknown) => {
+          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
+          const rows = doc.getArray('rows')
+          const length = rows.length
+          for (let index = length - 1; index >= 0; index--) {
+            const item = rows.get(index)
+            const isDeleted = !!item && typeof item === 'object' &&
+              typeof (item as { get?: (key: string) => unknown }).get === 'function' &&
+              (item as { get: (key: string) => unknown }).get('_deleted') === true
+            if (isDeleted) {
+              rows.delete(index, 1)
+              removed += 1
+            }
+          }
+          remaining = rows.length
+        })
+        return { removed, remaining }
       } finally {
         await connection.disconnect()
       }

@@ -90,6 +90,15 @@ function formatDateTime(ts: number | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return hours > 0 ? `${hours} 小时 ${pad(minutes)} 分 ${pad(seconds)} 秒` : `${minutes} 分 ${pad(seconds)} 秒`
+}
+
 function errorText(error: unknown): string {
   if (error instanceof EnrollApiError) return error.message
   if (error instanceof DOMException && error.name === 'AbortError') return '请求超时或服务不可达'
@@ -177,6 +186,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const [identifying, setIdentifying] = useState(false)
   const [identifyError, setIdentifyError] = useState<string | null>(null)
   const [editingIdentity, setEditingIdentity] = useState(false)
+  const [clockNow, setClockNow] = useState(() => Date.now())
 
   const applyIncoming = useCallback((incoming: EnrollPublicState) => {
     if (incoming.system.id !== systemId) return
@@ -387,6 +397,24 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   }
 
   const phase = displayState?.system.phase ?? 'open'
+  const pendingStartAt = phase === 'pending' ? displayState?.system.startAt ?? null : null
+  const pendingCloseAt = phase === 'pending' ? displayState?.system.closeAt ?? null : null
+  const openCloseAt = phase === 'open' ? displayState?.system.closeAt ?? null : null
+  const countdownTargetAt = pendingStartAt ?? openCloseAt
+  const countdownRemaining = countdownTargetAt !== null ? Math.max(0, countdownTargetAt - clockNow) : null
+  const countdownDue = countdownTargetAt !== null && countdownTargetAt <= clockNow
+
+  useEffect(() => {
+    if (countdownTargetAt === null) return
+    setClockNow(Date.now())
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [countdownTargetAt])
+
+  useEffect(() => {
+    if (!countdownDue) return
+    void refresh()
+  }, [countdownDue, refresh])
   const showIdentityForm = !(identityToken && identityInfo && !editingIdentity)
 
   return (
@@ -514,15 +542,38 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                   <h2>{phase === 'pending' ? '选课尚未开始' : '选课已结束'}</h2>
                   <p>
                     {phase === 'pending'
-                      ? `可先查看下方可选课程；开始后才能进行选课或退课。${displayState.system.startAt !== null ? ` 定时开始时间：${formatDateTime(displayState.system.startAt)}` : ''}`
+                      ? `可先查看下方可选课程；开始后才能进行选课或退课。${displayState.system.startAt !== null ? ` 定时开始时间：${formatDateTime(displayState.system.startAt)}` : ''}${pendingCloseAt !== null ? ` 定时结束时间：${formatDateTime(pendingCloseAt)}，到点后自动关闭。` : ''}`
                       : `选课已结束，不能再选课或退课。${displayState.system.closedAt !== null ? ` 关闭时间：${formatDateTime(displayState.system.closedAt)}` : ''}`}
                   </p>
+                  {phase === 'pending' && countdownRemaining !== null && (
+                    <p className="enroll-countdown" role="timer">
+                      {countdownDue ? '即将开始，正在刷新状态…' : `距开始还有 ${formatCountdown(countdownRemaining)}`}
+                    </p>
+                  )}
                 </div>
               </section>
             )}
-            {phase === 'open' && displayState.system.startedAt !== null && (
+            {phase === 'open' && (openCloseAt !== null ? (
+              <section className="enroll-phase-banner is-open" role="status" aria-label="选课状态">
+                <span className="enroll-phase-badge is-open">{enrollPhaseText(phase)}</span>
+                <div>
+                  <h2>选课进行中</h2>
+                  <p>
+                    {displayState.system.startedAt !== null
+                      ? `开始于 ${formatDateTime(displayState.system.startedAt)}，学生可以选课或退课。`
+                      : '学生可以选课或退课。'}
+                    {` 定时结束时间：${formatDateTime(openCloseAt)}，到点后自动关闭选课。`}
+                  </p>
+                  {countdownRemaining !== null && (
+                    <p className="enroll-countdown" role="timer">
+                      {countdownDue ? '即将结束，正在刷新状态…' : `距结束还有 ${formatCountdown(countdownRemaining)}`}
+                    </p>
+                  )}
+                </div>
+              </section>
+            ) : displayState.system.startedAt !== null && (
               <p className="enroll-hint enroll-phase-open">选课进行中 · 开始于 {formatDateTime(displayState.system.startedAt)}</p>
-            )}
+            ))}
             {phase === 'closed' && (
               <section className="lobby-card enroll-result-card" aria-label="个人选课结果">
                 <h2>个人选课结果</h2>

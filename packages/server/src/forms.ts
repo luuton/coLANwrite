@@ -1,28 +1,33 @@
-import {
-  closeSync, fsyncSync, mkdirSync, openSync, readFileSync,
-  renameSync, statSync, unlinkSync, writeFileSync,
-} from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { dirname, resolve } from 'node:path'
-import { isValidShortCode, normalizeShortCode, randomShortCode } from '@colanwrite/shared/protocol'
+import { normalizeShortCode, randomShortCode } from '@colanwrite/shared/protocol'
 import { isValidOwnerToken } from '@colanwrite/shared/roomOwner'
 import { hashPassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import {
-  COLLECT_MAX_SHARDS, assignCollectColumnIds, collectShardCapacity, collectShardDocName,
-  looksLikeCollectDocumentName, normalizeCollectFormInput, normalizeStoredCollectColumns,
-  parseCollectCellInput, parseCollectShardDocName, summarizeCollectValues,
-  type CollectColumn, type CollectForm, type CollectPublicForm, type CollectRowData,
-  type CollectShardInfo, type CollectShardList, type CollectSubmitResult, type CollectSummary,
+  COLLECT_DEFAULT_MAX_TOTAL_ROWS, COLLECT_MAX_COLUMNS, COLLECT_MAX_SHARDS, COLLECT_MAX_TITLE_LENGTH,
+  assignCollectColumnIds, collectShardCapacity, collectShardDocName,
+  isCollectFormStatus, isValidCollectClientToken, looksLikeCollectDocumentName,
+  normalizeCollectColumnsDraft, normalizeCollectDeadlineAt, normalizeCollectFormInput,
+  parseCollectCellInput, parseCollectShardDocName,
+  sanitizeCollectCellValue, summarizeCollectValues,
+  type CollectColumn, type CollectColumnSummary, type CollectForm, type CollectFormStatus,
+  type CollectPublicForm, type CollectRowData, type CollectShardInfo, type CollectShardList,
+  type CollectSubmitResult, type CollectSummary,
 } from '@colanwrite/shared/collect'
 import { logger } from './logger.ts'
+import {
+  CollectPersistenceError,
+  FileFormStore,
+  MAX_FORMS,
+  OWNER_HASH_RE,
+  type FormRecord,
+  type FormStoreOptions,
+} from './forms-store.ts'
+
+export { CollectPersistenceError } from './forms-store.ts'
 
 const log = logger.child('forms')
-const MAX_FORMS = 200
-const OWNER_HASH_RE = /^[0-9a-f]{64}$/
 /** 旧版无 ownerHash 的表单不能通过口令校验：用非法 hex 作为不可匹配哨兵 */
 const LEGACY_DENY_HASH = 'legacy-ownerless-form-is-not-connectable'
-const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80] as const
-const waitState = new Int32Array(new SharedArrayBuffer(4))
 
 export class CollectValidationError extends Error {
   constructor(message: string) {
@@ -42,44 +47,62 @@ export class CollectNotFoundError extends Error {
     this.name = 'CollectNotFoundError'
   }
 }
-export class CollectPersistenceError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'CollectPersistenceError'
+/** 收集表已关闭、归档或超过截止时间，不再接受新的填写 */
+export class CollectClosedError extends Error {
+  readonly reason: 'closed' | 'archived' | 'deadline'
+  constructor(message: string, reason: 'closed' | 'archived' | 'deadline' = 'closed') {
+    super(message)
+    this.name = 'CollectClosedError'
+    this.reason = reason
   }
 }
 
-interface FormRecord {
-  form: CollectForm
-  /** 创建者 token 的摘要；null 仅出现在旧版 v1 迁移记录中（不可管理、不可协同） */
-  ownerHash: string | null
+export const COLLECT_SUBMIT_TOKEN_TTL_MS = 10 * 60 * 1000
+export const COLLECT_SUBMIT_TOKEN_MAX = 1000
+
+export type CollectRowMutation =
+  | { type: 'update'; cells: Record<string, string | number | null> }
+  | { type: 'delete' }
+
+export type CollectRowMutator = (
+  docName: string,
+  rowId: string,
+  op: CollectRowMutation,
+) => Promise<'ok' | 'not-found'>
+
+export interface CollectRowMutationResult {
+  ok: true
+  id: string
+  shardIndex: number
 }
 
-function replaceFileSync(source: string, target: string): void {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      renameSync(source, target)
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code
-      const delay = RENAME_RETRY_DELAYS_MS[attempt]
-      if (process.platform !== 'win32' || delay === undefined ||
-          (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error
-      try {
-        if (statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw error
-      } catch {
-        throw error
-      }
-      Atomics.wait(waitState, 0, 0, delay)
-    }
-  }
+interface ShardColumnStats {
+  filled: number
+  numberValues: number[] | null
+  selectCounts: Record<string, number> | null
+  earliest: string | null
+  latest: string | null
+}
+
+interface ShardStats {
+  rowCount: number
+  authors: string[]
+  columns: ShardColumnStats[]
+}
+
+interface ShardCacheEntry {
+  version: string
+  rows: CollectRowData[]
+  stats: ShardStats
+}
+
+interface FormCacheEntry {
+  signature: string
+  shards: Map<string, ShardCacheEntry>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-function isTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
 function cloneForm(form: CollectForm): CollectForm {
@@ -96,103 +119,11 @@ function cloneRecord(record: FormRecord): FormRecord {
   return { form: cloneForm(record.form), ownerHash: record.ownerHash }
 }
 
-function parseStoredForm(value: unknown, version: 1 | 2): FormRecord {
-  if (!isRecord(value) ||
-      typeof value.id !== 'string' || !isValidShortCode(value.id) || value.id !== value.id.toUpperCase() ||
-      typeof value.title !== 'string' || value.title.trim().length === 0 || value.title.length > 80 ||
-      !isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt) ||
-      typeof value.shardCount !== 'number' || !Number.isInteger(value.shardCount) ||
-      value.shardCount < 1 || value.shardCount > COLLECT_MAX_SHARDS) {
-    throw new Error('收集表记录格式不正确')
-  }
-  let ownerHash: string | null = null
-  if (version === 2) {
-    if (value.ownerHash === null) ownerHash = null
-    else if (typeof value.ownerHash === 'string' && OWNER_HASH_RE.test(value.ownerHash)) ownerHash = value.ownerHash
-    else throw new Error('收集表创建者凭证格式不正确')
-  }
-  const columns = normalizeStoredCollectColumns(value.columns)
-  if (!columns.ok) throw new Error(columns.error)
-  return {
-    form: {
-      id: value.id,
-      title: value.title,
-      columns: columns.value,
-      createdAt: value.createdAt,
-      updatedAt: value.updatedAt,
-      shardCount: value.shardCount,
-    },
-    ownerHash,
-  }
-}
-
-class FileFormStore {
-  readonly filePath: string
-
-  constructor(filePath: string) {
-    this.filePath = resolve(filePath)
-  }
-
-  load(): FormRecord[] {
-    try {
-      let raw: string
-      try {
-        raw = readFileSync(this.filePath, 'utf8')
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return []
-        throw cause
-      }
-      const data = JSON.parse(raw) as unknown
-      if (!isRecord(data) || (data.version !== 1 && data.version !== 2) ||
-          !Array.isArray(data.forms) || data.forms.length > MAX_FORMS) {
-        throw new Error('收集表索引版本或格式不支持')
-      }
-      const version = data.version
-      const records = data.forms.map((item) => parseStoredForm(item, version))
-      if (new Set(records.map((record) => record.form.id)).size !== records.length) {
-        throw new Error('收集表 ID 重复')
-      }
-      return records
-    } catch (cause) {
-      if (cause instanceof CollectPersistenceError) throw cause
-      throw new CollectPersistenceError('无法读取收集表索引；请保留原文件并检查数据目录', { cause })
-    }
-  }
-
-  save(records: readonly FormRecord[]): void {
-    const tempPath = `${this.filePath}.${randomUUID()}.tmp`
-    let fd: number | undefined
-    let ownsTemp = false
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      fd = openSync(tempPath, 'wx', 0o600)
-      ownsTemp = true
-      const forms = records.map((record) => ({ ...record.form, ownerHash: record.ownerHash }))
-      writeFileSync(fd, JSON.stringify({ version: 2, forms }) + '\n', 'utf8')
-      fsyncSync(fd)
-      closeSync(fd)
-      fd = undefined
-      replaceFileSync(tempPath, this.filePath)
-      ownsTemp = false
-    } catch (cause) {
-      const native = cause as NodeJS.ErrnoException | undefined
-      const detail = [native?.code, native?.syscall].filter(Boolean).join(' / ')
-      throw new CollectPersistenceError(
-        `无法保存收集表索引${detail ? `（${detail}）` : ''}；请检查数据目录是否可写或文件是否被占用`,
-        { cause },
-      )
-    } finally {
-      if (fd !== undefined) {
-        try { closeSync(fd) } catch { /* 保留原始持久化错误 */ }
-      }
-      if (ownsTemp) {
-        try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误 */ }
-      }
-    }
-  }
-}
-
-function parseSubmission(form: CollectForm, input: unknown): { cells: Record<string, string | number | null>; author: string } {
+function parseSubmission(form: CollectForm, input: unknown): {
+  cells: Record<string, string | number | null>
+  author: string
+  clientToken?: string
+} {
   if (!isRecord(input)) throw new CollectValidationError('提交内容格式不正确')
   if (!isRecord(input.answers)) throw new CollectValidationError('缺少填写内容')
   const answers = input.answers
@@ -201,6 +132,13 @@ function parseSubmission(form: CollectForm, input: unknown): { cells: Record<str
     if (typeof input.author !== 'string') throw new CollectValidationError('填写人格式不正确')
     const trimmed = input.author.trim().slice(0, 64)
     if (trimmed) authorRaw = trimmed
+  }
+  let clientToken: string | undefined
+  if (input.clientToken !== undefined) {
+    if (!isValidCollectClientToken(input.clientToken)) {
+      throw new CollectValidationError('提交令牌格式不正确')
+    }
+    clientToken = input.clientToken
   }
   const cells: Record<string, string | number | null> = {}
   for (const column of form.columns) {
@@ -215,7 +153,153 @@ function parseSubmission(form: CollectForm, input: unknown): { cells: Record<str
     if (column.required && empty) throw new CollectValidationError(`“${column.label}”为必填项`)
     if (!empty) cells[column.id] = value
   }
-  return { cells, author: authorRaw }
+  return {
+    cells,
+    author: authorRaw,
+    ...(clientToken !== undefined ? { clientToken } : {}),
+  }
+}
+
+/** 创建者修改单条记录：answers 只需提供要更新的列；未提供的列保持不变 */
+function parseAnswerUpdates(form: CollectForm, input: unknown): Record<string, string | number | null> {
+  if (!isRecord(input)) throw new CollectValidationError('修改内容格式不正确')
+  if (!isRecord(input.answers)) throw new CollectValidationError('缺少填写内容')
+  const answers = input.answers
+  const columnsById = new Map(form.columns.map((column) => [column.id, column]))
+  const cells: Record<string, string | number | null> = {}
+  for (const [key, rawAnswer] of Object.entries(answers)) {
+    const column = columnsById.get(key)
+    if (!column) throw new CollectValidationError(`未知列：${key}`)
+    if (rawAnswer !== undefined && rawAnswer !== null && typeof rawAnswer !== 'string') {
+      throw new CollectValidationError(`“${column.label}”的答案格式不正确`)
+    }
+    const parsed = parseCollectCellInput(column, typeof rawAnswer === 'string' ? rawAnswer : '')
+    if (!parsed.ok) throw new CollectValidationError(`“${column.label}”：${parsed.error ?? '输入不合法'}`)
+    const value = parsed.value
+    const empty = value === null || (typeof value === 'string' && value.trim() === '')
+    if (column.required && empty) throw new CollectValidationError(`“${column.label}”为必填项`)
+    cells[column.id] = empty ? null : value
+  }
+  return cells
+}
+
+/** 单分片统计贡献：与 summarizeCollectValues 语义一致，可跨分片精确合并 */
+function deriveShardStats(columns: readonly CollectColumn[], rows: readonly CollectRowData[]): ShardStats {
+  const authors = new Set<string>()
+  const stats: ShardColumnStats[] = columns.map((column) => ({
+    filled: 0,
+    numberValues: column.type === 'number' ? [] : null,
+    selectCounts: column.type === 'select'
+      ? Object.fromEntries((column.options ?? []).map((option) => [option, 0])) as Record<string, number>
+      : null,
+    earliest: null,
+    latest: null,
+  }))
+  for (const row of rows) {
+    if (typeof row.author === 'string' && row.author.length > 0) authors.add(row.author)
+    const cells = row.cells ?? {}
+    for (let i = 0; i < columns.length; i++) {
+      const column = columns[i]!
+      const value = sanitizeCollectCellValue(column, cells[column.id])
+      if (value === null) continue
+      if (column.type === 'text' && typeof value === 'string' && value.trim() === '') continue
+      const columnStats = stats[i]!
+      columnStats.filled += 1
+      if (column.type === 'number' && typeof value === 'number') {
+        columnStats.numberValues!.push(value)
+      } else if (column.type === 'select' && typeof value === 'string') {
+        columnStats.selectCounts![value] = (columnStats.selectCounts![value] ?? 0) + 1
+      } else if (column.type === 'time' && typeof value === 'string') {
+        if (columnStats.earliest === null || value < columnStats.earliest) columnStats.earliest = value
+        if (columnStats.latest === null || value > columnStats.latest) columnStats.latest = value
+      }
+    }
+  }
+  return { rowCount: rows.length, authors: [...authors], columns: stats }
+}
+
+/** 合并各分片缓存统计，输出与全量 summarizeCollectValues 完全一致（数字求和保持分片/行顺序） */
+function buildSummaryFromShardStats(
+  form: CollectForm,
+  shards: readonly { index: number; stats: ShardStats }[],
+  generatedAt: number,
+): CollectSummary {
+  const authorSet = new Set<string>()
+  const merged: ShardColumnStats[] = form.columns.map((column) => ({
+    filled: 0,
+    numberValues: column.type === 'number' ? [] : null,
+    selectCounts: column.type === 'select'
+      ? Object.fromEntries((column.options ?? []).map((option) => [option, 0])) as Record<string, number>
+      : null,
+    earliest: null,
+    latest: null,
+  }))
+  let totalRows = 0
+  for (const shard of shards) {
+    totalRows += shard.stats.rowCount
+    for (const author of shard.stats.authors) authorSet.add(author)
+    for (let i = 0; i < form.columns.length; i++) {
+      const column = form.columns[i]!
+      const into = merged[i]!
+      const from = shard.stats.columns[i]
+      if (!from) continue
+      into.filled += from.filled
+      if (column.type === 'number' && from.numberValues && into.numberValues) {
+        for (const value of from.numberValues) into.numberValues.push(value)
+      } else if (column.type === 'select' && from.selectCounts && into.selectCounts) {
+        for (const [option, count] of Object.entries(from.selectCounts)) {
+          into.selectCounts[option] = (into.selectCounts[option] ?? 0) + count
+        }
+      } else if (column.type === 'time') {
+        if (from.earliest !== null && (into.earliest === null || from.earliest < into.earliest)) {
+          into.earliest = from.earliest
+        }
+        if (from.latest !== null && (into.latest === null || from.latest > into.latest)) {
+          into.latest = from.latest
+        }
+      }
+    }
+  }
+  const columns: CollectColumnSummary[] = form.columns.map((column, index) => {
+    const acc = merged[index]!
+    const summary: CollectColumnSummary = {
+      id: column.id,
+      label: column.label,
+      type: column.type,
+      filled: acc.filled,
+    }
+    if (column.type === 'number') {
+      const values = acc.numberValues ?? []
+      let sum = 0
+      let min = Infinity
+      let max = -Infinity
+      for (const value of values) {
+        sum += value
+        if (value < min) min = value
+        if (value > max) max = value
+      }
+      const count = values.length
+      summary.count = count
+      summary.sum = sum
+      summary.min = count > 0 ? min : null
+      summary.max = count > 0 ? max : null
+      summary.avg = count > 0 ? sum / count : null
+    } else if (column.type === 'select') {
+      summary.counts = acc.selectCounts ?? {}
+    } else if (column.type === 'time') {
+      summary.earliest = acc.earliest
+      summary.latest = acc.latest
+    }
+    return summary
+  })
+  return {
+    formId: form.id,
+    totalRows,
+    authors: authorSet.size,
+    shards: shards.map((shard) => ({ index: shard.index, rows: shard.stats.rowCount })),
+    columns,
+    generatedAt,
+  }
 }
 
 export type AllocateShardResult =
@@ -226,10 +310,14 @@ export interface CollectServiceOptions {
   /** 索引持久化路径；null/省略表示仅内存（测试用） */
   file?: string | null
   now?: () => number
+  /** 单张收集表所有分片合计允许的有效行数上限；省略时使用 COLLECT_DEFAULT_MAX_TOTAL_ROWS */
+  maxTotalRows?: number
   /** 判断某文档名在磁盘上是否已有 .ydoc（避免短码复用时恢复旧内容） */
   documentExists?: (docName: string) => boolean
   /** 统一短码命名空间：已被文档房间或选课系统占用的短码不能分配给收集表 */
   codeTaken?: (code: string) => boolean
+  /** WAL/压实参数（测试可调） */
+  persistence?: FormStoreOptions
 }
 
 /** 服务端后台管理列表使用的收集表摘要（不含创建者摘要/行数据） */
@@ -259,21 +347,50 @@ export class CollectService {
   private readonly now: () => number
   private readonly documentExists: (docName: string) => boolean
   private readonly codeTaken: ((code: string) => boolean) | null
+  private readonly maxTotalRows: number
   private rowSource: ((docName: string) => CollectRowData[]) | null = null
+  private rowSourceSnapshot: ((docName: string) => { rows: CollectRowData[]; version: string }) | null = null
   private rowWriter: ((docName: string, row: CollectRowData) => Promise<void>) | null = null
+  private rowMutator: CollectRowMutator | null = null
+  /** 按表单/分片缓存行与统计；仅在 snapshot 行源启用时使用 */
+  private readonly shardCache = new Map<string, FormCacheEntry>()
+  /** 按表单保存最近的幂等提交令牌 -> 首次提交结果（有界 TTL） */
+  private readonly submitTokens = new Map<string, Map<string, { result: CollectSubmitResult; at: number }>>()
 
   constructor(options: CollectServiceOptions = {}) {
     this.now = options.now ?? (() => Date.now())
-    this.store = options.file ? new FileFormStore(options.file) : null
+    this.store = options.file ? new FileFormStore(options.file, options.persistence) : null
     this.documentExists = options.documentExists ?? (() => false)
     this.codeTaken = options.codeTaken ?? null
+    const configuredMax = options.maxTotalRows
+    this.maxTotalRows = typeof configuredMax === 'number' && Number.isFinite(configuredMax) && configuredMax > 0
+      ? Math.floor(configuredMax)
+      : COLLECT_DEFAULT_MAX_TOTAL_ROWS
     const loaded = this.store?.load() ?? []
     this.records = new Map(loaded.map((record) => [record.form.id, record]))
   }
 
-  /** 由 stack 注入：读取某个分片文档里未删除的行（优先活跃文档，否则读 .ydoc） */
+  /** 停止定时压实，并尽力把未压实的 WAL 合并进快照（失败仅告警，不影响关闭流程） */
+  close(): void {
+    this.store?.close([...this.records.values()])
+  }
+
+  /**
+   * 由 stack 注入（兼容旧接口）：读取某个分片文档里未删除的行。
+   * 未提供 snapshot 行源时不做跨次缓存，保持原有行为。
+   */
   setRowSource(source: (docName: string) => CollectRowData[]): void {
     this.rowSource = source
+    this.shardCache.clear()
+  }
+
+  /**
+   * 由 stack 注入（推荐）：读取分片行快照与便宜版本号。
+   * 服务层按版本缓存行与派生统计，版本未变化的分片不会重新计算。
+   */
+  setRowSourceSnapshot(source: (docName: string) => { rows: CollectRowData[]; version: string }): void {
+    this.rowSourceSnapshot = source
+    this.shardCache.clear()
   }
 
   /** 由 stack 注入：向分片文档追加一行（服务端 DirectConnection 写入） */
@@ -281,13 +398,136 @@ export class CollectService {
     this.rowWriter = writer
   }
 
+  /** 由 stack 注入：创建者单条记录修改/删除（实际 Y.Doc 变更由协同层实现） */
+  setRowMutator(mutator: CollectRowMutator): void {
+    this.rowMutator = mutator
+  }
+
   private rowsOf(docName: string): CollectRowData[] {
     try {
+      if (this.rowSourceSnapshot) {
+        const snapshot = this.rowSourceSnapshot(docName)
+        return snapshot && Array.isArray(snapshot.rows) ? snapshot.rows : []
+      }
       return this.rowSource?.(docName) ?? []
     } catch (error) {
       log.warn('row-source-failed', { doc: docName, error })
       return []
     }
+  }
+
+  private readSnapshotSafe(docName: string): { rows: CollectRowData[]; version: string; failed: boolean } {
+    try {
+      const snapshot = this.rowSourceSnapshot?.(docName)
+      if (!snapshot || typeof snapshot.version !== 'string' || !Array.isArray(snapshot.rows)) {
+        log.warn('row-snapshot-invalid', { doc: docName })
+        return { rows: [], version: 'error:invalid', failed: true }
+      }
+      return {
+        rows: snapshot.rows,
+        version: snapshot.version,
+        // readCollectRowsSnapshot 读取失败时返回 error: 前缀版本，避免缓存失败结果
+        failed: snapshot.version.startsWith('error:'),
+      }
+    } catch (error) {
+      log.warn('row-source-failed', { doc: docName, error })
+      return { rows: [], version: 'error:throw', failed: true }
+    }
+  }
+
+  private formCacheSignature(form: CollectForm): string {
+    return JSON.stringify({
+      title: form.title,
+      status: form.status,
+      columns: form.columns,
+    })
+  }
+
+  private getFormCache(form: CollectForm): FormCacheEntry {
+    const signature = this.formCacheSignature(form)
+    let cache = this.shardCache.get(form.id)
+    if (!cache || cache.signature !== signature) {
+      cache = { signature, shards: new Map() }
+      this.shardCache.set(form.id, cache)
+    }
+    return cache
+  }
+
+  private clearFormCache(formId: string): void {
+    this.shardCache.delete(formId)
+  }
+
+  private invalidateShardCache(formId: string, docName: string): void {
+    this.shardCache.get(formId)?.shards.delete(docName)
+  }
+
+  private snapshotShardEntry(form: CollectForm, cache: FormCacheEntry, docName: string): ShardCacheEntry {
+    const snapshot = this.readSnapshotSafe(docName)
+    const existing = cache.shards.get(docName)
+    if (!snapshot.failed && existing && existing.version === snapshot.version) return existing
+    const entry: ShardCacheEntry = {
+      version: snapshot.version,
+      rows: snapshot.rows,
+      stats: deriveShardStats(form.columns, snapshot.rows),
+    }
+    if (!snapshot.failed) {
+      cache.shards.delete(docName)
+      cache.shards.set(docName, entry)
+    }
+    return entry
+  }
+
+  private gatherSnapshotEntries(form: CollectForm): Array<{ index: number; docName: string; entry: ShardCacheEntry }> {
+    const cache = this.getFormCache(form)
+    const expected = new Set<string>()
+    const entries: Array<{ index: number; docName: string; entry: ShardCacheEntry }> = []
+    for (let index = 0; index < form.shardCount; index++) {
+      const docName = collectShardDocName(form.id, index)
+      expected.add(docName)
+      entries.push({ index, docName, entry: this.snapshotShardEntry(form, cache, docName) })
+    }
+    for (const cachedDoc of [...cache.shards.keys()]) {
+      if (!expected.has(cachedDoc)) cache.shards.delete(cachedDoc)
+    }
+    return entries
+  }
+
+  private assertAccepting(form: CollectForm, now: number = this.now()): void {
+    if (form.status === 'archived') throw new CollectClosedError('收集表已归档，不再接受新的填写', 'archived')
+    if (form.status === 'closed') throw new CollectClosedError('收集表已关闭，不再接受新的填写', 'closed')
+    if (form.deadlineAt !== null && now >= form.deadlineAt) {
+      throw new CollectClosedError('收集表已过截止时间，不再接受新的填写', 'deadline')
+    }
+  }
+
+  private pruneSubmitTokens(formId: string, now: number): Map<string, { result: CollectSubmitResult; at: number }> | null {
+    const tokens = this.submitTokens.get(formId)
+    if (!tokens) return null
+    for (const [token, entry] of tokens) {
+      if (now - entry.at >= COLLECT_SUBMIT_TOKEN_TTL_MS) tokens.delete(token)
+    }
+    if (tokens.size === 0) {
+      this.submitTokens.delete(formId)
+      return null
+    }
+    return tokens
+  }
+
+  private lookupSubmitToken(formId: string, token: string, now: number): CollectSubmitResult | null {
+    const tokens = this.pruneSubmitTokens(formId, now)
+    return tokens?.get(token)?.result ?? null
+  }
+
+  private recordSubmitToken(formId: string, token: string, result: CollectSubmitResult, at: number): void {
+    const tokens = this.pruneSubmitTokens(formId, at) ?? new Map<string, { result: CollectSubmitResult; at: number }>()
+    tokens.delete(token)
+    tokens.set(token, { result, at })
+    while (tokens.size > COLLECT_SUBMIT_TOKEN_MAX) {
+      const oldest = tokens.keys().next().value
+      if (oldest === undefined) break
+      tokens.delete(oldest)
+    }
+    this.submitTokens.set(formId, tokens)
   }
 
   private resolve(id: string): string | null {
@@ -328,6 +568,8 @@ export class CollectService {
       id: record.form.id,
       title: record.form.title,
       columns: cloneForm(record.form).columns,
+      status: record.form.status,
+      deadlineAt: record.form.deadlineAt,
     }
   }
 
@@ -352,6 +594,8 @@ export class CollectService {
           createdAt: now,
           updatedAt: now,
           shardCount: 1,
+          status: 'open',
+          deadlineAt: null,
         },
         ownerHash,
       }
@@ -418,6 +662,10 @@ export class CollectService {
         this.records.set(code, snapshot)
         throw error
       }
+      // 删除后尽力压实，避免 forms.json 快照长期残留已删除记录；压实失败保留 WAL 仍可恢复
+      this.store?.tryCompact()
+      this.clearFormCache(formId)
+      this.submitTokens.delete(formId)
       return { id: formId, shardCount }
     })
   }
@@ -451,10 +699,12 @@ export class CollectService {
     const record = this.records.get(code)
     if (!record) return null
     const form = record.form
+    const entries = this.rowSourceSnapshot ? this.gatherSnapshotEntries(form) : null
     const shards: CollectShardInfo[] = []
     for (let index = 0; index < form.shardCount; index++) {
       const docName = collectShardDocName(form.id, index)
-      shards.push({ index, docName, rows: this.rowsOf(docName).length })
+      const rows = entries ? entries[index]!.entry.rows.length : this.rowsOf(docName).length
+      shards.push({ index, docName, rows })
     }
     return { formId: form.id, shardCount: form.shardCount, shards }
   }
@@ -515,17 +765,27 @@ export class CollectService {
       const record = this.records.get(code)
       if (!record || !record.ownerHash) throw new CollectNotFoundError()
       const form = record.form
-      if (!this.rowWriter) throw new CollectPersistenceError('收集表行写入通道未就绪')
       const createdAt = this.now()
+
+      // 幂等重放：同一 clientToken 已成功提交时直接返回首次结果（即使表单随后关闭/截止）
+      if (submission.clientToken) {
+        const cached = this.lookupSubmitToken(form.id, submission.clientToken, createdAt)
+        if (cached) return { ...cached }
+      }
+      this.assertAccepting(form, createdAt)
+      if (!this.rowWriter) throw new CollectPersistenceError('收集表行写入通道未就绪')
       const responseId = randomUUID()
 
+      // 一次扫描所有分片：既检查总行数上限，也选第一个未满的分片
       let targetIndex = -1
+      let totalRows = 0
       for (let index = 0; index < form.shardCount; index++) {
-        const docName = collectShardDocName(form.id, index)
-        if (this.rowsOf(docName).length < collectShardCapacity(index)) {
-          targetIndex = index
-          break
-        }
+        const count = this.rowsOf(collectShardDocName(form.id, index)).length
+        totalRows += count
+        if (targetIndex < 0 && count < collectShardCapacity(index)) targetIndex = index
+      }
+      if (totalRows >= this.maxTotalRows) {
+        throw new CollectLimitError(`收集表可容纳的填写数量已达上限（最多 ${this.maxTotalRows} 行）`)
       }
       let createdShard = false
       const previous = { shardCount: form.shardCount, updatedAt: form.updatedAt }
@@ -550,8 +810,9 @@ export class CollectService {
         author: submission.author,
         cells: submission.cells,
       }
+      const targetDocName = collectShardDocName(form.id, targetIndex)
       try {
-        await this.rowWriter(collectShardDocName(form.id, targetIndex), row)
+        await this.rowWriter(targetDocName, row)
       } catch (error) {
         if (createdShard) {
           form.shardCount = previous.shardCount
@@ -562,7 +823,257 @@ export class CollectService {
         }
         throw error
       }
+      // 仅在成功写入后记录幂等令牌；写入失败不缓存
+      if (submission.clientToken) {
+        this.recordSubmitToken(form.id, submission.clientToken, { ok: true, responseId, createdAt }, createdAt)
+      }
+      this.invalidateShardCache(form.id, targetDocName)
       return { ok: true, responseId, createdAt }
+    })
+  }
+
+  /**
+   * 创建者更新生命周期设置：标题、状态（open/closed/archived）与截止时间。
+   * archived 为终态：允许保持 archived 或仅改标题，拒绝重新开放/关闭/修改截止时间。
+   */
+  async updateSettings(id: string, input: unknown): Promise<CollectForm> {
+    const code = this.resolve(id)
+    if (!code) throw new CollectNotFoundError()
+    if (!isRecord(input)) throw new CollectValidationError('请求格式不正确')
+    const hasTitle = input.title !== undefined
+    const hasStatus = input.status !== undefined
+    const hasDeadline = input.deadlineAt !== undefined || input.deadlineAt === null
+    if (!hasTitle && !hasStatus && !hasDeadline) throw new CollectValidationError('缺少要更新的设置')
+
+    let nextTitle: string | undefined
+    if (hasTitle) {
+      if (typeof input.title !== 'string') throw new CollectValidationError('标题格式不正确')
+      const title = input.title.trim()
+      if (!title || title.length > COLLECT_MAX_TITLE_LENGTH) {
+        throw new CollectValidationError(`标题需为 1-${COLLECT_MAX_TITLE_LENGTH} 个字符`)
+      }
+      nextTitle = title
+    }
+    let nextStatus: CollectFormStatus | undefined
+    if (hasStatus) {
+      if (!isCollectFormStatus(input.status)) throw new CollectValidationError('收集表状态不合法')
+      nextStatus = input.status
+    }
+    let nextDeadline: number | null | undefined
+    if (hasDeadline) {
+      const normalized = normalizeCollectDeadlineAt(input.deadlineAt)
+      if (!normalized.ok) throw new CollectValidationError(normalized.error)
+      nextDeadline = normalized.value
+    }
+
+    return this.enqueue(code, async () => {
+      const record = this.records.get(code)
+      if (!record) throw new CollectNotFoundError()
+      const form = record.form
+      if (form.status === 'archived') {
+        if (nextStatus !== undefined && nextStatus !== 'archived') {
+          throw new CollectValidationError('收集表已归档，不能重新开放或关闭')
+        }
+        if (nextDeadline !== undefined && nextDeadline !== form.deadlineAt) {
+          throw new CollectValidationError('收集表已归档，不能修改截止时间')
+        }
+      }
+      const previous = {
+        title: form.title,
+        status: form.status,
+        deadlineAt: form.deadlineAt,
+        updatedAt: form.updatedAt,
+      }
+      if (nextTitle !== undefined) form.title = nextTitle
+      if (nextStatus !== undefined) form.status = nextStatus
+      if (nextDeadline !== undefined) form.deadlineAt = nextDeadline
+      form.updatedAt = this.now()
+      try {
+        this.persist()
+      } catch (error) {
+        form.title = previous.title
+        form.status = previous.status
+        form.deadlineAt = previous.deadlineAt
+        form.updatedAt = previous.updatedAt
+        throw error
+      }
+      this.clearFormCache(form.id)
+      return cloneForm(form)
+    })
+  }
+
+  /**
+   * 创建者受控修改列：已有列保持 ID/类型不变（可改标题、必填、追加选项），
+   * 新列只能追加在末尾并由服务端分配后续 cN ID；旧行数据按稳定列 ID 继续对应。
+   */
+  async updateColumns(id: string, input: unknown): Promise<CollectForm> {
+    const code = this.resolve(id)
+    if (!code) throw new CollectNotFoundError()
+    if (!isRecord(input) || !Array.isArray(input.columns)) {
+      throw new CollectValidationError('列定义必须是数组')
+    }
+    return this.enqueue(code, async () => {
+      const record = this.records.get(code)
+      if (!record) throw new CollectNotFoundError()
+      const form = record.form
+      const existing = form.columns
+      const rawColumns = input.columns as unknown[]
+      if (rawColumns.length > COLLECT_MAX_COLUMNS) {
+        throw new CollectValidationError(`列数量需在 1 到 ${COLLECT_MAX_COLUMNS} 之间`)
+      }
+      if (rawColumns.length < existing.length) throw new CollectValidationError('不能删除已有列')
+
+      const drafts: unknown[] = []
+      for (let i = 0; i < rawColumns.length; i++) {
+        const item = rawColumns[i]
+        const labelPrefix = `第 ${i + 1} 列`
+        if (!isRecord(item)) throw new CollectValidationError(`${labelPrefix}格式不正确`)
+        if (i < existing.length) {
+          const current = existing[i]!
+          if (item.id !== current.id) {
+            if (item.id === undefined || item.id === null) throw new CollectValidationError('不能删除已有列')
+            throw new CollectValidationError('已有列的 ID 与顺序不能修改')
+          }
+          if (item.type !== undefined && item.type !== current.type) {
+            throw new CollectValidationError(`“${current.label}”的类型不能修改`)
+          }
+          if (item.label !== undefined && typeof item.label !== 'string') {
+            throw new CollectValidationError(`${labelPrefix}缺少标题`)
+          }
+          if (item.required !== undefined && typeof item.required !== 'boolean') {
+            throw new CollectValidationError(`${labelPrefix}必填标记格式不正确`)
+          }
+          const draft: Record<string, unknown> = {
+            label: item.label !== undefined ? item.label : current.label,
+            type: current.type,
+            required: item.required !== undefined ? item.required : current.required === true,
+          }
+          if (current.type === 'select') {
+            // 未显式提供选项时沿用当前选项（只改标题/必填不应丢失选项）
+            draft.options = item.options !== undefined ? item.options : current.options ?? []
+          }
+          drafts.push(draft)
+        } else {
+          if (item.id !== undefined && item.id !== null) {
+            throw new CollectValidationError(`${labelPrefix}不能指定已有列 ID`)
+          }
+          drafts.push({
+            label: item.label,
+            type: item.type,
+            ...(item.required !== undefined ? { required: item.required } : {}),
+            ...(item.options !== undefined ? { options: item.options } : {}),
+          })
+        }
+      }
+
+      const normalized = normalizeCollectColumnsDraft(drafts)
+      if (!normalized.ok) throw new CollectValidationError(normalized.error)
+      // 选项列只能追加选项；删除/重命名已有选项会让旧行值失效
+      for (let i = 0; i < existing.length; i++) {
+        const current = existing[i]!
+        if (current.type !== 'select') continue
+        const nextOptions = normalized.value[i]!.options ?? []
+        for (const option of current.options ?? []) {
+          if (!nextOptions.includes(option)) {
+            throw new CollectValidationError(`“${current.label}”不能删除或重命名已有选项“${option}”`)
+          }
+        }
+      }
+      // 已有列在前且顺序不变；assignCollectColumnIds 会为追加新列分配 c{k+1}…
+      const nextColumns = assignCollectColumnIds(normalized.value)
+      const previous = { columns: form.columns, updatedAt: form.updatedAt }
+      form.columns = nextColumns
+      form.updatedAt = this.now()
+      try {
+        this.persist()
+      } catch (error) {
+        form.columns = previous.columns
+        form.updatedAt = previous.updatedAt
+        throw error
+      }
+      this.clearFormCache(form.id)
+      return cloneForm(form)
+    })
+  }
+
+  /** 创建者转移/轮换凭证摘要：不改动行数据与分片缓存；记录必须存在 */
+  async rotateOwnerHash(id: string, newOwnerHash: string): Promise<void> {
+    const code = this.resolve(id)
+    if (!code) throw new CollectNotFoundError()
+    if (typeof newOwnerHash !== 'string' || !OWNER_HASH_RE.test(newOwnerHash)) {
+      throw new CollectValidationError('创建者凭证格式不正确')
+    }
+    return this.enqueue(code, async () => {
+      const record = this.records.get(code)
+      if (!record) throw new CollectNotFoundError()
+      const previous = record.ownerHash
+      record.ownerHash = newOwnerHash
+      try {
+        this.persist()
+      } catch (error) {
+        record.ownerHash = previous
+        throw error
+      }
+    })
+  }
+
+  private findRowAcrossShards(
+    form: CollectForm,
+    rowId: string,
+  ): { shardIndex: number; docName: string; row: CollectRowData } | null {
+    for (let index = 0; index < form.shardCount; index++) {
+      const docName = collectShardDocName(form.id, index)
+      const row = this.rowsOf(docName).find((item) => item.id === rowId)
+      if (row) return { shardIndex: index, docName, row }
+    }
+    return null
+  }
+
+  /** 创建者编辑单条记录：input.answers 为部分列更新，只校验并修改给出的列 */
+  async updateResponse(
+    id: string,
+    rowId: string,
+    input: unknown,
+  ): Promise<CollectRowMutationResult & { row: CollectRowData }> {
+    const code = this.resolve(id)
+    if (!code) throw new CollectNotFoundError()
+    if (!this.records.has(code)) throw new CollectNotFoundError()
+    if (typeof rowId !== 'string' || !rowId) throw new CollectNotFoundError('填写记录不存在')
+    return this.enqueue(code, async () => {
+      const record = this.records.get(code)
+      if (!record) throw new CollectNotFoundError()
+      if (!this.rowMutator) throw new CollectPersistenceError('收集表行修改通道未就绪')
+      const form = record.form
+      const cells = parseAnswerUpdates(form, input)
+      const located = this.findRowAcrossShards(form, rowId)
+      if (!located) throw new CollectNotFoundError('填写记录不存在')
+      const result = await this.rowMutator(located.docName, rowId, { type: 'update', cells })
+      if (result === 'not-found') throw new CollectNotFoundError('填写记录不存在')
+      this.invalidateShardCache(form.id, located.docName)
+      const updatedRow: CollectRowData = {
+        ...located.row,
+        cells: { ...located.row.cells, ...cells },
+      }
+      return { ok: true, id: rowId, shardIndex: located.shardIndex, row: updatedRow }
+    })
+  }
+
+  /** 创建者删除单条记录（通过注入的 rowMutator 执行实际 Y.Doc 变更） */
+  async deleteResponse(id: string, rowId: string): Promise<CollectRowMutationResult> {
+    const code = this.resolve(id)
+    if (!code) throw new CollectNotFoundError()
+    if (!this.records.has(code)) throw new CollectNotFoundError()
+    if (typeof rowId !== 'string' || !rowId) throw new CollectNotFoundError('填写记录不存在')
+    return this.enqueue(code, async () => {
+      const record = this.records.get(code)
+      if (!record) throw new CollectNotFoundError()
+      if (!this.rowMutator) throw new CollectPersistenceError('收集表行修改通道未就绪')
+      const located = this.findRowAcrossShards(record.form, rowId)
+      if (!located) throw new CollectNotFoundError('填写记录不存在')
+      const result = await this.rowMutator(located.docName, rowId, { type: 'delete' })
+      if (result === 'not-found') throw new CollectNotFoundError('填写记录不存在')
+      this.invalidateShardCache(record.form.id, located.docName)
+      return { ok: true, id: rowId, shardIndex: located.shardIndex }
     })
   }
 
@@ -595,6 +1106,14 @@ export class CollectService {
     if (!code) return null
     const record = this.records.get(code)
     if (!record) return null
+    if (this.rowSourceSnapshot) {
+      const entries = this.gatherSnapshotEntries(record.form)
+      return buildSummaryFromShardStats(
+        record.form,
+        entries.map((item) => ({ index: item.index, stats: item.entry.stats })),
+        this.now(),
+      )
+    }
     const { allRows, shards } = this.gatherRows(record.form)
     return this.buildSummary(record.form, allRows, shards)
   }
@@ -605,6 +1124,20 @@ export class CollectService {
     if (!code) return null
     const record = this.records.get(code)
     if (!record) return null
+    if (this.rowSourceSnapshot) {
+      const entries = this.gatherSnapshotEntries(record.form)
+      const rows: CollectRowData[] = []
+      for (const item of entries) rows.push(...item.entry.rows)
+      return {
+        form: cloneForm(record.form),
+        rows,
+        summary: buildSummaryFromShardStats(
+          record.form,
+          entries.map((item) => ({ index: item.index, stats: item.entry.stats })),
+          this.now(),
+        ),
+      }
+    }
     const { allRows, shards } = this.gatherRows(record.form)
     return {
       form: cloneForm(record.form),

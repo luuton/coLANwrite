@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type { AddressInfo } from 'node:net'
 import type * as YTypes from 'yjs'
 import type { CollectForm, CollectPublicForm, CollectShardList, CollectSummary } from '@colanwrite/shared/collect'
+import { readZipText } from './xlsxZipReader.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'colanwrite-forms-api-'))
 const previousDir = process.env['COLANWRITE_DATA_DIR']
@@ -103,7 +104,7 @@ test('收集表 HTTP API：默认私密、创建者鉴权、公开表头/提交�
   const publicRes = await jsonReq(app.base, 'GET', `/api/forms/${form.id.toLowerCase()}/public`)
   assert.equal(publicRes.status, 200)
   const publicForm = publicRes.body.form as CollectPublicForm
-  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'id', 'title'])
+  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'deadlineAt', 'id', 'status', 'title'])
   assert.equal('shardCount' in publicForm, false)
   assert.equal((await jsonReq(app.base, 'GET', '/api/forms/ZZZZZZ/public')).status, 404)
   assert.equal((await jsonReq(app.base, 'GET', '/api/forms/BAD/public')).status, 400)
@@ -260,7 +261,7 @@ test('收集表分片同步：只有创建者 token 可连接分片，填写者�
     headers: { Authorization: `Bearer ${ownerToken}` },
   })
   assert.equal(exported.status, 200)
-  const archive = Buffer.from(await exported.arrayBuffer()).toString('utf8')
+  const archive = readZipText(new Uint8Array(await exported.arrayBuffer()))
   assert.equal(archive.includes('HTTP填写'), true)
   assert.equal(archive.includes('B-10'), true)
   assert.equal(archive.includes('A-1'), true)
@@ -294,7 +295,7 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   assert.equal(emptyDisposition.includes(`filename*=UTF-8''${emptyName}`), true, emptyDisposition)
   const emptyBytes = new Uint8Array(await emptyRes.arrayBuffer())
   assert.deepEqual([...emptyBytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04])
-  const emptyArchive = Buffer.from(emptyBytes).toString('utf8')
+  const emptyArchive = readZipText(emptyBytes)
   assert.equal(emptyArchive.includes('填写数据'), true)
   assert.equal(emptyArchive.includes('统计汇总'), true)
   assert.equal(emptyArchive.includes('选项统计'), true)
@@ -322,7 +323,7 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   const bytes = new Uint8Array(await res.arrayBuffer())
   assert.equal(bytes[0], 0x50)
   assert.equal(bytes[1], 0x4b)
-  const archive = Buffer.from(bytes).toString('utf8')
+  const archive = readZipText(bytes)
   // 数据 sheet、汇总 sheet、选项统计与原生数字单元格
   assert.equal(archive.includes('填写者0'), true)
   assert.equal(archive.includes('填写者2'), true)
@@ -330,4 +331,44 @@ test('收集表 Excel 导出：创建者鉴权、工作簿结构与空表', asyn
   assert.equal(archive.includes('时间范围'), true)
   assert.equal(archive.includes('合计'), true)
   assert.match(archive, /<v>2<\/v>/, '数字列以数值单元格写入（合计 1+2+3=6，另有计数等）')
+})
+
+test('收集表删除：仅创建者可删，删除后公开表头与管理接口失效', { timeout: 15_000 }, async (t) => {
+  const app = await startApp(t)
+  t.after(() => app.stack.close())
+
+  const created = await jsonReq(app.base, 'POST', '/api/forms', INPUT)
+  assert.equal(created.status, 201)
+  const formId = created.body.form.id as string
+  const ownerToken = created.body.ownerToken as string
+
+  // 提交一条数据，确认删除前可正常读取与提交
+  const submitted = await jsonReq(app.base, 'POST', `/api/forms/${formId}/responses`, {
+    answers: { c1: '张三', c2: '2', c3: '现场', c4: '2026-12-17T09:30' }, author: '张三',
+  })
+  assert.equal(submitted.status, 201)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 200)
+
+  // 未带凭证 401、错误凭证 403，均不能删
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`)).status, 401)
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, 'b'.repeat(64))).status, 403)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 200)
+
+  // 创建者删除成功
+  const removed = await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, ownerToken)
+  assert.equal(removed.status, 200)
+  assert.equal(removed.body.ok, true)
+  assert.equal(removed.body.id, formId)
+  assert.ok(removed.body.shardCount >= 1)
+
+  // 删除后：管理接口、公开表头、提交、分片、汇总都不再可用
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/public`)).status, 404)
+  assert.equal((await jsonReq(app.base, 'POST', `/api/forms/${formId}/responses`, {
+    answers: { c1: '李四', c2: '1', c3: '线上', c4: '' }, author: '李四',
+  })).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/shards`, undefined, ownerToken)).status, 404)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}/summary`, undefined, ownerToken)).status, 404)
+  // 重复删除返回 404，不会变成 500
+  assert.equal((await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, ownerToken)).status, 404)
 })

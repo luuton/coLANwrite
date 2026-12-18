@@ -213,7 +213,7 @@ npm run build:client
 | 选课配额裁决（F15） | 已实现且多系统隔离：`/enroll` 学生端与 `/enroll/admin` 独立管理后台 + `ui/Enroll/*`（`EnrollPage`、`EnrollAdminPage`、`useEnrollEvents`、`enrollOptimistic`）、`api/enroll.ts`、`shared/ownedFeatures.ts`；服务端 `enroll.ts`（v2 `{systems,nonces}`、按系统串行队列、nonce 幂等、公开/管理快照、`EnrollIdentityVerifier`/`LocalPlaceholderIdentityVerifier` 与内存 identityToken）、`feature-api.ts` 多系统路由、`enroll-ws.ts?system=` 按系统广播脱敏快照；课程 CRUD 仅创建者；学生端只显示名额与本人状态，不信任请求体自报学号；旧 v1 迁移隐藏短码 `ARCH24`；「新建房间」含选课系统入口并直达管理后台；「加入房间」统一入口在无本机凭证时进入学生端、有凭证进入管理后台；创建者后台与 `/admin` 可删除整个系统（清理课程/名单/nonce/身份 token、关闭 `/enroll-ws` 连接，持久化失败回滚）；`/enroll/admin` 我创建的选课系统列表支持单条与全选批量删除（404 清理本地记录、失败保留）且悬停/长内容不再产生横向滚动条；生命周期 `phase/startAt/startedAt/closedAt` 持久化（旧 v2 缺字段按 open，新系统默认 pending），创建者接口 `POST .../{start,schedule,close}`，250ms 扫描到点自动开始并广播，未开始/已结束返回 NOT_STARTED/CLOSED、仍可查看课程，结束后学生可识别查看个人选课结果；单实例权威 |
 | 本地 MCP 与 Excel 导出 | 已实现：`packages/mcp`（stdio JSON-RPC、零第三方依赖、房间/收集表/选课/规则配置/导出工具）、`shared/src/xlsx.ts` 与 `server/src/excel-export.ts`（真实 `.xlsx`，创建者导出接口 `GET .../export.xlsx`），文档见 `docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md` |
 | 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |
-| 局域网跨设备验收 | 命令行接收与二维码已完成，仍需使用同网段真机复测 |
+| 局域网跨设备验收 | 已完成（2026-12-18 用户真机复测通过：UDP 通告/扫码/短码兜底/P2P 退场/只读观察者；手机端完整编辑不承诺，仅业务页） |
 
 ---
 

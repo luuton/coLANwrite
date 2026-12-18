@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chromium, type Browser, type Page } from 'playwright-core'
+import { chromium, type Browser, type Locator, type Page } from 'playwright-core'
 import { DIST } from './startup-guard.ts'
 
 // 服务端在导入时读取配置。测试房间只存放在临时目录，不启动局域网广播。
@@ -33,6 +33,16 @@ async function launch(url: string, name: string): Promise<Page> {
 const cell = (page: Page, row: number, col: number) =>
   page.locator(`${editor} table tr`).nth(row).locator('td, th').nth(col)
 const metric = (page: Page) => page.locator('.traffic-panel .metric-value').first()
+
+/** 链接文字可能被远端光标标签或 ProseMirror 的 widget/separator 污染；克隆并剥离后再取真实文字。 */
+async function linkText(link: Locator): Promise<string> {
+  return link.evaluate(el => {
+    const copy = el.cloneNode(true) as HTMLElement
+    copy.querySelectorAll('[class*=collaboration], .ProseMirror-widget, .ProseMirror-separator')
+      .forEach(node => node.remove())
+    return copy.textContent ?? ''
+  })
+}
 
 async function updateBytes(page: Page): Promise<number> {
   const smallUpdate = metric(page).filter({ hasText: /^\d+ B$/ })
@@ -238,7 +248,7 @@ async function checkLinks(a: Page, b: Page): Promise<void> {
   for (const page of [a, b]) {
     await page.locator(`${editor} p`).filter({ hasText: '后续文字' }).waitFor()
     const link = page.locator(`${editor} a[href="${second}"]`)
-    assert.equal(await link.innerText(), second)
+    assert.equal(await linkText(link), second)
   }
   console.log('通过：拒绝 javascript: 地址、修改和移除链接、无选区插入网址并继续输入纯文本')
 }
@@ -378,6 +388,37 @@ async function checkLayout(a: Page, b: Page): Promise<void> {
   console.log('通过：表格、任务和链接共同恢复，桌面及 390px 页面和工具栏无横向溢出')
 }
 
+async function checkFollow(a: Page, b: Page): Promise<void> {
+  for (const page of [a, b]) await page.setViewportSize({ width: 1366, height: 900 })
+  await a.locator(editor).click()
+  await a.keyboard.press('Control+End')
+  for (let index = 1; index <= 30; index++) {
+    await a.keyboard.press('Enter')
+    await a.keyboard.insertText(`跟随测试段落 ${index}`)
+  }
+  await b.locator(`${editor} p`).filter({ hasText: '跟随测试段落 30' }).waitFor()
+  await b.locator('.editor-scroll').evaluate(el => { el.scrollTop = 0 })
+
+  const followButton = b.locator('.presence-panel .peer-follow-btn').filter({ hasText: '编辑甲' })
+  await followButton.click()
+  assert.equal(await followButton.getAttribute('aria-pressed'), 'true')
+  await b.locator('.editor-follow-banner').filter({ hasText: '正在跟随 编辑甲 的视口' }).waitFor()
+
+  const scrollTop = (page: Page) => page.locator('.editor-scroll').evaluate(el => el.scrollTop)
+  await a.locator(`${editor} p`).last().click()
+  await b.waitForFunction(() => (document.querySelector('.editor-scroll')?.scrollTop ?? 0) > 100)
+  assert.ok(await scrollTop(b) > 100, '乙应跟随甲的远端光标滚到文档后部')
+
+  await a.locator(`${editor} p`).first().click()
+  await b.waitForFunction(() => (document.querySelector('.editor-scroll')?.scrollTop ?? 1) < 20)
+  assert.ok(await scrollTop(b) < 20, '甲回到文档开头后乙的视口应跟随滚回')
+
+  await b.keyboard.press('Escape')
+  await b.locator('.editor-follow-banner').waitFor({ state: 'detached' })
+  assert.equal(await b.locator('.presence-panel .peer-follow-btn[aria-pressed="true"]').count(), 0)
+  console.log('通过：乙点击在线协作者开启跟随，甲移动光标时乙视口跟随，Esc 退出')
+}
+
 async function checkP2P(a: Page, b: Page): Promise<void> {
   for (const page of [a, b]) {
     await button(page, 'P2P 直连').click()
@@ -415,6 +456,7 @@ async function exercise(url: string): Promise<void> {
   await a.goto(url)
   await newRoom()
   await checkLayout(a, b)
+  await checkFollow(a, b)
   await checkP2P(a, b)
   assert.deepEqual(pageErrors, [], '页面出现未处理的异常')
 }

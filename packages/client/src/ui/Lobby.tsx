@@ -10,12 +10,20 @@ import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
+import { ModeSwitch } from './ModeSwitch.tsx'
 import { SiteFooter } from './SiteFooter.tsx'
 import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
 import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
-import { getOwnedFeatureToken, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
+import { forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { createEnrollSystem } from '../api/enroll.ts'
+import { deleteForm } from '../api/forms.ts'
+
+interface OwnedCollectRow {
+  id: string
+  title: string
+  createdAt: number
+}
 
 interface LobbyProps {
   userName: string
@@ -23,12 +31,18 @@ interface LobbyProps {
   onEnterRoom: (code: string, password?: string, readOnly?: boolean, template?: TemplateId, kind?: RoomKind) => void
   initialObserveOnly: boolean
   mode: CollabMode
+  onModeChange: (mode: CollabMode) => void
+  serverDisabled?: boolean
+  serverDisabledReason?: string
   invite: { code: string; rejected?: boolean; requiresPassword?: boolean; kind?: RoomKind } | null
   onCancelInvite: () => void
 }
 
 /** 首页：选择或创建房间。对应文档 §5.4 的方案 A（房间列表 + 手动短码）。 */
-export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly, mode, invite, onCancelInvite }: LobbyProps) {
+export function Lobby({
+  userName, onNameChange, onEnterRoom, initialObserveOnly, mode, onModeChange,
+  serverDisabled = false, serverDisabledReason, invite, onCancelInvite,
+}: LobbyProps) {
   const [rooms, setRooms] = useState<RoomSummary[]>([])
   const [serverOk, setServerOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
@@ -47,12 +61,58 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
   const nameInvalid = userName.trim().length === 0
   /** 本机创建过的房间码，用于决定是否显示关闭按钮 */
   const [ownedCodes, setOwnedCodes] = useState<string[]>([])
+  /** 本机创建的收集表：也列在房间列表里，点开直接进管理页 */
+  const [ownedCollects, setOwnedCollects] = useState<OwnedCollectRow[]>([])
+  const [deletingCollect, setDeletingCollect] = useState<string | null>(null)
 
   const refreshOwned = useCallback(() => {
     setOwnedCodes(loadOwnedRooms().map((r) => r.code))
   }, [])
 
-  useEffect(() => { refreshOwned() }, [refreshOwned])
+  const refreshOwnedCollects = useCallback(() => {
+    setOwnedCollects(loadOwnedFeatures('collect').map((item) => ({
+      id: item.id, title: item.title, createdAt: item.createdAt,
+    })))
+  }, [])
+
+  useEffect(() => { refreshOwned(); refreshOwnedCollects() }, [refreshOwned, refreshOwnedCollects])
+
+  // 停留在本页时从其他标签页删了收集表，回到本页跟着更新
+  useEffect(() => {
+    const onFocus = (): void => { refreshOwnedCollects() }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshOwnedCollects])
+
+  const openOwnedCollect = useCallback((row: OwnedCollectRow): void => {
+    window.location.assign(`/collect?form=${encodeURIComponent(row.id)}`)
+  }, [])
+
+  const handleDeleteCollect = useCallback(async (row: OwnedCollectRow): Promise<void> => {
+    const token = getOwnedFeatureToken('collect', row.id)
+    if (!token) {
+      setError('当前浏览器没有该收集表的管理权限，无法删除')
+      return
+    }
+    const ok = await dialog.confirm({
+      title: `删除收集表「${row.title}」？`,
+      description: '删除后全部填写记录、分片与填写链接都会失效，且不可恢复。',
+      confirmText: '删除收集表',
+      danger: true,
+    })
+    if (!ok) return
+    setDeletingCollect(row.id)
+    setError(null)
+    try {
+      await deleteForm(row.id, token)
+      forgetOwnedFeature('collect', row.id)
+      refreshOwnedCollects()
+    } catch (e) {
+      setError('删除失败：' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      setDeletingCollect(null)
+    }
+  }, [dialog, refreshOwnedCollects])
 
   const refresh = useCallback(async () => {
     // P2P 模式不需要服务器房间列表，也不应因 API 不可用而阻塞入房
@@ -225,6 +285,9 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
       return
     }
     if (mode === 'p2p') {
+      // P2P 分支不做异步房间检查，必须在所有提前 return 前结束 checking；
+      // 否则从「重新输入口令」以 invite 进入时 checking 初值为 true，口令输入框会一直禁用。
+      setChecking(false)
       // P2P 没有服务端房间记录：口令是否已设置只能依赖邀请参数或本机记忆
       const protectedP2p = invite?.requiresPassword || wasRoomProtected(normalized)
       if (rejected) {
@@ -393,6 +456,22 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
         )}
       </section>
 
+      <section className="lobby-card">
+        <h2>协作模式</h2>
+        <ModeSwitch
+          mode={mode}
+          peerCount={0}
+          onChange={onModeChange}
+          serverDisabled={serverDisabled}
+          serverDisabledReason={serverDisabledReason}
+        />
+        <p className="lobby-hint">
+          {mode === 'p2p'
+            ? 'P2P 直连：设备之间直接连接，只依赖信令；适合小规模房间。'
+            : '服务器模式：由服务端中转与持久化，适合较大规模；需要服务端在线。'}
+        </p>
+      </section>
+
       <BackendPanel backend={resolveBackend()} />
 
       <section className="lobby-card">
@@ -453,9 +532,9 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
 
       <section className="lobby-card">
         <header className="panel-header">
-          <h2>活跃房间</h2>
+          <h2>房间列表</h2>
           {mode !== 'p2p' && (
-            <button type="button" className="btn-ghost" onClick={() => void refresh()}>
+            <button type="button" className="btn-ghost" onClick={() => { refreshOwnedCollects(); void refresh() }}>
               刷新
             </button>
           )}
@@ -464,12 +543,39 @@ export function Lobby({ userName, onNameChange, onEnterRoom, initialObserveOnly,
           <p className="lobby-hint">P2P 直连不使用房间列表，请直接新建或输入短码。</p>
         ) : loading ? (
           <p className="lobby-hint">正在加载…</p>
-        ) : rooms.length === 0 ? (
+        ) : ownedCollects.length === 0 && rooms.length === 0 ? (
           <p className="lobby-hint">
-            {serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无活跃房间，创建一个吧。'}
+            {serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无房间，创建一个吧。'}
           </p>
         ) : (
           <ul className="room-list">
+            {/* 本机创建的收集表：与房间同一列表，点一下直接进管理页 */}
+            {ownedCollects.map((item) => (
+              <li key={`collect:${item.id}`} className="room-row">
+                <button
+                  type="button"
+                  className="room-item"
+                  onClick={() => openOwnedCollect(item)}
+                  disabled={checking || creating}
+                  title="打开收集表管理页（创建者）"
+                >
+                  <span className="room-item-code">{item.id}</span>
+                  <span className="chip">收集表</span>
+                  <span className="room-item-title">{item.title}</span>
+                  <span className="room-item-users">本机创建 · 管理</span>
+                </button>
+                <button
+                  type="button"
+                  className="room-close"
+                  title="删除收集表（仅创建者可用，不可恢复）"
+                  aria-label={`删除收集表「${item.title}」`}
+                  disabled={deletingCollect === item.id}
+                  onClick={() => void handleDeleteCollect(item)}
+                >
+                  {deletingCollect === item.id ? '…' : '删除'}
+                </button>
+              </li>
+            ))}
             {rooms.map((r) => (
               <li key={r.code} className="room-row">
                 <button type="button" className="room-item" onClick={() => handleJoin(r.code)}

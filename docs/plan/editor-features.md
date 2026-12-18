@@ -149,7 +149,7 @@ StarterKit v3 默认注册 `Underline`（`options.underline !== false`），再�
 | **导出 HTML** | 直接取 `getHTML()`，含内联样式 | 2 小时 | C |
 | **打印 / 导出 PDF** | 打印样式表 + `window.print()` | 半天 | C |
 | **查找替换** | 长文档必需；协作场景有语义争议 | 已完成 | C |
-| 斜杠命令菜单 | 输入 `/` 弹出插入菜单 | 1 天 | C |
+| **斜杠命令菜单** | 输入 `/` 弹出插入菜单 | 已完成 | C |
 | 文档模板 | 空白 / 会议纪要 / 待办清单 | 半天 | C |
 
 **建议优先**：大纲 + 导出 Markdown。两者均已完成。
@@ -212,6 +212,30 @@ orderedList/bulletList/listItem/taskList/taskItem`）、标题层级 ≤ 3、任
 
 **顺带发现**：大厅页没有模式开关（`ModeSwitch` 只在编辑页头部），P2P 建房只能靠
 `?mode=p2p` 链接或邀请参数进入。属既有交互缺口，未在本次改动范围内。
+
+### 斜杠命令菜单（2026-12-18 已完成）
+
+实现全在 C 线：纯函数 `ui/slashMenu.ts`（触发检测、菜单项与过滤、键盘下标流转、视口定位）
+与 `ui/SlashMenu.tsx`（portal 浮层，挂在 `EditorPane`），复用现有 TipTap 扩展，未加新依赖。
+
+**交互**：
+- 仅在可编辑状态、**文本块块首**（允许前导空白）输入 `/token` 时弹出，光标必须处于 `/` 与 token 末尾之间；
+  代码块不触发；正文里的 `/`（URL、日期、句中）不触发；删除 `/`、移出触发范围或选区非空即关闭。
+- 菜单项：标题 1 / 2 / 3、无序列表、有序列表、任务列表、引用、代码块、分隔线、表格（3×3，带表头）；
+  支持中文标签、英文 / 拼音别名过滤（不区分大小写、忽略空白），无匹配时显示「没有匹配的命令」。
+- 键盘：↑ / ↓ 循环选择，Enter 执行，Esc 关闭并取消（保留 `/...` 文本，同一触发在内容/选区变化前不再弹出）；
+  IME 组合输入（`isComposing` / keyCode 229）不触发也不执行；鼠标悬停选中、点击执行，mousedown 阻止抢焦点。
+- 菜单项按 `editor.view.coordsAtPos`（含容器兜底）以固定定位渲染，右侧/底部溢出时收进视口或翻到上方；
+  外部点击、编辑器 / 窗口失焦、滚动、缩放、选区离开触发范围时关闭；只读 / 观察者不弹出。
+- 执行口径：在同一条 TipTap chain 中先 `deleteRange` 删除 `/...` 再应用对应命令
+  （`setHeading` / `toggleBulletList` / `toggleOrderedList` / `toggleTaskList` / `toggleBlockquote` /
+  `toggleCodeBlock` / `setHorizontalRule` / `insertTable({ rows: 3, cols: 3, withHeaderRow: true })`），
+  产生单个正常的 ProseMirror / Yjs 事务，因此可撤销、可同步；执行前按当前状态重定位触发，避免并发编辑后位置过期。
+
+**验证**：`packages/client/test/slashMenu.test.ts` 8 条单测覆盖触发/查询/光标范围、
+文本块位置换算与代码块/hardBreak 排除、菜单项过滤、键盘下标循环与菜单定位；`npm run typecheck` 通过。
+另做过一次临时 Edge/Playwright 冒烟（块首触发、过滤与 Enter、上下键、Esc、外部点击、表格/分隔线、代码块与只读不触发），
+未加入仓库自动化测试。
 
 ### 查找替换的协作语义问题
 
@@ -372,7 +396,7 @@ Markdown 生成为同步字符串拼接，实测 9.7 KB 文档耗时 1 ms，未�
 | --- | --- | --- | --- |
 | **只读观察者入口** | 已实现大厅勾选和观察者邀请 | 已完成 | A + B + C |
 | **版本回放恢复** | 时间轴选帧后可覆盖式恢复到该版本 | 已完成 | A + C |
-| 跟随视角 | 点击头像，视口跟随某人滚动 | 1 天 | C |
+| **跟随视角** | 已实现：点击在线协作者，视口跟随其光标/选区 | 已完成 | C |
 | 行内评论 / 批注 | 完全没有 | 3-5 天 | A + C |
 | **文档内锚点链接** | 从大纲复制章节直达链接 | 已完成 | C |
 
@@ -406,7 +430,7 @@ Markdown 生成为同步字符串拼接，实测 9.7 KB 文档耗时 1 ms，未�
 - [x] 恢复后可 Ctrl+Z 撤回（自动化未覆盖，人工复验通过）
 - [x] 人工复验（2026-12-13）：时间轴选帧、覆盖恢复、多端同步、只读禁用均符合预期
 
-#### 规模化边界（2026-12-13 实测，暂不优化）
+#### 规模化边界（2026-12-13 实测；2026-12-18 已完成优化）
 
 `HistoryRecorder.frames()` 的成本是 **O(帧数 × 文档字数)**：每应用一条增量，
 就把整个文档序列化成 XML 字符串、再跑 4 道正则做纯文本化，并且**每帧保存一份
@@ -429,19 +453,49 @@ Markdown 生成为同步字符串拼接，实测 9.7 KB 文档耗时 1 ms，未�
 | 3 万字（约 100 KB） | 约 470 帧 |
 | 10 万字 | 约 140 帧 |
 
-**当前结论：课程项目的实际使用规模离拐点很远，无需优化。**
+**当时结论：课程项目的实际使用规模离拐点很远，无需优化。**
 人工双端实测（一侧开历史面板、另一侧手机打字）面板实时刷新、无卡顿；
 面板展开时编辑器为只读，本地不可能在回放中打字。
 
-另需知道的机制：远端每产生一条 update 都会让面板重算一次（`HistoryPanel` 的
+优化前机制：远端每产生一条 update 都会让面板重算一次（`HistoryPanel` 的
 effect 依赖 `historySize`）。当前规模下成本可忽略，但它是上述成本模型的一部分。
 帧数达到 `maxEntries`（5000）后，最早的记录会被合并成基线，
 时间轴刻度会相应变短——回放能力不丢，只是粒度变粗。
 
-**将来真要优化时的方案**（合计约半天）：
-1. `frames()` 只返回 `seq / t / bytes / origin`，文本按需取（选中哪帧算哪帧）
-2. 时间轴超过 200 帧时均匀采样，拖动时按需 `replay`
-3. 面板不再跟随 `historySize` 重算，改为打开时算一次 + 手动刷新
+**2026-12-18 已完成规模化优化**（按下列方案落地）：
+1. `HistoryRecorder.frames()` 只返回 `seq / t / bytes / origin` 轻量元数据，不再逐帧序列化文本；
+   `frameAt(seq)` 只回放到选中帧并返回该帧文本/结构长度，保持 O(选中帧数 × 文档字数)。
+2. 时间轴超过 200 帧时由 `sampleHistoryFrames()` 在首尾之间均匀采样（保留第一帧与最新帧），
+   拖动滑块映射到采样帧，预览仍按需重建；上一步/下一步仍可逐帧移动。
+3. `HistoryPanel` 仅在打开面板或历史实例变化时读取元数据，不再依赖 `historySize` 自动重算；
+   回放期间可用「刷新」按钮手动重建时间轴。恢复逻辑不变（仍通过选中帧 `seq` 取 JSON 快照）。
+   共享层与客户端历史相关测试覆盖元数据、按需预览、采样与恢复。
+
+### 跟随视角（2026-12-18 已完成）
+
+**交互**：
+- 文档房间侧栏「在线协作者」中，点击任一协作者（对端列表项变为按钮，带 `aria-pressed` 与说明 title）
+  开启跟随；再次点击同一人、点击编辑器上方「退出跟随 (Esc)」、按 Esc 或本机点击/滚轮操作编辑区即退出；
+  跟随中该行显示「跟随中」标记，编辑器顶部显示「正在跟随 X 的视口」状态条。
+- 跟随只滚动本机 `.editor-scroll` 容器到对方光标/选区（不可见时居中，选中区间高于视口时对齐顶部），
+  **不改本机选区、不抢焦点、不产生文档更新或 awareness 写入**；编辑者与只读观察者都可使用。
+- 对端失焦后 TipTap v3 会把 awareness 的 `cursor` 置空，此时回退到 `lastSelection[根字段]` 继续跟随其最后位置；
+  对端离开房间或掉出在线列表后自动退出；历史快照回放期间不跟随。无当前选区或位置无法映射时静默跳过本次滚动。
+
+**实现**：
+- 纯逻辑 `ui/followView.ts`：`readPeerCursor`（校验并提取 `cursor`/`lastSelection`，避免原型链取值与畸形数据）、
+  `clampFollowPositions`（裁剪到 `[0, docSize-1]` 并归一化 `from/to`）、
+  `resolveFollowRange`（用 `@tiptap/y-tiptap` 的 `ySyncPluginKey` 与 `relativePositionToAbsolutePosition` 把远端 Yjs 相对位置
+  换算成本机 ProseMirror 位置，整段容错）。
+- `ui/DocWorkspace.tsx` 监听 `provider.awareness` 的 `change` 与编辑器 `transaction` 事件，复用查找定位的
+  `scrollRangeIntoView` 滚动（折叠光标按 1 格非空区间取坐标）；`ui/PresencePanel.tsx`、`ui/EditorPane.tsx` 与
+  `ui/styles.css` 提供入口与状态条；电子表格房间未传回调，行为不变。
+
+**验证**：`packages/client/test/followView.test.ts` 7 条单测覆盖聚焦优先、失焦回退 `lastSelection`、
+根字段/原型安全、畸形输入、`focused` 显式判定与非有限数字、位置裁剪与反向选区；客户端 `tsc` 通过。
+临时 Edge/Playwright 双端实测通过（30 段文档；甲定位末段后乙 `.editor-scroll` 的 `scrollTop` 从 0 跟随到 655，
+甲回到首段后乙滚回 0；点击编辑区或 Esc 退出并清除 `aria-pressed`，无页面异常）；`scripts/check-editor.ts` 已增加
+`checkFollow` 双端冒烟；`checkLinks` 的链接文字断言已改为克隆节点并剥离 `[class*=collaboration]` / `.ProseMirror-widget` / `.ProseMirror-separator` 后取 `textContent`，避免远端光标标签污染。`npm run test:editor` 已完整通过并复跑；`test:rooms` 仍是独立的本机浏览器回归脚本，未纳入 `npm test` 自动回归。
 
 ### 行内评论（成本最高的功能）
 

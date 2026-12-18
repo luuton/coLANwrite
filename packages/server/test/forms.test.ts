@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,6 +10,7 @@ import {
 import {
   CollectLimitError, CollectNotFoundError, CollectPersistenceError, CollectService, CollectValidationError,
 } from '../src/forms.ts'
+import { formsWalPathFor } from '../src/forms-store.ts'
 
 const INPUT = {
   title: '报名表',
@@ -46,7 +47,11 @@ test('创建收集表：校验失败给出明确错误，成功分配短码、c1
 
   // 填写者只拿到最小表头；旧版无凭证记录不暴露
   const publicForm = service.publicForm(form.id.toLowerCase())!
-  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'id', 'title'])
+  assert.deepEqual(Object.keys(publicForm).sort(), ['columns', 'deadlineAt', 'id', 'status', 'title'])
+  assert.equal(publicForm.status, 'open')
+  assert.equal(publicForm.deadlineAt, null)
+  assert.equal(form.status, 'open')
+  assert.equal(form.deadlineAt, null)
   assert.equal('shardCount' in publicForm, false)
   assert.equal(service.publicForm('ZZZZZZ'), null)
 
@@ -174,6 +179,9 @@ test('收集表索引持久化：v2 恢复、旧版 v1 隔离、损坏文件不�
   const service = new CollectService({ file, now: () => 4000 })
   const form = service.create(INPUT, OWNER_HASH)
   service.allocateNextShard(form.id, 0)
+  assert.equal(existsSync(file), true)
+  // 分片变更先追加在 WAL；关闭压实后快照包含最新 shardCount
+  service.close()
   const disk = JSON.parse(readFileSync(file, 'utf8')) as { version: number; forms: Array<{ shardCount: number; ownerHash: string }> }
   assert.equal(disk.version, 2)
   assert.equal(disk.forms[0]!.shardCount, 2)
@@ -185,6 +193,8 @@ test('收集表索引持久化：v2 恢复、旧版 v1 隔离、损坏文件不�
   assert.equal(restored.title, '报名表')
   assert.equal(restored.shardCount, 2)
   assert.deepEqual(restored.columns.map((c) => c.id), ['c1', 'c2', 'c3', 'c4'])
+  assert.equal(restored.status, 'open')
+  assert.equal(restored.deadlineAt, null)
   assert.equal(await restarted.verifyOwner(form.id, OWNER_TOKEN), true)
   assert.equal(restarted.hasDocument(collectShardDocName(form.id, 1)), true)
   assert.equal(restarted.hasDocument(collectShardDocName(form.id, 2)), false)
@@ -192,12 +202,14 @@ test('收集表索引持久化：v2 恢复、旧版 v1 隔离、损坏文件不�
   const backup = join(dir, 'forms.backup.json')
   renameSync(file, backup)
   mkdirSync(file)
+  mkdirSync(formsWalPathFor(file))
   assert.throws(() => restarted.create({ ...INPUT, title: '无法落盘' }, OWNER_HASH), CollectPersistenceError)
   const backupDisk = JSON.parse(readFileSync(backup, 'utf8')) as { forms: unknown[] }
   assert.equal(backupDisk.forms.length, 1, '创建失败不能留下新记录')
   assert.throws(() => restarted.allocateNextShard(form.id, 1), CollectPersistenceError)
   assert.equal(restarted.get(form.id)!.shardCount, 2)
   assert.equal(restarted.hasDocument(collectShardDocName(form.id, 2)), false)
+  rmSync(formsWalPathFor(file), { recursive: true, force: true })
   rmSync(file, { recursive: true, force: true })
   renameSync(backup, file)
 
@@ -212,6 +224,8 @@ test('收集表索引持久化：v2 恢复、旧版 v1 隔离、损坏文件不�
   }))
   const legacy = new CollectService({ file: legacyFile })
   assert.equal(legacy.get('ABC234')!.title, '旧表')
+  assert.equal(legacy.get('ABC234')!.status, 'open')
+  assert.equal(legacy.get('ABC234')!.deadlineAt, null)
   assert.equal(legacy.publicForm('ABC234'), null)
   assert.equal(await legacy.verifyOwner('ABC234', OWNER_TOKEN), false)
   assert.equal(legacy.hasDocument('collect-ABC234-shard-0'), false)
@@ -223,6 +237,35 @@ test('收集表索引持久化：v2 恢复、旧版 v1 隔离、损坏文件不�
   const corrupt = readFileSync(file, 'utf8')
   assert.throws(() => new CollectService({ file }), CollectPersistenceError)
   assert.equal(readFileSync(file, 'utf8'), corrupt)
+})
+
+test('收集表索引校验和：新文件写入并校验，篡改拒绝，旧文件无校验和兼容', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'colanwrite-forms-checksum-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'forms.json')
+  const service = new CollectService({ file, now: () => 4000 })
+  const form = service.create(INPUT, OWNER_HASH)
+  const raw = readFileSync(file, 'utf8')
+  const disk = JSON.parse(raw) as { version: number; forms: Array<Record<string, unknown>>; checksum?: string }
+  assert.equal(disk.version, 2)
+  assert.match(disk.checksum ?? '', /^[0-9a-f]{64}$/)
+  assert.equal(raw.includes(OWNER_TOKEN), false)
+
+  const tampered = join(dir, 'tampered.json')
+  writeFileSync(tampered, JSON.stringify({ ...disk, forms: [{ ...disk.forms[0]!, title: '被篡改' }] }), 'utf8')
+  const tamperedBefore = readFileSync(tampered, 'utf8')
+  assert.throws(() => new CollectService({ file: tampered }), CollectPersistenceError)
+  assert.equal(readFileSync(tampered, 'utf8'), tamperedBefore, '校验失败不能覆盖原文件')
+
+  const wrongChecksum = join(dir, 'wrong-checksum.json')
+  writeFileSync(wrongChecksum, JSON.stringify({ ...disk, checksum: '0'.repeat(64) }), 'utf8')
+  assert.throws(() => new CollectService({ file: wrongChecksum }), CollectPersistenceError)
+
+  const legacy = join(dir, 'no-checksum.json')
+  const { checksum: _omit, ...legacyDisk } = disk
+  writeFileSync(legacy, JSON.stringify(legacyDisk), 'utf8')
+  const restarted = new CollectService({ file: legacy })
+  assert.equal(restarted.get(form.id)!.title, '报名表', '旧版无校验和 v2 文件可继续读取')
 })
 
 test('短码分配避开磁盘上已有 .ydoc，达到数量上限后明确报错', () => {

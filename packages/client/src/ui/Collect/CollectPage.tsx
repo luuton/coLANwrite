@@ -5,14 +5,23 @@ import {
 } from '@colanwrite/shared/collect'
 import {
   forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature,
+  type OwnedFeature,
 } from '@colanwrite/shared/ownedFeatures'
 import {
-  createForm, FormApiError, getForm, getPublicForm, type CollectFormCreateInput,
+  createForm, FormApiError, exportFormCsv, exportFormExcel, getForm, getFormSummary, getPublicForm,
+  type CollectFormCreateInput,
 } from '../../api/forms.ts'
 import { useUserName } from '../../hooks/useUserName.ts'
 import { clientLog } from '../../log.ts'
 import { BrandMark } from '../BrandMark.tsx'
+import { useDialog } from '../Dialog.tsx'
+import { downloadBlob } from '../export/download.ts'
+import {
+  exportOwnedFeaturesCsvZip, exportOwnedFeaturesZip, findLargeBulkExports,
+  type BulkExportFormat, type BulkExportProgress,
+} from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
+import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { CollectFillPage } from './CollectFillPage.tsx'
 import { CollectWorkspace } from './CollectWorkspace.tsx'
 import { FormBuilder } from './FormBuilder.tsx'
@@ -78,14 +87,53 @@ interface CollectLandingProps {
 }
 
 function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
+  const dialog = useDialog()
   const [joinCode, setJoinCode] = useState('')
   const [joinError, setJoinError] = useState<string | null>(null)
   const [owned, setOwned] = useState(() => loadOwnedFeatures('collect'))
+  const [ownedQuery, setOwnedQuery] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [exportPhase, setExportPhase] = useState<'checking' | 'exporting' | null>(null)
+  const [exportFormat, setExportFormat] = useState<BulkExportFormat | null>(null)
+  const [exportProgress, setExportProgress] = useState<BulkExportProgress | null>(null)
+  const [exportNotice, setExportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
+  const visibleOwned = trimmedOwnedQuery
+    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
+    : owned
+  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
+  const exportBusy = exportPhase !== null
+  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
+  const refreshOwned = (): void => {
+    const next = loadOwnedFeatures('collect')
+    setOwned(next)
+    setSelected((prev) => new Set([...prev].filter((id) => next.some((item) => item.id === id))))
+  }
+  const toggleSelected = (id: string): void => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+  const toggleAll = (): void => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (allSelected) {
+        for (const item of visibleOwned) next.delete(item.id)
+      } else {
+        for (const item of visibleOwned) next.add(item.id)
+      }
+      return next
+    })
+  }
 
   const handleJoin = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
+    if (exportBusy) return
     const code = normalizeShortCode(joinCode)
     if (!code) {
       setJoinError('请输入有效的 6 位收集表短码')
@@ -96,7 +144,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   }
 
   const handleCreate = async (input: CollectFormCreateInput): Promise<void> => {
-    if (creating) return
+    if (creating || exportBusy) return
     setCreating(true)
     setCreateError(null)
     try {
@@ -116,6 +164,101 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     }
   }
 
+  const exportForms = async (items: OwnedFeature[], format: BulkExportFormat): Promise<void> => {
+    if (exportBusy || items.length === 0) return
+    const single = items.length === 1 ? items[0]! : null
+    const csv = format === 'csv'
+    const ok = await dialog.confirm({
+      title: csv
+        ? (single ? `导出收集表「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个收集表的 CSV？`)
+        : (single ? `导出收集表「${single.title}」？` : `导出选中的 ${items.length} 个收集表？`),
+      description: csv
+        ? (single
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细：每条有效响应一行，不含统计汇总与选项统计工作表。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。')
+        : (single
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计）。'
+          : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .xlsx（包含填写数据、统计汇总与选项统计），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。'),
+      confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
+      cancelText: '取消',
+    })
+    if (!ok) return
+    setExportPhase('checking')
+    setExportFormat(format)
+    setExportNotice(null)
+    setExportProgress(null)
+    try {
+      if (csv) {
+        // 单资源导出对 ≥5000 行有效数据会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
+        const large = await findLargeBulkExports('collect', items, async (item) => {
+          const summary = await getFormSummary(item.id, item.token)
+          return summary.totalRows
+        }, setExportProgress)
+        if (large.length > 0) {
+          const largeText = large
+            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
+            .join('；')
+          const proceed = await dialog.confirm({
+            title: '导出较大的收集表？',
+            description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
+            confirmText: '继续导出',
+            cancelText: '取消',
+          })
+          if (!proceed) return
+        }
+      }
+      setExportPhase('exporting')
+      setExportProgress(null)
+      const result = csv
+        ? await exportOwnedFeaturesCsvZip(
+          'collect',
+          items,
+          (item) => exportFormCsv(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: formErrorMessage },
+        )
+        : await exportOwnedFeaturesZip(
+          'collect',
+          items,
+          (item) => exportFormExcel(item.id, item.token),
+          { onProgress: setExportProgress, errorMessage: formErrorMessage },
+        )
+      const failureText = result.failures
+        .map((item) => `「${item.title}」（${item.id}）：${item.message}`)
+        .join('；')
+      if (!result.blob) {
+        setExportNotice({
+          kind: 'error',
+          text: `导出失败：${failureText || '没有可导出的内容'}`,
+        })
+        return
+      }
+      downloadBlob(result.fileName, result.blob)
+      const size = result.blob.size < 1048576
+        ? `${(result.blob.size / 1024).toFixed(1)} KB`
+        : `${(result.blob.size / 1048576).toFixed(2)} MB`
+      const okText = csv
+        ? `${result.entries.length} 个收集表的 CSV 已打包为 ${result.fileName}（${size}）`
+        : `${result.entries.length} 个收集表已打包为 ${result.fileName}（${size}）`
+      const csvHint = csv ? '（每个条目为单表扁平 CSV 明细，不含统计汇总与选项统计工作表）' : ''
+      setExportNotice(result.failures.length > 0
+        ? { kind: 'error', text: `已导出 ${okText}${csvHint}；另有 ${result.failures.length} 个失败：${failureText}` }
+        : { kind: 'ok', text: `已导出 ${okText}${csvHint}。` })
+    } catch (err) {
+      setExportNotice({ kind: 'error', text: `导出失败：${formErrorMessage(err)}` })
+    } finally {
+      setExportPhase(null)
+      setExportFormat(null)
+      setExportProgress(null)
+    }
+  }
+
+  const bulkExportLabel = (format: BulkExportFormat, idle: string): string => {
+    if (exportFormat !== format || exportPhase === null) return idle
+    if (exportPhase === 'checking') return '正在检查导出规模…'
+    if (exportProgress) return `正在导出 ${exportProgress.index}/${exportProgress.total}…`
+    return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
+  }
+
   return (
     <div className="collect-page collect-landing">
       <header className="collect-page-head">
@@ -130,7 +273,8 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
       </header>
 
       <p className="collect-mode-note is-private">
-        管理权限只保存在当前浏览器；换浏览器或清除浏览器数据后将无法进入管理页面，但填写链接仍可正常使用。
+        管理权限只保存在当前浏览器，没有账号体系或后门找回；换浏览器或清除浏览器数据前，
+        请在原设备的收集表工作区生成一次性转移码，并在下方使用转移码导入。填写链接仍可正常使用。
       </p>
 
       <div className="collect-landing-grid">
@@ -145,28 +289,112 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
               maxLength={8}
               aria-label="收集表短码"
               autoComplete="off"
+              disabled={exportBusy}
             />
-            <button type="submit" className="btn btn-primary" disabled={!joinCode.trim()}>打开</button>
+            <button type="submit" className="btn btn-primary" disabled={!joinCode.trim() || exportBusy}>打开</button>
           </form>
           {joinError && <p className="field-error" role="alert">{joinError}</p>}
           <p className="collect-muted">
             在当前浏览器创建过该表时进入管理页面；否则显示填写表单。
           </p>
 
+          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
+          <OwnerTransferRedeemForm
+            idPrefix="collect-landing"
+            note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
+          />
+
           <div className="lobby-divider"><span>我创建的收集表</span></div>
           <div className="collect-list-head">
             <span>创建记录</span>
-            <button type="button" className="btn-ghost" onClick={() => setOwned(loadOwnedFeatures('collect'))}>
+            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={exportBusy}>
               刷新
             </button>
           </div>
+          {owned.length > 0 && (
+            <>
+              <div className="enroll-owned-toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    disabled={exportBusy || visibleOwned.length === 0}
+                    aria-label="全选当前列表中的收集表"
+                  />
+                  全选
+                </label>
+                <span className="enroll-owned-count">
+                  已选 {selectedVisible.length} / {visibleOwned.length}
+                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary enroll-owned-bulk-export"
+                  disabled={exportBusy || selectedVisible.length === 0}
+                  onClick={() => void exportForms(selectedVisible, 'xlsx')}
+                >
+                  {bulkExportLabel('xlsx', `导出所选 ZIP（${selectedVisible.length}）`)}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary enroll-owned-bulk-export"
+                  disabled={exportBusy || selectedVisible.length === 0}
+                  onClick={() => void exportForms(selectedVisible, 'csv')}
+                >
+                  {bulkExportLabel('csv', `导出所选 CSV ZIP（${selectedVisible.length}）`)}
+                </button>
+              </div>
+              {exportPhase === 'checking' && (
+                <p className="collect-muted" role="status">
+                  {exportProgress
+                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                    : '正在检查导出规模…'}
+                </p>
+              )}
+              {exportPhase === 'exporting' && exportProgress && (
+                <p className="collect-muted" role="status">
+                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                </p>
+              )}
+              <div className="collect-join-row enroll-owned-search">
+                <input
+                  className="input room-input"
+                  value={ownedQuery}
+                  onChange={(event) => setOwnedQuery(event.target.value)}
+                  placeholder="按短码或标题筛选我创建的收集表"
+                  aria-label="按短码或标题筛选我创建的收集表"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={exportBusy}
+                />
+                {ownedQuery.trim() && (
+                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={exportBusy}>清除</button>
+                )}
+              </div>
+            </>
+          )}
           {owned.length === 0 ? (
             <p className="collect-muted">当前浏览器还没有你创建的收集表；在右侧创建一个即可开始收集。</p>
+          ) : visibleOwned.length === 0 ? (
+            <p className="collect-muted">没有匹配的收集表。</p>
           ) : (
             <ul className="collect-form-list">
-              {owned.map((item) => (
-                <li key={item.id}>
-                  <button type="button" className="collect-form-item" onClick={() => onOpen(item.id)}>
+              {visibleOwned.map((item) => (
+                <li key={item.id} className="enroll-owned-row">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(item.id)}
+                    onChange={() => toggleSelected(item.id)}
+                    disabled={exportBusy}
+                    aria-label={`选择收集表「${item.title}」`}
+                  />
+                  <button
+                    type="button"
+                    className="collect-form-item"
+                    onClick={() => onOpen(item.id)}
+                    disabled={exportBusy}
+                  >
                     <span className="collect-form-item-title">{item.title}</span>
                     <span className="collect-form-item-meta">
                       短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · 创建者
@@ -175,6 +403,11 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
                 </li>
               ))}
             </ul>
+          )}
+          {exportNotice && (
+            <p className={`enroll-notice is-${exportNotice.kind}`} role={exportNotice.kind === 'error' ? 'alert' : 'status'}>
+              {exportNotice.text}
+            </p>
           )}
         </section>
 
@@ -298,6 +531,13 @@ export function CollectPage() {
   if (ownerForm && ownerToken) {
     return (
       <div className="collect-page collect-page-workspace">
+        <OwnerTransferGenerator
+          kind="collect"
+          id={ownerForm.id}
+          ownerToken={ownerToken}
+          compact
+          buttonLabel="生成转移码"
+        />
         <CollectWorkspace
           key={ownerForm.id}
           form={ownerForm}

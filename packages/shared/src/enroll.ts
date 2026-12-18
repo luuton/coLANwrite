@@ -80,12 +80,16 @@ export interface EnrollSystem {
   startAt: number | null
   /** 实际开始时间；手动开始为操作时间，定时开始为计划时间；从未开始则为 null */
   startedAt: number | null
+  /** 定时的自动结束时间（毫秒时间戳）；仅 pending/open 且已设置定时时非 null */
+  closeAt: number | null
   /** 结束时间；未结束时为 null */
   closedAt: number | null
   /** 创建者配置的学生标识正则（整串匹配，无需自己加 ^ $）；默认保持旧版学号规则 */
   studentIdPattern: string
   /** 学生端展示的格式提示；空串表示不展示自定义提示 */
   studentIdHint: string
+  /** 是否启用了允许名单；公开快照只暴露这个布尔值，不包含任何学号 */
+  allowlistEnabled: boolean
 }
 
 /** 学生端可见的课程信息：不含名单、不含任何他人学号 */
@@ -133,6 +137,8 @@ export interface EnrollAdminState {
   version: number
   updatedAt: number
   courses: EnrollCourseState[]
+  /** 本系统的允许名单（仅创建者管理接口返回，不随公开快照/广播发送） */
+  allowedStudentIds: string[]
 }
 
 export interface EnrollStatePush {
@@ -208,6 +214,8 @@ export const MAX_ENROLL_IDENTITY_TOKENS = 5000
 export const MAX_ENROLL_STUDENT_ID_LENGTH = 64
 export const MAX_STUDENT_ID_PATTERN_LENGTH = 120
 export const MAX_STUDENT_ID_HINT_LENGTH = 80
+/** 每个系统允许名单的最大条目数 */
+export const MAX_ENROLL_ALLOWLIST = 2000
 export const DEFAULT_STUDENT_ID_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$'
 
 /** 演示用默认课程；管理后台新建系统时可参考，服务端不再自动播种 */
@@ -236,49 +244,154 @@ export const STUDENT_ID_PATTERN_PRESETS: readonly StudentIdPatternPreset[] = [
   { id: 'email', label: '邮箱格式（最长 64 位）', pattern: '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$', example: 'student@example.edu' },
 ]
 
+/** 有界量词的重复次数上限（无上界写法如 a+、a*、a{2,} 允许） */
+const MAX_STUDENT_ID_REPEAT = 256
+
+const PATTERN_ERROR_BACKREFERENCE = '正则规则不能使用反向引用（例如 \\1、\\k<name>）'
+const PATTERN_ERROR_LOOKBEHIND = '正则规则不支持后行断言（例如 (?<=a)、(?<!a)）'
+const PATTERN_ERROR_UNICODE_PROPERTY = '正则规则不能使用 Unicode 属性转义（例如 \\p{L}、\\P{L}）'
+const PATTERN_ERROR_NESTED_QUANTIFIER = '正则规则包含嵌套量词（例如 (a+)+），可能导致性能问题，请简化写法'
+const PATTERN_ERROR_REPEATED_ALTERNATION = '正则规则不能重复匹配含分支的分组（例如 (a|aa)+），可能导致性能问题，请简化写法'
+const PATTERN_ERROR_CHAINED_QUANTIFIER = '正则规则包含连续的量词，请简化写法'
+const PATTERN_ERROR_REPEAT_LIMIT = `正则规则中的量词重复次数不能超过 ${MAX_STUDENT_ID_REPEAT}`
+const PATTERN_ERROR_REPEAT_RANGE = '正则规则中的量词范围无效（最小值不能大于最大值）'
+const PATTERN_ERROR_REPEAT_FORMAT = '正则规则中的量词范围格式不正确'
+
+type QuantifierParse =
+  | { kind: 'none' }
+  | { kind: 'quant'; end: number }
+  | { kind: 'error'; error: string }
+
+/** 解析位置 start 处的量词（* / + / ? / {m,n}）；未匹配时不把普通 { 当量词 */
+function parseQuantifier(pattern: string, start: number): QuantifierParse {
+  const ch = pattern[start]
+  if (ch === '*' || ch === '+' || ch === '?') {
+    let end = start + 1
+    // 惰性修饰符（*? / +? / ?? / {m,n}?）合法
+    if (pattern[end] === '?') end += 1
+    return { kind: 'quant', end }
+  }
+  if (ch !== '{') return { kind: 'none' }
+  const rest = pattern.slice(start)
+  const matched = /^\{(\d+)(?:,(\d*))?\}/.exec(rest)
+  if (!matched) {
+    // 以数字或逗号开头的残缺量词（如 a{5、a{,3}）按非法量词拒绝
+    if (/^\{[\d,]/.test(rest)) return { kind: 'error', error: PATTERN_ERROR_REPEAT_FORMAT }
+    return { kind: 'none' }
+  }
+  const min = Number(matched[1])
+  const hasComma = matched[2] !== undefined
+  const max = hasComma ? (matched[2] === '' ? Infinity : Number(matched[2])) : min
+  if (!Number.isSafeInteger(min) || min > MAX_STUDENT_ID_REPEAT) {
+    return { kind: 'error', error: PATTERN_ERROR_REPEAT_LIMIT }
+  }
+  if (max !== Infinity) {
+    if (!Number.isSafeInteger(max) || max > MAX_STUDENT_ID_REPEAT) {
+      return { kind: 'error', error: PATTERN_ERROR_REPEAT_LIMIT }
+    }
+    if (max < min) return { kind: 'error', error: PATTERN_ERROR_REPEAT_RANGE }
+  }
+  let end = start + matched[0].length
+  if (pattern[end] === '?') end += 1
+  return { kind: 'quant', end }
+}
+
+/** 校验转义序列（位置 index 指向反斜杠）；返回中文错误或 null */
+function validatePatternEscape(pattern: string, index: number): string | null {
+  const next = pattern[index + 1]
+  if (next === undefined) return null // 末尾裸反斜杠由 RegExp 编译报语法错误
+  if (next === 'k') return PATTERN_ERROR_BACKREFERENCE
+  if (next === 'p' || next === 'P') return PATTERN_ERROR_UNICODE_PROPERTY
+  if (next >= '1' && next <= '9') return PATTERN_ERROR_BACKREFERENCE
+  return null
+}
+
 /**
- * 是否包含可能导致灾难性回溯的嵌套量词（如 (a+)+、(\w*)*），
- * 或对含分支的组重复匹配（如 (a|aa)+）。正则输入最多 64 字符，
- * 这里再做一层保守拒绝，避免单个异常正则卡住事件循环。
+ * 保守的安全正则结构校验：拒绝可能导致灾难性回溯或行为异常的写法，
+ * 包括反向引用、后行断言、Unicode 属性转义、含量词/分支的重复分组、
+ * 连续量词以及过大或范围无效的有界量词。安全预设（含邮箱与 ^(?:ab)+$）均可通过。
  */
-function hasNestedQuantifier(pattern: string): boolean {
+function validateSafeRegexStructure(pattern: string): string | null {
   interface Frame { hasQuantifier: boolean; hasAlternation: boolean }
   const stack: Frame[] = [{ hasQuantifier: false, hasAlternation: false }]
   const top = (): Frame => stack[stack.length - 1]!
-  const isQuantifierStart = (ch: string): boolean => ch === '*' || ch === '+' || ch === '?' || ch === '{'
+
+  // 检查位置 index 是否紧跟了另一个量词（惰性 ? 已在 parseQuantifier 内消费）
+  const checkChainedQuantifier = (index: number): string | null => {
+    if (index >= pattern.length) return null
+    const ch = pattern[index]
+    if (ch !== '*' && ch !== '+' && ch !== '?' && ch !== '{') return null
+    const parsed = parseQuantifier(pattern, index)
+    if (parsed.kind === 'error') return parsed.error
+    if (parsed.kind === 'quant') return PATTERN_ERROR_CHAINED_QUANTIFIER
+    return null
+  }
+
   let i = 0
+  /** 消费简单原子之后的量词并标记当前分组含量词；返回错误或 null */
+  const consumeQuantifierAfterSimpleAtom = (): string | null => {
+    if (i >= pattern.length) return null
+    const ch = pattern[i]
+    if (ch !== '*' && ch !== '+' && ch !== '?' && ch !== '{') return null
+    const parsed = parseQuantifier(pattern, i)
+    if (parsed.kind === 'error') return parsed.error
+    if (parsed.kind === 'none') return null
+    top().hasQuantifier = true
+    const chained = checkChainedQuantifier(parsed.end)
+    if (chained) return chained
+    i = parsed.end
+    return null
+  }
+
   while (i < pattern.length) {
     const ch = pattern[i]!
-    if (ch === '\\') { i += 2; continue }
+    if (ch === '\\') {
+      const escapeError = validatePatternEscape(pattern, i)
+      if (escapeError) return escapeError
+      i += pattern[i + 1] === undefined ? 1 : 2
+      const quantifierError = consumeQuantifierAfterSimpleAtom()
+      if (quantifierError) return quantifierError
+      continue
+    }
     if (ch === '[') {
-      i += 1
-      if (pattern[i] === '^') i += 1
-      if (pattern[i] === ']') i += 1
-      while (i < pattern.length) {
-        const c = pattern[i]!
-        if (c === '\\') { i += 2; continue }
-        i += 1
+      let j = i + 1
+      while (j < pattern.length) {
+        const c = pattern[j]!
+        if (c === '\\') {
+          const escapeError = validatePatternEscape(pattern, j)
+          if (escapeError) return escapeError
+          j += pattern[j + 1] === undefined ? 1 : 2
+          continue
+        }
+        j += 1
         if (c === ']') break
       }
+      i = j
+      const quantifierError = consumeQuantifierAfterSimpleAtom()
+      if (quantifierError) return quantifierError
       continue
     }
     if (ch === '(') {
-      stack.push({ hasQuantifier: false, hasAlternation: false })
-      i += 1
-      // 跳过非捕获/环视/命名分组的 (?...) 前缀，避免把前缀里的 ? 当成量词
-      if (pattern[i] === '?') {
-        i += 1
-        if (pattern[i] === '<') {
-          i += 1
-          if (pattern[i] === '=' || pattern[i] === '!') i += 1
-          else {
-            while (i < pattern.length && pattern[i] !== '>') i += 1
-            if (i < pattern.length) i += 1
-          }
-        } else if (pattern[i] === ':' || pattern[i] === '=' || pattern[i] === '!') {
-          i += 1
+      let j = i + 1
+      if (pattern[j] === '?') {
+        j += 1
+        const next = pattern[j]
+        if (next === '<') {
+          const after = pattern[j + 1]
+          if (after === '=' || after === '!') return PATTERN_ERROR_LOOKBEHIND
+          // 命名捕获组 (?<name>...)：跳过组名直到 >
+          j += 1
+          while (j < pattern.length && pattern[j] !== '>') j += 1
+          if (j < pattern.length) j += 1
+        } else if (next === ':' || next === '=' || next === '!') {
+          j += 1
+        } else {
+          // 未识别的组前缀交由 RegExp 编译报语法错误
+          j = i + 2
         }
       }
+      stack.push({ hasQuantifier: false, hasAlternation: false })
+      i = j
       continue
     }
     if (ch === '|') {
@@ -287,21 +400,36 @@ function hasNestedQuantifier(pattern: string): boolean {
       continue
     }
     if (ch === ')') {
-      const frame = stack.pop() ?? { hasQuantifier: false, hasAlternation: false }
-      const next = pattern[i + 1] ?? ''
-      const repeated = next !== '' && isQuantifierStart(next)
-      if (repeated && (frame.hasQuantifier || frame.hasAlternation)) return true
-      if (repeated) top().hasQuantifier = true
+      const frame = stack.length > 1
+        ? stack.pop()!
+        : { hasQuantifier: false, hasAlternation: false }
+      const parsed = parseQuantifier(pattern, i + 1)
+      if (parsed.kind === 'error') return parsed.error
+      if (parsed.kind === 'quant') {
+        if (frame.hasQuantifier) return PATTERN_ERROR_NESTED_QUANTIFIER
+        if (frame.hasAlternation) return PATTERN_ERROR_REPEATED_ALTERNATION
+        top().hasQuantifier = true
+        const chained = checkChainedQuantifier(parsed.end)
+        if (chained) return chained
+        i = parsed.end
+      } else {
+        if (frame.hasQuantifier) top().hasQuantifier = true
+        if (frame.hasAlternation) top().hasAlternation = true
+        i += 1
+      }
+      continue
+    }
+    if (ch === '*' || ch === '+' || ch === '?') {
+      // 没有前置原子的裸量词属于语法错误，交给 RegExp 编译校验
       i += 1
       continue
     }
-    if (isQuantifierStart(ch)) {
-      // '{' 不是量词时可能只是普通字符，这里保守地当作量词处理；合法正则里少见裸 '{'
-      top().hasQuantifier = true
-    }
+    // 普通字符 / 锚点 / 点号等单字符原子
     i += 1
+    const quantifierError = consumeQuantifierAfterSimpleAtom()
+    if (quantifierError) return quantifierError
   }
-  return false
+  return null
 }
 
 export type StudentIdPatternValidation = { ok: true; value: string } | { ok: false; error: string }
@@ -317,8 +445,9 @@ export function validateStudentIdPattern(input: unknown): StudentIdPatternValida
   if (/[\r\n\u0000-\u001F\u007F]/.test(pattern)) {
     return { ok: false, error: '正则规则不能包含换行或控制字符' }
   }
-  if (hasNestedQuantifier(pattern)) {
-    return { ok: false, error: '正则规则包含嵌套或重复量词（例如 (a+)+），可能导致性能问题，请简化写法' }
+  const structureError = validateSafeRegexStructure(pattern)
+  if (structureError) {
+    return { ok: false, error: structureError }
   }
   try {
     // 统一按整串匹配：创建者无需自己补 ^ 与 $；已带锚点也兼容
@@ -410,9 +539,19 @@ export function isValidCapacity(input: unknown): input is number {
   return typeof input === 'number' && Number.isInteger(input) && input >= 1 && input <= MAX_COURSE_CAPACITY
 }
 
+/** 定时开始/结束时间：正的毫秒时间戳整数 */
+function isValidEnrollScheduleTime(input: unknown): input is number {
+  return typeof input === 'number' && Number.isFinite(input) && Number.isInteger(input) && input > 0
+}
+
 /** 定时开始时间：正的毫秒时间戳整数 */
 export function isValidEnrollStartAt(input: unknown): input is number {
-  return typeof input === 'number' && Number.isFinite(input) && Number.isInteger(input) && input > 0
+  return isValidEnrollScheduleTime(input)
+}
+
+/** 定时结束时间：正的毫秒时间戳整数 */
+export function isValidEnrollCloseAt(input: unknown): input is number {
+  return isValidEnrollScheduleTime(input)
 }
 
 export function enrollPhaseText(phase: EnrollPhase): string {

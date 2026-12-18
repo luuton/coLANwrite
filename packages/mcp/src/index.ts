@@ -35,7 +35,7 @@ rl.on('line', (line) => {
       return
     }
     try {
-      const response = await handleMcpMessage(message, config)
+      const response = await handleMcpMessage(message, config, { emit: writeMessage })
       if (response) writeMessage(response)
     } catch (error) {
       console.error(`[colanwrite-mcp] 内部错误：${error instanceof Error ? error.stack ?? error.message : String(error)}`)

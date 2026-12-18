@@ -7,17 +7,21 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createCollaboration } from './collab-factory.ts'
 import { createSignalingServer, isSignalingRequest } from './signaling.ts'
 import { handleApi } from './http-api.ts'
+import { createFeatureApiContext, type FeatureApiContext } from './feature-api.ts'
 import { EnrollService, type EnrollIdentityVerifier } from './enroll.ts'
 import { createEnrollEvents, isEnrollRequest } from './enroll-ws.ts'
 import { CollectService } from './forms.ts'
-import { readCollectRows } from './collect-rows.ts'
+import { readCollectRowsSnapshot } from './collect-rows.ts'
+import { AuditStore } from './audit-store.ts'
 import { DATA_DIR } from './data-dir.ts'
 import { CERT_DIR, ensureTlsMaterial, loadTls, localIPv4, localIPv4Entries } from './tls.ts'
 import { registry } from './room.ts'
 import { RoomPersistenceError } from './room-store.ts'
 import { printAdminTokenOnce } from './adminAuth.ts'
+import { isAdminNetworkAllowed } from './adminGuard.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
+import { wsCompressionEnabled } from './wsCompression.ts'
 
 const log = logger.child('http')
 
@@ -58,8 +62,20 @@ export interface StackOptions {
   enrollFile?: string | null
   /** 收集表索引持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/forms.json */
   formsFile?: string | null
+  /** 操作审计持久化文件；传 null 仅内存（测试用），省略使用 DATA_DIR/audit.jsonl */
+  auditFile?: string | null
+  /** 审计内存保留最近条数（默认 2000，上限 10000） */
+  auditMaxEntries?: number
+  /** 审计文件压实字节阈值（默认 2 MiB） */
+  auditMaxFileBytes?: number
+  /** 审计文件追加达到该条数后压实（默认 maxEntries * 2） */
+  auditCompactAfterEntries?: number
   /** 预留的身份识别实现；省略时使用本机占位实现（仅校验学号格式） */
   enrollIdentityVerifier?: EnrollIdentityVerifier
+  /** 可选注入应用层限流/冷却/导出互斥/转移码存储（测试或嵌入部署用） */
+  featureContext?: FeatureApiContext
+  /** WebSocket 压缩开关；省略时读取 WS_COMPRESSION（默认开启） */
+  wsCompression?: boolean
 }
 
 const RESERVED = ['/collab', '/signaling', '/api/']
@@ -148,6 +164,7 @@ export async function startStack(opts: StackOptions = {}) {
   const wantSignaling = opts.signaling ?? true
   const wantApi = opts.api ?? true
   const staticDir = opts.staticDir === undefined ? null : opts.staticDir
+  const wsCompression = opts.wsCompression ?? wsCompressionEnabled()
   const mode = wantCollab
     ? (staticDir ? 'full' : 'backend')
     : (wantSignaling ? (staticDir ? 'p2p' : 'signaling') : 'api')
@@ -169,6 +186,7 @@ export async function startStack(opts: StackOptions = {}) {
       export: ['md', 'html', 'pdf'],
       enroll: wantApi,
       forms: wantApi,
+      websocketCompression: wsCompression,
     },
     endpoints: {
       info: '/api/info',
@@ -202,14 +220,38 @@ export async function startStack(opts: StackOptions = {}) {
       })
     : null
   enrollRef = enroll
+  const enrollIdentity = enroll?.identityInfo()
+  if (enrollIdentity?.provisional) {
+    log.warn('enroll-identity-provisional', {
+      provider: enrollIdentity.provider,
+      hint: '当前仅校验学号格式，生产环境请接入真实身份认证或设置 COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1 明确启用演示模式',
+    })
+  }
+  const collectMaxRowsEnv = Number(process.env['COLLECT_MAX_TOTAL_ROWS'])
+  const collectMaxTotalRows = Number.isFinite(collectMaxRowsEnv) && collectMaxRowsEnv > 0
+    ? Math.floor(collectMaxRowsEnv)
+    : undefined
   const forms = wantApi
     ? new CollectService({
         file: opts.formsFile !== undefined ? opts.formsFile : join(DATA_DIR, 'forms.json'),
+        ...(collectMaxTotalRows !== undefined ? { maxTotalRows: collectMaxTotalRows } : {}),
         documentExists: (docName) => existsSync(join(DATA_DIR, `${encodeURIComponent(docName)}.ydoc`)),
         codeTaken: (code) => registry.get(code) !== undefined || enrollRef?.hasCode(code) === true,
       })
     : null
   formsRef = forms
+
+  // 操作审计：仅内存/NDJSON 持久化，失败绝不影响业务；启动时容错加载已有记录
+  const auditStore = wantApi
+    ? new AuditStore({
+        file: opts.auditFile !== undefined ? opts.auditFile : join(DATA_DIR, 'audit.jsonl'),
+        ...(opts.auditMaxEntries !== undefined ? { maxEntries: opts.auditMaxEntries } : {}),
+        ...(opts.auditMaxFileBytes !== undefined ? { maxFileBytes: opts.auditMaxFileBytes } : {}),
+        ...(opts.auditCompactAfterEntries !== undefined
+          ? { compactAfterEntries: opts.auditCompactAfterEntries }
+          : {}),
+      })
+    : null
 
   const collab = wantCollab
     ? await createCollaboration({
@@ -239,18 +281,25 @@ export async function startStack(opts: StackOptions = {}) {
         // 公网部署时阻止匿名建房：只有 POST /api/rooms 创建过的房间才能连入，
         // 避免攻击者用随机短码堆积空文档。局域网模式可用 ALLOW_ANON_ROOM=1 放开。
         allowUnknownRoom: process.env['ALLOW_ANON_ROOM'] === '1',
+        compression: wsCompression,
       })
     : null
   if (forms) {
-    // 汇总/分片行数：活跃文档读内存，未连接分片回退磁盘 .ydoc
-    forms.setRowSource((docName) => readCollectRows(docName, collab?.activeDocument(docName)))
+    // 汇总/分片行数：活跃文档读内存，未连接分片回退磁盘 .ydoc；快照附带版本号供服务按片缓存
+    forms.setRowSourceSnapshot((docName) => readCollectRowsSnapshot(docName, collab?.activeDocument(docName)))
     if (collab) {
       // 填写者 HTTP 提交由服务端 DirectConnection 写入分片文档
       forms.setRowWriter((docName, row) => collab.appendCollectRow(docName, row))
+      // 创建者单条记录修改/删除
+      forms.setRowMutator((docName, rowId, op) => collab.mutateCollectRow(docName, rowId, op))
     }
   }
-  const signaling = wantSignaling ? createSignalingServer() : null
-  const enrollEvents = enroll ? createEnrollEvents(enroll) : null
+  const featureContext = opts.featureContext ?? createFeatureApiContext()
+  if (collab) featureContext.compactRows = (documentName) => collab.compactCollectRows(documentName)
+  if (collab) featureContext.dropDocument = (documentName) => collab.dropDocument(documentName)
+  featureContext.auditStore = auditStore
+  const signaling = wantSignaling ? createSignalingServer({ compression: wsCompression }) : null
+  const enrollEvents = enroll ? createEnrollEvents(enroll, { compression: wsCompression }) : null
 
   const requestListener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     try {
@@ -271,6 +320,7 @@ export async function startStack(opts: StackOptions = {}) {
           enroll,
           forms,
           dropDocument: collab ? (documentName) => collab.dropDocument(documentName) : undefined,
+          featureContext,
         })) return
       } else if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'API disabled in signaling-only mode' })
@@ -292,6 +342,16 @@ export async function startStack(opts: StackOptions = {}) {
         res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' })
           .end('此路径需要 WebSocket 升级')
         return
+      }
+      // 管理页与应用管理接口只允许内网/回环来源（经反向代理时按 X-Forwarded-For 首段判断）；
+      // 需要公网访问管理页的部署必须显式设置 ADMIN_ALLOW_PUBLIC=1，并自行承担风险。
+      if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+        if (!isAdminNetworkAllowed(req)) {
+          log.warn('admin-page-denied', { ip: requestIp(req) })
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' })
+            .end('管理页面仅允许内网或回环地址访问')
+          return
+        }
       }
 
       if (staticDir) {
@@ -420,7 +480,10 @@ export async function startStack(opts: StackOptions = {}) {
     })
     server.listen(port, '0.0.0.0', () => resolve())
   })
-  log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling })
+  log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling, wsCompression })
+
+  // 监听起来后再订阅审计日志，避免监听失败时遗留监听器
+  let detachAudit: (() => void) | null = auditStore?.attach() ?? null
 
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
@@ -450,7 +513,11 @@ export async function startStack(opts: StackOptions = {}) {
     })
     signaling?.close()
     enrollEvents?.close()
+    detachAudit?.()
+    detachAudit = null
+    auditStore?.close()
     enroll?.close()
+    forms?.close()
     await Promise.all([stopped, collab?.destroy()])
     log.info('stopped', { port })
   }
@@ -462,6 +529,7 @@ export async function startStack(opts: StackOptions = {}) {
     signaling,
     enroll,
     forms,
+    audit: auditStore,
     enrollEvents,
     urls,
     wsUrls: {

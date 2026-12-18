@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 import { adminToken } from '../../server/src/adminAuth.ts'
 import { startStack } from '../../server/src/stack.ts'
 import { loadConfig, type McpConfig } from '../src/config.ts'
@@ -14,6 +15,39 @@ import { handleMcpMessage } from '../src/protocol.ts'
 import { listTools } from '../src/tools.ts'
 
 const mcpPackageVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+
+/** 读取 ZIP 条目文本，兼容 STORED（方法 0）、DEFLATE（方法 8）与流式 data descriptor */
+function readZipEntryTexts(buffer: Buffer): string {
+  // 流式导出的条目带 data descriptor（本地头大小为 0），因此从中央目录定位条目。
+  let eocd = -1
+  for (let index = buffer.length - 22; index >= Math.max(0, buffer.length - 65557); index--) {
+    if (buffer.readUInt32LE(index) === 0x06054b50) { eocd = index; break }
+  }
+  if (eocd < 0) return ''
+  const total = buffer.readUInt16LE(eocd + 10)
+  let offset = buffer.readUInt32LE(eocd + 16)
+  const texts: string[] = []
+  for (let count = 0; count < total; count++) {
+    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) break
+    const method = buffer.readUInt16LE(offset + 10)
+    const compSize = buffer.readUInt32LE(offset + 20)
+    const nameLen = buffer.readUInt16LE(offset + 28)
+    const extraLen = buffer.readUInt16LE(offset + 30)
+    const commentLen = buffer.readUInt16LE(offset + 32)
+    const localOffset = buffer.readUInt32LE(offset + 42)
+    offset += 46 + nameLen + extraLen + commentLen
+    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) continue
+    const localNameLen = buffer.readUInt16LE(localOffset + 26)
+    const localExtraLen = buffer.readUInt16LE(localOffset + 28)
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen
+    const dataEnd = dataStart + compSize
+    if (dataEnd > buffer.length) continue
+    const data = buffer.subarray(dataStart, dataEnd)
+    if (method === 0) texts.push(data.toString('utf8'))
+    else if (method === 8) texts.push(inflateRawSync(data).toString('utf8'))
+  }
+  return texts.join('\n')
+}
 
 test('MCP 配置加载：默认值、环境变量覆盖与错误提示', (t) => {
   const testAdminToken = ['admin', 'test'].join('-')
@@ -84,6 +118,8 @@ test('MCP JSON-RPC：初始化、通知、ping、工具清单与协议错误', a
   assert.equal(init.result.serverInfo.name, 'colanwrite-mcp')
   assert.equal(init.result.serverInfo.version, mcpPackageVersion, 'MCP 版本与 package.json 保持一致')
   assert.deepEqual(init.result.capabilities.tools, { listChanged: false })
+  assert.deepEqual(init.result.capabilities.resources, { subscribe: false, listChanged: false })
+  assert.deepEqual(init.result.capabilities.prompts, { listChanged: false })
   const fallbackInit = await handleMcpMessage({ jsonrpc: '2.0', id: 2, method: 'initialize' }, config) as any
   assert.equal(fallbackInit.result.protocolVersion, '2025-06-18')
   const unsupportedInit = await handleMcpMessage({
@@ -99,14 +135,17 @@ test('MCP JSON-RPC：初始化、通知、ping、工具清单与协议错误', a
   assert.deepEqual(names, listTools().map((tool) => tool.name))
   assert.equal(names.length >= 30, true)
   for (const expected of [
-    'server_info', 'join_resolve', 'admin_overview', 'room_create', 'collect_create', 'collect_export_excel',
-    'enroll_create', 'enroll_configure_student_id', 'enroll_enroll', 'enroll_export_excel',
+    'server_info', 'join_resolve', 'owned_resources', 'admin_overview', 'room_create', 'collect_create', 'collect_export_excel',
+    'enroll_create', 'enroll_schedule_close', 'enroll_configure_student_id', 'enroll_enroll', 'enroll_export_excel',
   ]) {
     assert.equal(names.includes(expected), true, `缺少工具 ${expected}`)
   }
+  const owned = listed.result.tools.find((tool: { name: string }) => tool.name === 'owned_resources')
+  assert.equal(owned.annotations.readOnlyHint, true)
+  assert.deepEqual(Object.keys(owned.inputSchema.properties).sort(), ['kind'])
   const exported = listed.result.tools.find((tool: { name: string }) => tool.name === 'collect_export_excel')
   assert.equal(exported.inputSchema.type, 'object')
-  assert.deepEqual(Object.keys(exported.inputSchema.properties).sort(), ['id', 'ownerToken', 'savePath'])
+  assert.deepEqual(Object.keys(exported.inputSchema.properties).sort(), ['format', 'id', 'includeSummary', 'ownerToken', 'savePath'])
   assert.deepEqual(exported.inputSchema.required, ['id'])
   for (const tool of listed.result.tools) {
     assert.equal(tool.inputSchema.type, 'object')
@@ -114,7 +153,9 @@ test('MCP JSON-RPC：初始化、通知、ping、工具清单与协议错误', a
     assert.equal(tool.description.length > 0, true)
   }
 
-  const unknown = await handleMcpMessage({ jsonrpc: '2.0', id: 5, method: 'resources/list' }, config) as any
+  const resourcesListed = await handleMcpMessage({ jsonrpc: '2.0', id: 5, method: 'resources/list' }, config) as any
+  assert.equal(resourcesListed.result.resources.length >= 4, true)
+  const unknown = await handleMcpMessage({ jsonrpc: '2.0', id: 51, method: 'no/such/method' }, config) as any
   assert.equal(unknown.error.code, -32601)
   const invalidRequest = await handleMcpMessage({ id: 6, method: 'ping' }, config) as any
   assert.equal(invalidRequest.error.code, -32600)
@@ -258,6 +299,7 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   assert.equal(shardsAfter.shards[1].index, 1)
 
   const exportDefault = await ok('collect_export_excel', { id: formId })
+  assert.deepEqual(Object.keys(exportDefault).sort(), ['bytes', 'filename', 'savedPath'], '默认导出结果保持向后兼容的三字段形状')
   assert.equal(exportDefault.savedPath, join(dir, 'exports', exportDefault.filename))
   assert.equal(exportDefault.filename.startsWith(`收集表-${formId}-`), true)
   assert.equal(exportDefault.filename.endsWith('.xlsx'), true)
@@ -265,7 +307,7 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   assert.equal(collectBytes.length, exportDefault.bytes)
   assert.deepEqual([...collectBytes.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04])
   assert.equal(collectBytes.length > 4000, true)
-  const collectArchive = collectBytes.toString('utf8')
+  const collectArchive = readZipEntryTexts(collectBytes)
   assert.equal(collectArchive.includes('填写数据'), true)
   assert.equal(collectArchive.includes('统计汇总'), true)
   assert.equal(collectArchive.includes('选项统计'), true)
@@ -285,6 +327,18 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   await isErrorWith('collect_export_excel', { id: formId, savePath: outsidePath }, /目标文件已存在/)
   assert.equal(readFileSync(outsidePath, 'utf8'), 'keep-me', '不允许覆盖导出目录之外已有的文件')
   await isErrorWith('collect_export_excel', { id: formId, ownerToken: '0'.repeat(64) }, /403/)
+  await isErrorWith('collect_export_excel', { id: formId, includeSummary: 'yes' }, /布尔值/)
+
+  const collectExportSummary = await ok('collect_export_excel', { id: formId, includeSummary: true })
+  assert.equal(collectExportSummary.summary.totalRows, 2)
+  assert.equal(collectExportSummary.summary.authors, 2)
+  assert.equal(collectExportSummary.summary.columnCount, 4)
+  assert.equal(collectExportSummary.summary.columns[0].filled, 2)
+  const collectSummaryText = JSON.stringify(collectExportSummary)
+  assert.equal(collectSummaryText.includes('张三'), false, '摘要不泄露填写人/内容')
+  assert.equal(collectSummaryText.includes('李四'), false)
+  assert.equal(collectSummaryText.includes('base64'), false)
+  assert.equal(readFileSync(collectExportSummary.savedPath).subarray(0, 2).toString('latin1').startsWith('PK'), true)
 
   // 选课系统：创建（默认未开始）、定时设置/取消、规则配置、开始、识别与选课
   const enrollCreated = await ok('enroll_create', {
@@ -308,6 +362,12 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   assert.equal(scheduled.system.startAt, scheduledAt)
   const unscheduled = await ok('enroll_schedule_start', { id: systemId, startAt: null })
   assert.equal(unscheduled.system.startAt, null)
+  const scheduledCloseAt = Date.now() + 120_000
+  const scheduledClose = await ok('enroll_schedule_close', { id: systemId, closeAt: scheduledCloseAt })
+  assert.equal(scheduledClose.system.closeAt, scheduledCloseAt)
+  const unscheduledClose = await ok('enroll_schedule_close', { id: systemId, closeAt: null })
+  assert.equal(unscheduledClose.system.closeAt, null)
+  await isErrorWith('enroll_schedule_close', { id: systemId, closeAt: 'soon' }, /closeAt/)
 
   await isErrorWith('enroll_configure_student_id', { id: systemId, pattern: '(a+)+' }, /400|嵌套/)
   const configured = await ok('enroll_configure_student_id', {
@@ -369,20 +429,62 @@ test('MCP 工具端到端：房间、收集表、选课规则、选课与 Excel 
   await isErrorWith('enroll_admin_get', { id: systemId, ownerToken: '0'.repeat(64) }, /403/)
 
   const enrollExport = await ok('enroll_export_excel', { id: systemId })
+  assert.deepEqual(Object.keys(enrollExport).sort(), ['bytes', 'filename', 'savedPath'])
   assert.equal(enrollExport.savedPath, join(dir, 'exports', enrollExport.filename))
   assert.equal(enrollExport.filename, `选课结果-${systemId}.xlsx`)
   const enrollBytes = readFileSync(enrollExport.savedPath)
   assert.equal(enrollBytes.length, enrollExport.bytes)
   assert.deepEqual([...enrollBytes.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04])
-  const enrollArchive = enrollBytes.toString('utf8')
+  const enrollArchive = readZipEntryTexts(enrollBytes)
   assert.equal(enrollArchive.includes('系统信息'), true)
   assert.equal(enrollArchive.includes('课程汇总'), true)
   assert.equal(enrollArchive.includes('选课名单'), true)
   assert.equal(enrollArchive.includes('202601'), true)
   assert.equal(enrollArchive.includes('课程一'), true)
 
+  const enrollExportSummary = await ok('enroll_export_excel', { id: systemId, includeSummary: true })
+  assert.equal(enrollExportSummary.summary.courseCount, 1)
+  assert.equal(enrollExportSummary.summary.enrolledCount, 1)
+  assert.equal(enrollExportSummary.summary.totalCapacity, 2)
+  assert.equal(enrollExportSummary.summary.courses[0].enrolled, 1)
+  assert.equal(enrollExportSummary.summary.courses[0].remaining, 1)
+  const enrollSummaryText = JSON.stringify(enrollExportSummary)
+  assert.equal(enrollSummaryText.includes('202601'), false, '摘要不泄露学生标识或名单')
+  assert.equal(enrollSummaryText.includes('roster'), false)
+  assert.equal(enrollSummaryText.includes('allowedStudentIds'), false)
+  assert.equal(enrollSummaryText.includes('base64'), false)
+
   const closed = await ok('enroll_close', { id: systemId })
   assert.equal(closed.system.phase, 'closed')
+
+  // 只读资源发现：仅凭已配置 ownerTokens 列出可管理资源，绝不返回令牌
+  const owned = await ok('owned_resources')
+  assert.equal(owned.count, 3)
+  const ownedByCode = new Map(owned.resources.map((item: { code: string }) => [item.code, item]))
+  const ownRoom = ownedByCode.get(room.code) as any
+  assert.equal(ownRoom.kind, 'room')
+  assert.equal(ownRoom.title, 'MCP 改名房间')
+  assert.equal(ownRoom.state, 'closed')
+  assert.equal(ownRoom.hasCredential, true)
+  assert.equal(ownRoom.available, true)
+  const ownCollect = ownedByCode.get(formId) as any
+  assert.equal(ownCollect.kind, 'collect')
+  assert.equal(ownCollect.title, 'MCP 收集表')
+  assert.equal(ownCollect.hasCredential, true)
+  assert.equal(ownCollect.available, true)
+  const ownEnroll = ownedByCode.get(systemId) as any
+  assert.equal(ownEnroll.kind, 'enroll')
+  assert.equal(ownEnroll.title, 'MCP 选课')
+  assert.equal(ownEnroll.state, 'closed')
+  assert.equal(ownEnroll.hasCredential, true)
+  const ownedText = JSON.stringify(owned)
+  for (const secret of [room.ownerToken, collectOwner, enrollOwner, config.adminToken!]) {
+    assert.equal(ownedText.includes(secret), false, 'owned_resources 不得包含任何令牌值')
+  }
+  const ownedCollectOnly = await ok('owned_resources', { kind: 'collect' })
+  assert.equal(ownedCollectOnly.count, 1)
+  assert.equal(ownedCollectOnly.resources[0].code, formId)
+  await isErrorWith('owned_resources', { kind: 'xlsx' }, /kind 必须是/)
 
   // 管理端：总览、缺少令牌报错、清理房间/收集表/选课系统
   const overview = await ok('admin_overview')

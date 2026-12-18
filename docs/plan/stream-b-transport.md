@@ -130,13 +130,13 @@ interface RoomSummary {
 ## 5. 待办
 
 - [x] 排查 Windows 偶发 `EPERM`。2026-12-13 使用独立进程持有目标文件，复现 `rename` 权限错误。增加仅限 Windows 替换步骤的有限重试，短锁释放后同次保存可恢复，持续失败仍回滚。历史故障的具体占用进程未能追溯。
-- [ ] 后续若频繁出现替换失败，记录服务端错误码及发生时间，再结合 Windows 文件句柄工具定位具体占用者。保留单进程独占数据目录的限制。
+- [x] 后续若频繁出现替换失败，记录服务端错误码及发生时间，再结合 Windows 文件句柄工具定位具体占用者。保留单进程独占数据目录的限制。（2026-12-18：错误日志统一补充 `code`/`syscall`，收集表与选课持久化失败记录结构化事件。）
 
 - [x] **UDP 通告的客户端接收**：`npm run discover` 被动接收通告，启动终端打印大厅二维码
-- [ ] 同一局域网两台设备验证通告、扫码、短码兜底和 P2P 退场
-- [ ] **多实例部署**：目前仅支持单进程独占房间登记与文档目录
+- [x] 同一局域网两台设备验证通告、扫码、短码兜底和 P2P 退场（2026-12-18 用户真机复测通过：UDP 通告/扫码进房、短码手输兜底、P2P 等「已同步」后关服务继续协同、只读观察者，五项均正常）
+- [x] **多实例部署约束**：当前仅支持单进程独占房间登记、文档目录与全部内存状态；已在部署/运维文档明确单实例约束，不提供多实例共享状态方案（2026-12-18）
 - [x] **服务能力声明（F16）**：`GET /api/info` 与 `/api/health` 在所有模式可用；UDP 通告扩展仍待做
-- [ ] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）
+- [x] HTTP/2 或 WebSocket 压缩（大文档时节省带宽）：三个 WebSocket 端点（`/collab`、`/signaling`、`/enroll-ws`）启用 per-message-deflate（RFC 7692），默认开启、`WS_COMPRESSION=0` 可关闭（2026-12-18）
 - [x] 优雅退出（等待 `onStoreDocument` 落盘，回收空闲连接）
 
 ### 服务能力声明（已实现）
@@ -265,3 +265,6 @@ curl -sk https://127.0.0.1:8443/api/rooms
 - 2026-12-17 · Claude · [契约变更] 选课生命周期与定时/手动开始关闭：`EnrollSystem` 增加 `phase/startAt/startedAt/closedAt`；`GET /public` 始终返回课程，未开始/已结束返回 `system.phase`；`POST /enroll|drop` 新增业务失败 `NOT_STARTED`/`CLOSED`；新增 `POST /api/enroll/systems/:id/{start,schedule,close}`（创建者 Bearer）。`EnrollService` 250ms 扫描到点自动开始并广播/持久化，重启恢复；`enroll.json` 保持 v2 兼容旧记录（缺字段按 `open`）。学生端未开始/结束禁用操作并展示阶段横幅，结束后显示个人选课结果；管理后台增加状态卡片、手动开始、定时保存/取消、关闭确认。新增生命周期服务/API/客户端单测共 5 条，全量 313 测试、typecheck、`build:client` 与无头 Edge 生命周期冒烟通过。
 
 - 2026-12-17 · Claude · [契约变更] 学生标识正则规则、XLSX 导出与本地 MCP：`EnrollSystem` 增加 `studentIdPattern/studentIdHint`（整串匹配、≤120/80 字符、旧数据默认回退、`setStudentIdRule` 仅在变化时持久化/广播），`identify` 与 verifier 返回学号校验规则、`drop` 不重验新规则以保留旧名单退课；新增 `POST /api/enroll/systems/:id/identity-config` 与 `GET .../export.xlsx`（选课/收集表）owner 鉴权，`shared/src/xlsx.ts` 零依赖 STORED ZIP+OOXML 生成器与 `server/src/excel-export.ts`；新增 `packages/mcp` 零依赖 stdio JSON-RPC 服务（`npm run mcp`，支持 CA、owner 映射、导出落盘）。新增规则/导出/MCP 测试，全量 326 测试、typecheck、`build:client` 通过；文档见 `docs/decisions.md` ADR-017、`docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md`。
+
+- 2026-12-18 · Claude · [契约变更] WebSocket 压缩：新增 `wsCompression.ts`，`/collab`（经 Hocuspocus `websocketOptions`/crossws 适配器）、`/signaling`、`/enroll-ws` 默认启用 per-message-deflate（阈值 1024 字节，双向无上下文接管，并发压缩上限 10），`WS_COMPRESSION=0|false|off|no|disabled` 或 `StackOptions.wsCompression` 可关闭；`/api/info` 的 `capabilities` 新增 `websocketCompression`。新增 4 条测试覆盖配置解析、信令/选课/协同握手协商、大负载压缩往返与关闭开关。 · feature
+- 2026-12-18 · wula-Jin · 真机复测通过（用户）：局域网同网段手机 + 电脑验证 1.1–1.5 五项（`npm run discover` 通告/大厅二维码、扫码进房、短码手输兜底、P2P 退场、只读观察者），全部正常；B 线「跨设备验证」进行中项清零，仅剩「多实例部署」未开始（名额与收集表为单实例权威的已知限制）。 · test

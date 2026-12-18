@@ -40,7 +40,7 @@ import { BackendPanel } from '../BackendPanel.tsx'
 import { TrafficPanel } from '../TrafficPanel.tsx'
 import { PwaPanel } from '../PwaPanel.tsx'
 import { REPO_URL } from '../SiteFooter.tsx'
-import { buildWorkbookXlsx, loadXlsxWorkbook } from './xlsxIo.ts'
+import { buildWorkbookXlsxAsync, loadXlsxWorkbook } from './xlsxIo.ts'
 
 const ROW_HEIGHT = 28
 const HEADER_HEIGHT = 28
@@ -126,6 +126,7 @@ export function SheetWorkspace({
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(360)
   const [importing, setImporting] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [ioNote, setIoNote] = useState<string | null>(null)
@@ -136,6 +137,7 @@ export function SheetWorkspace({
   const seededDocRef = useRef<Y.Doc | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const exportingRef = useRef(false)
 
   // 订阅文档更新（本地与远端都会触发）；只在 effect 里订阅，不在渲染期改文档
   useEffect(() => {
@@ -184,8 +186,8 @@ export function SheetWorkspace({
 
   const canEdit = editable && !!doc && !importing
   const canEditCells = canEdit && !!active
-  const canImport = canEdit && !loading
-  const canExport = !!doc && !loading && !importing
+  const canImport = canEdit && !loading && !exporting
+  const canExport = !!doc && !loading && !importing && !exporting
 
   // 首次进入空白电子表格时种一个默认工作表；已有工作表则不覆盖
   useEffect(() => {
@@ -572,17 +574,24 @@ export function SheetWorkspace({
     }
   }
 
-  const handleExport = (): void => {
+  const handleExport = async (): Promise<void> => {
     if (!doc) return
+    if (exportingRef.current) return
+    exportingRef.current = true
     clearIoStatus()
+    setExporting(true)
     try {
-      const bytes = buildWorkbookXlsx(doc)
-      const blob = new Blob([new Uint8Array(bytes)], { type: XLSX_MIME })
+      const bytes = await buildWorkbookXlsxAsync(doc)
+      // 压缩路径返回完整 Uint8Array；避免额外再复制一份字节
+      const blob = new Blob([bytes as unknown as BlobPart], { type: XLSX_MIME })
       const fileName = buildFileName({ code: room, extension: 'xlsx' })
       downloadBlob(fileName, blob)
       setIoNote(`已导出 ${fileName} · ${formatBytes(bytes.byteLength)}`)
     } catch (cause) {
       setIoError(userMessage(cause, '导出 Excel 失败'))
+    } finally {
+      exportingRef.current = false
+      setExporting(false)
     }
   }
 
@@ -606,10 +615,11 @@ export function SheetWorkspace({
               type="button"
               className="export-btn export-btn-wide"
               disabled={!canExport}
+              aria-busy={exporting || undefined}
               title="导出为 Excel 文件（.xlsx）"
-              onClick={handleExport}
+              onClick={() => { void handleExport() }}
             >
-              Excel (.xlsx)
+              {exporting ? '正在生成…' : 'Excel (.xlsx)'}
             </button>
           </div>
         </div>

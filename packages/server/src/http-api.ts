@@ -5,19 +5,46 @@ import { collectShardDocName } from '@colanwrite/shared/collect'
 import { hashPassword, validatePassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
 import { verifyAdmin } from './adminAuth.ts'
+import { clientAddressForPolicy, isAdminNetworkAllowed } from './adminGuard.ts'
+import { FailureCooldown } from './rateLimit.ts'
 import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
 import { handleLanAddresses } from './lan-addresses.ts'
-import { handleEnrollApi, handleFormsApi } from './feature-api.ts'
+import {
+  handleEnrollApi, handleFormsApi, handleOwnerTransferApi,
+  getDefaultFeatureApiContext, type FeatureApiContext,
+} from './feature-api.ts'
 import { EnrollNotFoundError, EnrollPersistenceError, type EnrollService } from './enroll.ts'
 import { CollectPersistenceError, type CollectService } from './forms.ts'
 import { RoomPersistenceError } from './room-store.ts'
+import { parseAuditQueryParams } from './audit-store.ts'
 import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
 
 const log = logger.child('api')
 const audit = logger.child('audit')
+
+function envPositiveInt(name: string, fallback: number): number {
+  const raw = process.env[name]
+  if (!raw) return fallback
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
+}
+
+/** 管理令牌失败冷却（按来源 IP）：默认 1 分钟内失败 5 次封禁 5 分钟 */
+const adminTokenFailures = new FailureCooldown({
+  maxFailures: envPositiveInt('ADMIN_MAX_FAILURES', 5),
+  windowMs: envPositiveInt('ADMIN_WINDOW_MS', 60_000),
+  blockMs: envPositiveInt('ADMIN_BLOCK_MS', 5 * 60_000),
+})
+
+/** 房间创建者凭证失败冷却（按 `${ip}|${code}`）：默认 1 分钟内失败 5 次封禁 5 分钟 */
+const ownerAuthFailures = new FailureCooldown({
+  maxFailures: envPositiveInt('OWNER_MAX_FAILURES', 5),
+  windowMs: envPositiveInt('OWNER_WINDOW_MS', 60_000),
+  blockMs: envPositiveInt('OWNER_BLOCK_MS', 5 * 60_000),
+})
 
 /**
  * 统计各房间磁盘占用（字节）。
@@ -76,7 +103,12 @@ function totalDiskUsage(): number {
   return total
 }
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+function json(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>
+): void {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -86,6 +118,7 @@ function json(res: ServerResponse, status: number, body: unknown): void {
     'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Cache-Control': 'no-store',
+    ...(extraHeaders ?? {}),
   })
   res.end(payload)
 }
@@ -124,6 +157,8 @@ export interface ApiFeatureServices {
   forms?: CollectService | null
   /** 由 stack 注入：安全断连、卸载并删除 Hocuspocus 文档（收集表后台删除分片时使用） */
   dropDocument?: (documentName: string) => Promise<boolean>
+  /** 应用层限流/冷却/导出互斥与转移码存储；省略时由 feature-api 使用默认值 */
+  featureContext?: FeatureApiContext
 }
 
 export async function handleApi(
@@ -170,6 +205,16 @@ async function handleRoomApi(
   disconnectRoom?: (documentName: string) => number,
   features?: ApiFeatureServices
 ): Promise<boolean> {
+  // 管理接口仅允许内网/回环地址访问；在鉴权与路由分发之前拦截，
+  // 防止公网入口穷举管理令牌，也覆盖所有 /api/admin 路径及未匹配的回退路径。
+  if (pathname === '/api/admin' || pathname.startsWith('/api/admin/')) {
+    if (!isAdminNetworkAllowed(req)) {
+      log.warn('admin-network-denied', { ip: requestIp(req), method: req.method, path: pathname })
+      json(res, 403, { error: '管理接口仅允许内网或回环地址访问' })
+      return true
+    }
+  }
+
   if (pathname === '/api/lan-addresses') {
     handleLanAddresses(req, res)
     return true
@@ -181,8 +226,13 @@ async function handleRoomApi(
   }
 
   // 选课配额与收集表业务接口（F14/F15）
-  if (await handleEnrollApi(req, res, pathname, features?.enroll)) return true
-  if (await handleFormsApi(req, res, pathname, features?.forms)) return true
+  const featureContext = features?.featureContext ?? getDefaultFeatureApiContext()
+  if (await handleOwnerTransferApi(req, res, pathname, {
+    enroll: features?.enroll,
+    forms: features?.forms,
+  }, featureContext)) return true
+  if (await handleEnrollApi(req, res, pathname, features?.enroll, featureContext)) return true
+  if (await handleFormsApi(req, res, pathname, features?.forms, featureContext)) return true
 
   // 统一短码解析：「加入房间」入口据此区分文档房间 / 收集表 / 选课系统
   const joinMatch = /^\/api\/join\/([^/]+)$/.exec(pathname)
@@ -303,6 +353,19 @@ async function handleRoomApi(
       return true
     }
 
+    const ip = requestIp(req)
+    const ownerKey = `${ip}|${code}`
+    const ownerBlockedMs = ownerAuthFailures.blockedFor(ownerKey)
+    if (ownerBlockedMs > 0) {
+      log.warn('owner-auth-throttled', {
+        room: code, action: 'close', ip, retryAfterMs: ownerBlockedMs,
+      })
+      json(res, 429, { error: '创建者凭证尝试过于频繁，请稍后再试' }, {
+        'Retry-After': String(Math.max(1, Math.ceil(ownerBlockedMs / 1000))),
+      })
+      return true
+    }
+
     let token = ''
     try {
       const raw = await readBody(req)
@@ -319,10 +382,15 @@ async function handleRoomApi(
     // 恒定时间比较摘要，避免时序侧信道
     const provided = await hashPassword(token, 'owner')
     if (!timingSafeEqual(provided, room.ownerHash)) {
-      log.warn('owner-auth-failed', { room: code, action: 'close', ip: requestIp(req) })
+      const justBlocked = ownerAuthFailures.recordFailure(ownerKey)
+      log.warn('owner-auth-failed', {
+        room: code, action: 'close', ip,
+        ...(justBlocked ? { blockMs: ownerAuthFailures.blockDurationMs } : {}),
+      })
       json(res, 403, { error: '只有创建者可以关闭该房间' })
       return true
     }
+    ownerAuthFailures.recordSuccess(ownerKey)
 
     registry.close(room.name)
     // 仅标记不够：已连接的用户仍能继续编辑，必须主动断开
@@ -337,16 +405,48 @@ async function handleRoomApi(
     return true
   }
 
-/** 管理接口统一鉴权：失败直接 401 返回 */
+/** 管理接口统一鉴权：限流封禁返回 429，令牌错误返回 401 */
   const requireAdmin = (): boolean => {
-    if (verifyAdmin(req.headers as Record<string, string | string[] | undefined>)) return true
+    // 与网络来源策略保持同一 IP 解析，避免直连客户端伪造 XFF 绕过限流
+    const ip = clientAddressForPolicy(req) ?? requestIp(req)
+    const blockedMs = adminTokenFailures.blockedFor(ip)
+    if (blockedMs > 0) {
+      log.warn('admin-auth-throttled', {
+        ip,
+        method: req.method,
+        path: pathname,
+        retryAfterMs: blockedMs,
+      })
+      json(res, 429, { error: '管理令牌尝试过于频繁，请稍后再试' }, {
+        'Retry-After': String(Math.max(1, Math.ceil(blockedMs / 1000))),
+      })
+      return false
+    }
+    if (verifyAdmin(req.headers as Record<string, string | string[] | undefined>)) {
+      adminTokenFailures.recordSuccess(ip)
+      return true
+    }
+    const justBlocked = adminTokenFailures.recordFailure(ip)
     log.warn('admin-auth-failed', {
-      ip: requestIp(req),
+      ip,
       method: req.method,
       path: pathname,
+      ...(justBlocked ? { blockMs: adminTokenFailures.blockDurationMs } : {}),
     })
     json(res, 401, { error: '需要管理令牌（Authorization: Bearer <token>）' })
     return false
+  }
+
+  // 管理端操作审计查询：复用管理令牌/网络来源限制；返回最新在前的持久化审计记录
+  if (pathname === '/api/admin/audit' && req.method === 'GET') {
+    if (!requireAdmin()) return true
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const parsed = parseAuditQueryParams(url.searchParams)
+    if (!parsed.ok) { json(res, 400, { error: parsed.error }); return true }
+    const auditStore = featureContext.auditStore
+    if (!auditStore) { json(res, 404, { error: '操作审计未启用' }); return true }
+    json(res, 200, auditStore.query(parsed.query))
+    return true
   }
 
   // 管理端删除收集表：清理全部已登记分片文档与填写数据
@@ -428,6 +528,19 @@ async function handleRoomApi(
       return true
     }
 
+    const ip = requestIp(req)
+    const ownerKey = `${ip}|${code}`
+    const ownerBlockedMs = ownerAuthFailures.blockedFor(ownerKey)
+    if (ownerBlockedMs > 0) {
+      log.warn('owner-auth-throttled', {
+        room: code, action: 'title', ip, retryAfterMs: ownerBlockedMs,
+      })
+      json(res, 429, { error: '创建者凭证尝试过于频繁，请稍后再试' }, {
+        'Retry-After': String(Math.max(1, Math.ceil(ownerBlockedMs / 1000))),
+      })
+      return true
+    }
+
     let token = ''
     let title = ''
     try {
@@ -445,10 +558,15 @@ async function handleRoomApi(
 
     const provided = await hashPassword(token, 'owner')
     if (!timingSafeEqual(provided, room.ownerHash)) {
-      log.warn('owner-auth-failed', { room: code, action: 'title', ip: requestIp(req) })
+      const justBlocked = ownerAuthFailures.recordFailure(ownerKey)
+      log.warn('owner-auth-failed', {
+        room: code, action: 'title', ip,
+        ...(justBlocked ? { blockMs: ownerAuthFailures.blockDurationMs } : {}),
+      })
       json(res, 403, { error: '只有创建者可以修改该房间' })
       return true
     }
+    ownerAuthFailures.recordSuccess(ownerKey)
     if (!title) { json(res, 400, { error: '标题不能为空' }); return true }
 
     registry.setTitle(room.name, title)

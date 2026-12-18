@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -324,10 +324,11 @@ test('管理后台能力：课程添加/编辑/移除限制、重名与不存在
   assert.equal(JSON.stringify(service.adminSnapshot(systemId)!).includes(OWNER_HASH), false)
 })
 
-test('v2 持久化：重启后系统/名单/幂等缓存保留，凭证只存摘要，身份 token 不落盘', async (t) => {
+test('v2 持久化：快照+WAL 重启恢复，凭证只存摘要，身份 token 用密钥环保留但不落盘学生明文', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'colanwrite-enroll-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'enroll.json')
+  const keyFile = join(dir, 'enroll.identity-keyring.json')
   const now = 1_700_000_000_000
   const s1 = new EnrollService({ file, now: () => now })
   const sys = s1.createSystem({ title: '持久化系统', courses: [{ id: 'c1', title: '课程一', capacity: 2 }] }, OWNER_HASH)
@@ -342,27 +343,41 @@ test('v2 持久化：重启后系统/名单/幂等缓存保留，凭证只存摘
   const raw = readFileSync(file, 'utf8')
   const disk = JSON.parse(raw) as Record<string, unknown>
   assert.equal(disk.version, 2)
+  assert.equal(typeof disk.checksum, 'string')
   assert.equal(raw.includes(OWNER_TOKEN), false, '创建者 token 不得以明文落盘')
-  assert.equal(raw.includes(identified.identityToken), false, '身份 token 只存内存')
+  assert.equal(raw.includes(identified.identityToken), false, '身份 token 不落盘')
+  assert.equal(raw.includes('S001'), false, '快照尚未压实时不包含 WAL 中的学号')
   const systems = disk.systems as Array<Record<string, unknown>>
   assert.equal(systems[0]!.ownerHash, OWNER_HASH)
   assert.equal(systems[0]!.id, sys.id)
+  // 密钥环只保存密钥，不含学号或 token 明文
+  const keyringRaw = readFileSync(keyFile, 'utf8')
+  assert.equal(keyringRaw.includes('S001'), false, '密钥环不得包含学号')
+  assert.equal(keyringRaw.includes(identified.identityToken), false, '密钥环不得包含 token')
 
   const s2 = new EnrollService({ file, now: () => now })
   assert.deepEqual(s2.getSystem(sys.id), s1.getSystem(sys.id))
   assert.equal(s2.adminSnapshot(sys.id)!.courses[0]!.roster[0], 'S001')
   assert.equal(await s2.verifyOwner(sys.id, OWNER_TOKEN), true)
   assert.equal(await s2.verifyOwner(sys.id, OTHER_OWNER_TOKEN), false)
-  assert.equal(s2.resolveIdentity(sys.id, identified.identityToken), null, '重启后旧身份 token 失效')
+  assert.deepEqual(s2.resolveIdentity(sys.id, identified.identityToken), identified.identity,
+    '相同密钥环下重启后身份 token 仍有效')
   const replay = await s2.enroll(sys.id, { courseId: 'c1', studentId: 'S001', nonce: firstNonce })
   assert.equal(replay.ok, true)
   assert.equal(replay.idempotent, true)
   assert.equal(s2.adminSnapshot(sys.id)!.courses[0]!.used, 1)
   const second = await s2.enroll(sys.id, { courseId: 'c1', studentId: 'S002', nonce: nonce() })
   assert.equal(second.ok, true)
-  const disk2 = JSON.parse(readFileSync(file, 'utf8')) as { nonces: unknown[]; systems: Array<{ courses: Array<{ roster: string[] }> }> }
+  s2.close()
+  const disk2 = JSON.parse(readFileSync(file, 'utf8')) as {
+    checksum?: string
+    nonces: unknown[]
+    systems: Array<{ courses: Array<{ roster: string[] }> }>
+  }
+  assert.equal(typeof disk2.checksum, 'string')
   assert.equal(disk2.nonces.length, 2)
   assert.deepEqual(disk2.systems[0]!.courses[0]!.roster, ['S001', 'S002'])
+  assert.equal(existsSync(join(dir, 'enroll.wal')), false, '关闭时压实并清理 WAL')
 })
 
 test('过期幂等缓存在加载时被跳过（v2 与 v1），不会让状态文件判坏或阻止新操作', async (t) => {
@@ -576,6 +591,8 @@ test('生命周期：定时开始校验、到点自动开始广播与持久化�
   const enrolled = await service.enroll(sys.id, { courseId: 'c1', studentId: 'S001', nonce: nonce() })
   assert.equal(enrolled.ok, true, '定时开始后可以选课')
 
+  // close() 会压实 WAL；之后直接检查快照内容（WAL 期间的变更尚未写入 enroll.json）
+  service.close()
   const disk = JSON.parse(readFileSync(file, 'utf8')) as {
     systems: Array<{ id: string; phase: string; startAt: number | null; startedAt: number | null; closedAt: number | null }>
   }
@@ -596,7 +613,13 @@ test('生命周期：定时开始校验、到点自动开始广播与持久化�
 
   // 旧 v2 文件没有生命周期字段时按已开始处理，兼容升级前的系统
   const legacySys = service.createSystem({ title: '旧数据' }, OWNER_HASH)
-  const raw = JSON.parse(readFileSync(file, 'utf8')) as { version: number; systems: Array<Record<string, unknown>> }
+  service.close()
+  const raw = JSON.parse(readFileSync(file, 'utf8')) as {
+    version: number
+    checksum?: string
+    systems: Array<Record<string, unknown>>
+  }
+  delete raw.checksum
   const rawLegacy = raw.systems.find((item) => item.id === legacySys.id)!
   delete rawLegacy.phase
   delete rawLegacy.startAt
@@ -704,4 +727,280 @@ test('身份识别接口：默认占位 verifier 标明 provisional，可注入�
   assert.notEqual(secondSystem.id, csys.id)
   assert.equal(custom.resolveIdentity(csys.id, verified.identityToken)?.studentId, '2026001')
   assert.equal(custom.resolveIdentity(secondSystem.id, verified.identityToken), null, 'token 绑定系统，不能跨系统使用')
+})
+
+test('生命周期：定时结束校验、更新/取消、幂等与定时开始互斥', async () => {
+  let now = 1_700_000_000_000
+  const service = new EnrollService({ now: () => now })
+  const sys = service.createSystem({ title: '定时结束校验' }, OWNER_HASH)
+  const events: string[] = []
+  service.subscribe((id) => events.push(id))
+
+  await assert.rejects(() => service.scheduleClose(sys.id, {}), EnrollValidationError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: 'bad' }), EnrollValidationError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: now }), EnrollValidationError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: now - 1000 }), EnrollValidationError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: 1.5 }), EnrollValidationError)
+  assert.equal(service.getSystem(sys.id)!.closeAt, null)
+  assert.equal(events.length, 0, '校验失败不广播')
+
+  const first = await service.scheduleClose(sys.id, { closeAt: now + 60_000 })
+  assert.equal(first.phase, 'pending')
+  assert.equal(first.closeAt, now + 60_000)
+  const v1 = service.adminSnapshot(sys.id)!.version
+  assert.equal(v1, 1)
+  assert.equal(service.publicSnapshot(sys.id)!.system.closeAt, now + 60_000)
+  assert.equal(events.length, 1)
+
+  const same = await service.scheduleClose(sys.id, { closeAt: now + 60_000 })
+  assert.equal(same.closeAt, now + 60_000)
+  assert.equal(service.adminSnapshot(sys.id)!.version, v1, '相同值幂等不推进版本')
+  assert.equal(events.length, 1, '相同值不重复广播')
+
+  now += 1000
+  const updated = await service.scheduleClose(sys.id, { closeAt: now + 120_000 })
+  assert.equal(updated.closeAt, now + 120_000)
+  assert.equal(updated.updatedAt, now)
+  assert.equal(service.adminSnapshot(sys.id)!.version, v1 + 1)
+  assert.equal(events.length, 2)
+
+  const cancelled = await service.scheduleClose(sys.id, { closeAt: null })
+  assert.equal(cancelled.closeAt, null)
+  assert.equal(service.adminSnapshot(sys.id)!.version, v1 + 2)
+  assert.equal(events.length, 3)
+
+  // 未开始阶段定时结束必须晚于定时开始；反过来更新定时开始也必须早于定时结束
+  const startAt = now + 30_000
+  await service.scheduleStart(sys.id, { startAt })
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: startAt }), EnrollValidationError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: startAt - 1000 }), EnrollValidationError)
+  const closeAt = startAt + 30_000
+  const withBoth = await service.scheduleClose(sys.id, { closeAt })
+  assert.equal(withBoth.startAt, startAt)
+  assert.equal(withBoth.closeAt, closeAt)
+  await assert.rejects(() => service.scheduleStart(sys.id, { startAt: closeAt }), EnrollValidationError)
+  await assert.rejects(() => service.scheduleStart(sys.id, { startAt: closeAt + 1000 }), EnrollValidationError)
+  const earlier = await service.scheduleStart(sys.id, { startAt: startAt - 1000 })
+  assert.equal(earlier.startAt, startAt - 1000)
+  assert.equal(earlier.closeAt, closeAt)
+
+  // 手动关闭清空定时结束；关闭后不能再设置或取消定时结束
+  const closed = await service.closeSystem(sys.id)
+  assert.equal(closed.phase, 'closed')
+  assert.equal(closed.closeAt, null)
+  assert.equal(closed.startAt, null)
+  assert.equal(closed.closedAt, now)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: now + 5000 }), EnrollConflictError)
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: null }), EnrollConflictError)
+})
+
+test('生命周期：进行中可设置/更新/取消定时结束，手动开始保留定时结束', async () => {
+  let now = 1_700_000_000_000
+  const service = new EnrollService({ now: () => now })
+  const sys = service.createSystem({ title: '进行中定时结束' }, OWNER_HASH)
+  await service.scheduleClose(sys.id, { closeAt: now + 30_000 })
+  const started = await service.startSystem(sys.id)
+  assert.equal(started.phase, 'open')
+  assert.equal(started.startedAt, now)
+  assert.equal(started.closeAt, now + 30_000, '手动开始保留已设置的定时结束')
+  await assert.rejects(() => service.scheduleClose(sys.id, { closeAt: now }), EnrollValidationError)
+
+  const updated = await service.scheduleClose(sys.id, { closeAt: now + 60_000 })
+  assert.equal(updated.closeAt, now + 60_000)
+  const version = service.adminSnapshot(sys.id)!.version
+  const same = await service.scheduleClose(sys.id, { closeAt: now + 60_000 })
+  assert.equal(same.closeAt, now + 60_000)
+  assert.equal(service.adminSnapshot(sys.id)!.version, version, '相同值幂等')
+  const cleared = await service.scheduleClose(sys.id, { closeAt: null })
+  assert.equal(cleared.closeAt, null)
+  assert.equal(service.adminSnapshot(sys.id)!.version, version + 1)
+  const closed = await service.closeSystem(sys.id)
+  assert.equal(closed.phase, 'closed')
+  assert.equal(closed.closeAt, null)
+})
+
+test('生命周期：定时结束到点自动关闭（视图先行、广播、未开始不启动、进行中保留 startedAt）', async () => {
+  const origin = 1_700_000_000_000
+  let now = origin
+  const service = new EnrollService({ now: () => now })
+  const events: string[] = []
+  service.subscribe((id) => events.push(`${id}:${service.publicSnapshot(id)?.system.phase}`))
+
+  const pendingOnly = service.createSystem({ title: '未开始自动关闭' }, OWNER_HASH)
+  const closePendingAt = origin + 5000
+  await service.scheduleClose(pendingOnly.id, { closeAt: closePendingAt })
+
+  const pendingWithStart = service.createSystem({ title: '先开始后关闭' }, OWNER_HASH)
+  await service.scheduleStart(pendingWithStart.id, { startAt: origin + 5000 })
+  await service.scheduleClose(pendingWithStart.id, { closeAt: origin + 20_000 })
+  assert.equal(service.getSystem(pendingWithStart.id)!.phase, 'pending', '未到点仍为未开始')
+
+  const openSys = service.createSystem({
+    title: '进行中自动关闭', courses: [{ id: 'c1', title: '课程', capacity: 1 }],
+  }, OWNER_HASH)
+  await service.startSystem(openSys.id)
+  const closeOpenAt = origin + 10_000
+  await service.scheduleClose(openSys.id, { closeAt: closeOpenAt })
+  events.length = 0
+
+  await service.processDueSchedules()
+  assert.equal(events.length, 0, '未到点不触发')
+  assert.equal(service.getSystem(pendingOnly.id)!.phase, 'pending')
+  assert.equal(service.getSystem(pendingWithStart.id)!.phase, 'pending')
+  assert.equal(service.getSystem(openSys.id)!.phase, 'open')
+
+  // 到点但轮询尚未执行：读取视图已反映自动关闭
+  now = closePendingAt
+  const pendingView = service.getSystem(pendingOnly.id)!
+  assert.equal(pendingView.phase, 'closed')
+  assert.equal(pendingView.startAt, null)
+  assert.equal(pendingView.closeAt, null)
+  assert.equal(pendingView.startedAt, null, '未开始系统到点关闭不会补记 startedAt')
+  assert.equal(pendingView.closedAt, closePendingAt, '定时结束使用计划时间作为 closedAt')
+  assert.equal(service.publicSnapshot(pendingOnly.id)!.system.phase, 'closed')
+  assert.equal(service.adminSnapshot(pendingOnly.id)!.system.closedAt, closePendingAt)
+
+  // 手动开始面对已到点的定时结束：按已结束拒绝
+  await assert.rejects(() => service.startSystem(pendingOnly.id), EnrollConflictError)
+  assert.equal(service.getSystem(pendingOnly.id)!.phase, 'closed', '拒绝后读取视图仍视为已结束')
+
+  await service.processDueSchedules()
+  assert.equal(events.filter((e) => e === `${pendingOnly.id}:closed`).length, 1, '自动关闭广播一次')
+  const pendingClosed = service.getSystem(pendingOnly.id)!
+  assert.equal(pendingClosed.phase, 'closed')
+  assert.equal(pendingClosed.startedAt, null)
+  const pendingStartOpened = service.getSystem(pendingWithStart.id)!
+  assert.equal(pendingStartOpened.phase, 'open')
+  assert.equal(pendingStartOpened.startedAt, origin + 5000)
+  assert.equal(pendingStartOpened.closeAt, origin + 20_000, '自动开始保留稍后的定时结束')
+  assert.equal(events.filter((e) => e === `${pendingWithStart.id}:open`).length, 1)
+  const pendingAdmin = service.adminSnapshot(pendingOnly.id)!
+  assert.equal(pendingAdmin.version, 2, '设置定时结束 +1，自动关闭 +1')
+  assert.equal(pendingAdmin.updatedAt, closePendingAt)
+  await service.processDueSchedules()
+  assert.equal(events.filter((e) => e === `${pendingOnly.id}:closed`).length, 1, '重复轮询不重复广播')
+  assert.equal(service.adminSnapshot(pendingOnly.id)!.version, 2)
+
+  // 进行中到期自动关闭：先读取视图，再轮询落盘并广播
+  now = closeOpenAt
+  const dueView = service.getSystem(openSys.id)!
+  assert.equal(dueView.phase, 'closed')
+  assert.equal(dueView.closedAt, closeOpenAt)
+  assert.equal(dueView.closeAt, null)
+  assert.equal(dueView.startedAt, origin, '进行中自动关闭保留原 startedAt')
+  await service.processDueSchedules()
+  assert.equal(events.filter((e) => e === `${openSys.id}:closed`).length, 1)
+  const afterClose = await service.enroll(openSys.id, { courseId: 'c1', studentId: 'S001', nonce: nonce() })
+  assert.equal(afterClose.reason, 'CLOSED')
+  const openSnapshot = service.adminSnapshot(openSys.id)!
+  assert.equal(openSnapshot.system.phase, 'closed')
+  assert.equal(openSnapshot.system.closedAt, closeOpenAt)
+  assert.equal(openSnapshot.system.closeAt, null)
+  assert.equal(openSnapshot.system.startedAt, origin)
+  await assert.rejects(() => service.scheduleClose(openSys.id, { closeAt: now + 5000 }), EnrollConflictError)
+
+  // 定时开始与定时结束同时过期且轮询未执行：关闭并保留计划开始时间
+  const bothDue = service.createSystem({ title: '同时到点' }, OWNER_HASH)
+  const bothStart = now + 1000
+  const bothClose = now + 2000
+  await service.scheduleStart(bothDue.id, { startAt: bothStart })
+  await service.scheduleClose(bothDue.id, { closeAt: bothClose })
+  now = bothClose
+  const bothView = service.getSystem(bothDue.id)!
+  assert.equal(bothView.phase, 'closed')
+  assert.equal(bothView.startedAt, bothStart)
+  assert.equal(bothView.closedAt, bothClose)
+  assert.equal(bothView.startAt, null)
+  assert.equal(bothView.closeAt, null)
+  await service.processDueSchedules()
+  assert.equal(events.filter((e) => e === `${bothDue.id}:closed`).length, 1)
+  const bothAdmin = service.adminSnapshot(bothDue.id)!
+  assert.equal(bothAdmin.system.phase, 'closed')
+  assert.equal(bothAdmin.system.startedAt, bothStart)
+  assert.equal(bothAdmin.system.closedAt, bothClose)
+  assert.equal(bothAdmin.system.closeAt, null)
+  assert.equal(bothAdmin.version, 4, '定时开始 +1，定时结束 +1，自动开始 +1，自动关闭 +1')
+
+  const stillOpen = service.createSystem({ title: '无定时继续进行' }, OWNER_HASH)
+  await service.startSystem(stillOpen.id)
+  now += 1_000_000
+  await service.processDueSchedules()
+  assert.equal(service.getSystem(stillOpen.id)!.phase, 'open')
+
+  // 可变操作（选课）在轮询前遇到到点定时结束：返回 CLOSED，并一并持久化/广播自动关闭
+  const mutateDue = service.createSystem({
+    title: '选课触发自动关闭', courses: [{ id: 'c1', title: '课程', capacity: 1 }],
+  }, OWNER_HASH)
+  await service.startSystem(mutateDue.id)
+  const mutateCloseAt = now + 5000
+  await service.scheduleClose(mutateDue.id, { closeAt: mutateCloseAt })
+  events.length = 0
+  now = mutateCloseAt
+  const denied = await service.enroll(mutateDue.id, { courseId: 'c1', studentId: 'S001', nonce: nonce() })
+  assert.equal(denied.reason, 'CLOSED')
+  assert.equal(events.filter((e) => e === `${mutateDue.id}:closed`).length, 1, '自动关闭随可变操作一起广播')
+  const mutateAdmin = service.adminSnapshot(mutateDue.id)!
+  assert.equal(mutateAdmin.system.phase, 'closed')
+  assert.equal(mutateAdmin.system.closedAt, mutateCloseAt)
+  assert.equal(mutateAdmin.system.closeAt, null)
+  const mutateVersion = mutateAdmin.version
+  await service.processDueSchedules()
+  assert.equal(events.filter((e) => e === `${mutateDue.id}:closed`).length, 1, '后续轮询不重复广播')
+  assert.equal(service.adminSnapshot(mutateDue.id)!.version, mutateVersion)
+})
+
+test('生命周期：定时结束持久化失败回滚并在下一轮轮询重试', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'colanwrite-enroll-close-fail-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storeDir = join(dir, 'store')
+  mkdirSync(storeDir, { recursive: true })
+  const file = join(storeDir, 'enroll.json')
+  const start = 1_700_000_000_000
+  let now = start
+  const NO_TIMERS = { idleCompactMs: 0, compactIntervalMs: 0 }
+  const service = new EnrollService({ file, now: () => now, persistence: NO_TIMERS })
+  t.after(() => service.close())
+  const sys = service.createSystem({
+    title: '关闭回滚', courses: [{ id: 'c1', title: '课程', capacity: 1 }],
+  }, OWNER_HASH)
+  await service.scheduleClose(sys.id, { closeAt: start + 5000 })
+  const versionBefore = service.adminSnapshot(sys.id)!.version
+  const events: string[] = []
+  service.subscribe((id) => events.push(id))
+
+  // 制造 WAL 追加失败（数据目录路径被普通文件占用）
+  const backup = join(dir, 'store-backup')
+  renameSync(storeDir, backup)
+  writeFileSync(storeDir, 'blocker', 'utf8')
+  await assert.rejects(
+    () => service.scheduleClose(sys.id, { closeAt: start + 6000 }),
+    EnrollPersistenceError,
+  )
+  const afterFail = service.adminSnapshot(sys.id)!
+  assert.equal(afterFail.system.closeAt, start + 5000, '保存失败回滚定时结束时间')
+  assert.equal(afterFail.version, versionBefore, '保存失败不推进状态版本')
+  assert.equal(events.length, 0, '保存失败不广播')
+
+  // 到点自动关闭同样因持久化失败回滚，下一轮轮询可重试
+  now = start + 5000
+  await service.processDueSchedules()
+  assert.equal(events.length, 0, '自动关闭保存失败不广播')
+  assert.equal(service.adminSnapshot(sys.id)!.version, versionBefore, '自动关闭失败不推进内存版本')
+  rmSync(storeDir, { force: true })
+  renameSync(backup, storeDir)
+  await service.processDueSchedules()
+  assert.deepEqual(events, [sys.id], '恢复后广播一次自动关闭')
+  const closed = service.adminSnapshot(sys.id)!
+  assert.equal(closed.system.phase, 'closed')
+  assert.equal(closed.system.closedAt, start + 5000)
+  assert.equal(closed.system.closeAt, null)
+  assert.equal(closed.version, versionBefore + 1)
+
+  service.close()
+  const restarted = new EnrollService({ file, now: () => now, persistence: NO_TIMERS })
+  t.after(() => restarted.close())
+  const restored = restarted.adminSnapshot(sys.id)!
+  assert.equal(restored.system.phase, 'closed')
+  assert.equal(restored.system.closedAt, start + 5000)
+  assert.equal(restored.system.closeAt, null)
 })

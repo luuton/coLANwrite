@@ -1,7 +1,7 @@
 import { resolveBackend } from '@colanwrite/shared'
 import type {
-  CollectColumnDraft, CollectForm, CollectPublicForm, CollectShardList,
-  CollectSubmitRequest, CollectSubmitResult, CollectSummary,
+  CollectColumnDraft, CollectColumnType, CollectForm, CollectFormStatus, CollectPublicForm,
+  CollectRowData, CollectShardList, CollectSubmitRequest, CollectSubmitResult, CollectSummary,
 } from '@colanwrite/shared/collect'
 
 function apiBase(): string {
@@ -92,6 +92,21 @@ export async function getForm(id: string, ownerToken: string, signal?: AbortSign
   return data.form
 }
 
+export interface CollectFormDeleteResult {
+  ok: boolean
+  id: string
+  shardCount: number
+  filesRemoved: number
+}
+
+/** 创建者删除收集表：凭证由创建时一次性返回的 ownerToken 提供；删除后数据与填写链接不可恢复 */
+export async function deleteForm(id: string, ownerToken: string): Promise<CollectFormDeleteResult> {
+  return requestJson<CollectFormDeleteResult>(
+    `/api/forms/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: ownerHeaders(ownerToken) },
+  )
+}
+
 /** 填写者公开定义：只返回标题与列结构，不含任何行内容/汇总/分片数 */
 export async function getPublicForm(id: string, signal?: AbortSignal): Promise<CollectPublicForm> {
   const data = await requestJson<{ form: CollectPublicForm }>(
@@ -136,10 +151,28 @@ export async function getFormSummary(
   return data.summary
 }
 
-/** 创建者导出收集表全部行与统计（.xlsx，跨分片聚合） */
+/** 创建者导出收集表全部行（.xlsx，跨分片聚合） */
 export async function exportFormExcel(
   id: string,
   ownerToken: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportFormFile(id, ownerToken, 'xlsx', signal)
+}
+
+/** 创建者导出收集表有效行（单表扁平 .csv，非 xlsx；不含统计汇总工作表） */
+export async function exportFormCsv(
+  id: string,
+  ownerToken: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportFormFile(id, ownerToken, 'csv', signal)
+}
+
+async function exportFormFile(
+  id: string,
+  ownerToken: string,
+  extension: 'xlsx' | 'csv',
   signal?: AbortSignal,
 ): Promise<Blob> {
   const controller = new AbortController()
@@ -148,7 +181,7 @@ export async function exportFormExcel(
   if (signal?.aborted) controller.abort()
   else signal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}/api/forms/${encodeURIComponent(id)}/export.xlsx`, {
+    const res = await fetch(`${apiBase()}/api/forms/${encodeURIComponent(id)}/export.${extension}`, {
       headers: ownerHeaders(ownerToken),
       signal: controller.signal,
       cache: 'no-store',
@@ -172,5 +205,97 @@ export async function submitFormResponse(
   return requestJson<CollectSubmitResult>(
     `/api/forms/${encodeURIComponent(id)}/responses`,
     { method: 'POST', body: JSON.stringify(input) },
+  )
+}
+
+export interface CollectFormSettingsInput {
+  title?: string
+  status?: CollectFormStatus
+  deadlineAt?: number | null
+}
+
+function extractForm(data: { form?: CollectForm } | CollectForm): CollectForm {
+  return (data as { form?: CollectForm }).form ?? (data as CollectForm)
+}
+
+/** 创建者更新标题/状态/截止时间 */
+export async function updateFormSettings(
+  id: string,
+  ownerToken: string,
+  input: CollectFormSettingsInput,
+): Promise<CollectForm> {
+  const data = await requestJson<{ form?: CollectForm } | CollectForm>(
+    `/api/forms/${encodeURIComponent(id)}/settings`,
+    { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+  )
+  return extractForm(data)
+}
+
+export interface CollectColumnUpdateInput {
+  /** 已有列必须携带原列 ID；追加新列省略 ID，由服务端分配后续 cN */
+  id?: string
+  label?: string
+  type?: CollectColumnType
+  options?: string[]
+  required?: boolean
+}
+
+export interface CollectFormColumnsInput {
+  columns: CollectColumnUpdateInput[]
+}
+
+/** 创建者受控修改列：已有列保持 ID/类型，追加新列或补充选项 */
+export async function updateFormColumns(
+  id: string,
+  ownerToken: string,
+  input: CollectFormColumnsInput,
+): Promise<CollectForm> {
+  const data = await requestJson<{ form?: CollectForm } | CollectForm>(
+    `/api/forms/${encodeURIComponent(id)}/columns`,
+    { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+  )
+  return extractForm(data)
+}
+
+export interface CollectResponseUpdateInput {
+  /** 只需提供要修改的列；未提供的列保持不变 */
+  answers: Record<string, string>
+}
+
+export interface CollectResponseUpdateResult {
+  ok: true
+  id: string
+  shardIndex: number
+  row: CollectRowData
+}
+
+/** 创建者修改单条填写记录 */
+export async function updateCollectResponse(
+  id: string,
+  rowId: string,
+  ownerToken: string,
+  input: CollectResponseUpdateInput,
+): Promise<CollectResponseUpdateResult> {
+  return requestJson<CollectResponseUpdateResult>(
+    `/api/forms/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}/update`,
+    { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+  )
+}
+
+export interface CollectResponseDeleteResult {
+  ok: true
+  id: string
+  shardIndex: number
+}
+
+/** 创建者删除单条填写记录 */
+export async function deleteCollectResponse(
+  id: string,
+  rowId: string,
+  ownerToken: string,
+): Promise<CollectResponseDeleteResult> {
+  return requestJson<CollectResponseDeleteResult>(
+    `/api/forms/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}/delete`,
+    { method: 'POST', headers: ownerHeaders(ownerToken) },
   )
 }

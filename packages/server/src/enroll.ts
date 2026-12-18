@@ -1,35 +1,46 @@
-import {
-  closeSync, fsyncSync, mkdirSync, openSync, readFileSync,
-  renameSync, statSync, unlinkSync, writeFileSync,
-} from 'node:fs'
-import { randomBytes, randomUUID } from 'node:crypto'
-import { dirname, resolve } from 'node:path'
-import { isValidShortCode, normalizeShortCode, randomShortCode } from '@colanwrite/shared/protocol'
+import { normalizeShortCode, randomShortCode } from '@colanwrite/shared/protocol'
 import { isValidOwnerToken } from '@colanwrite/shared/roomOwner'
 import { hashPassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import {
-  DEFAULT_STUDENT_ID_PATTERN, ENROLL_IDENTITY_TTL_MS, ENROLL_NONCE_TTL_MS,
-  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_IDENTITY_TOKENS,
+  DEFAULT_STUDENT_ID_PATTERN, ENROLL_NONCE_TTL_MS,
+  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_NONCES, MAX_ENROLL_SYSTEMS, MAX_ENROLL_TITLE_LENGTH, MAX_STUDENT_ID_HINT_LENGTH,
-  isValidCapacity, isValidCourseId, isValidEnrollStartAt, isValidNonce,
+  isValidCapacity, isValidCourseId, isValidEnrollCloseAt, isValidEnrollStartAt, isValidNonce,
   normalizeEnrollDisplayName, normalizeEnrollTitle, normalizeStudentIdCandidate,
   normalizeStudentIdHint, studentIdRuleErrorText, testStudentIdPattern, validateStudentIdPattern,
-  type EnrollAdminState, type EnrollCourseSeed, type EnrollCourseState,
+  type EnrollAdminState, type EnrollCourseState,
   type EnrollCourseUpdateInput, type EnrollFailureReason, type EnrollIdentifyFailureReason,
   type EnrollIdentifyResponse, type EnrollIdentityInfo, type EnrollPhase, type EnrollPublicIdentityInfo,
   type EnrollPublicState, type EnrollRequest, type EnrollResponse, type EnrollSystem,
 } from '@colanwrite/shared/enroll'
 import { logger } from './logger.ts'
+import {
+  EnrollPersistenceError,
+  FileEnrollStore,
+  cloneSystemRecord,
+  isRecord,
+  newSystemInstanceId,
+  parseSeedCourses,
+  systemInstanceId,
+  type CourseRecord,
+  type EnrollStoreOptions,
+  type NonceEntry,
+  type NonceKind,
+  type StoredFile,
+  type SystemRecord,
+} from './enroll-store.ts'
+import {
+  EnrollIdentityKeyring,
+  MAX_ENROLL_IDENTITY_TOKEN_LENGTH,
+  enrollIdentityKeyringPath,
+  resolveEnrollIdentityTtlMs,
+} from './enroll-identity.ts'
+
+export { EnrollPersistenceError } from './enroll-store.ts'
+export { MAX_ENROLL_IDENTITY_TOKEN_LENGTH } from './enroll-identity.ts'
 
 const log = logger.child('enroll')
 
-/** 持久化失败时状态必须回滚，接口层据此返回 503，而不是给出虚假的成功。 */
-export class EnrollPersistenceError extends Error {
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'EnrollPersistenceError'
-  }
-}
 export class EnrollNotFoundError extends Error {
   constructor(message = '选课系统不存在') {
     super(message)
@@ -97,397 +108,33 @@ export class LocalPlaceholderIdentityVerifier implements EnrollIdentityVerifier 
   }
 }
 
-interface CourseRecord {
-  id: string
-  title: string
-  capacity: number
-  roster: string[]
-  version: number
-  updatedAt: number
-}
-type NonceKind = 'enroll' | 'drop'
-interface NonceEntry {
-  systemId: string
-  op: NonceKind
-  courseId: string
-  studentId: string
-  result: EnrollResponse
-  ts: number
-}
-interface SystemRecord {
-  id: string
-  title: string
-  /** 创建者 token 摘要；null 仅出现在旧版 v1 迁移的系统（不可管理、不公开） */
-  ownerHash: string | null
-  createdAt: number
-  updatedAt: number
-  stateVersion: number
-  phase: EnrollPhase
-  /** pending 阶段的定时开始时间；未设置/已开始/已关闭时为 null */
-  startAt: number | null
-  startedAt: number | null
-  closedAt: number | null
-  studentIdPattern: string
-  studentIdHint: string
-  courses: CourseRecord[]
-}
-interface StoredFile {
-  systems: SystemRecord[]
-  nonces: Map<string, NonceEntry>
+/**
+ * 生产环境默认的拒绝式 verifier：未配置真实身份认证时绝不签发身份 token。
+ * 本地开发/测试可通过 COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1 显式启用占位实现。
+ */
+export class DisabledEnrollIdentityVerifier implements EnrollIdentityVerifier {
+  readonly name = 'unconfigured'
+  readonly provisional = false
+
+  async verify(_context: EnrollIdentityVerifierContext): Promise<EnrollIdentityVerification> {
+    return { ok: false, reason: 'UNAVAILABLE', error: '身份认证服务未配置，请联系管理员' }
+  }
 }
 
-const LEGACY_SYSTEM_ID = 'ARCH24'
-const LEGACY_SYSTEM_TITLE = '旧版选课系统（存档）'
+/**
+ * 选择默认身份识别实现：生产环境（NODE_ENV=production）默认 fail-closed，
+ * 仅当显式设置 COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1 时才允许占位实现；
+ * 非生产环境默认使用占位实现以便本地演示与测试。
+ */
+export function createDefaultEnrollIdentityVerifier(env: NodeJS.ProcessEnv = process.env): EnrollIdentityVerifier {
+  if (env.COLANWRITE_ENROLL_ALLOW_PLACEHOLDER === '1' || env.NODE_ENV !== 'production') {
+    return new LocalPlaceholderIdentityVerifier()
+  }
+  return new DisabledEnrollIdentityVerifier()
+}
+
 const OWNER_HASH_RE = /^[0-9a-f]{64}$/
-const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80] as const
-const waitState = new Int32Array(new SharedArrayBuffer(4))
 
-function replaceFileSync(source: string, target: string): void {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      renameSync(source, target)
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException)?.code
-      const delay = RENAME_RETRY_DELAYS_MS[attempt]
-      if (process.platform !== 'win32' || delay === undefined ||
-          (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw error
-      try {
-        if (statSync(target, { throwIfNoEntry: false })?.isDirectory()) throw error
-      } catch {
-        throw error
-      }
-      Atomics.wait(waitState, 0, 0, delay)
-    }
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-function isTimestamp(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0
-}
-function isInt(value: unknown, min: number, max: number): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
-}
-
-const FAILURE_REASONS = new Set<EnrollFailureReason>([
-  'FULL', 'DUPLICATE', 'NOT_ENROLLED', 'COURSE_NOT_FOUND', 'INVALID', 'NONCE_REUSED', 'SYSTEM_NOT_FOUND',
-  'NOT_STARTED', 'CLOSED',
-])
-
-function parseResponse(value: unknown): EnrollResponse | null {
-  if (!isRecord(value)) return null
-  if (typeof value.ok !== 'boolean' ||
-      !isValidCourseId(value.courseId) ||
-      typeof value.studentId !== 'string' ||
-      normalizeStudentIdCandidate(value.studentId) !== value.studentId) return null
-  const result: EnrollResponse = { ok: value.ok, courseId: value.courseId, studentId: value.studentId }
-  if (value.reason !== undefined) {
-    if (typeof value.reason !== 'string' || !FAILURE_REASONS.has(value.reason as EnrollFailureReason)) return null
-    result.reason = value.reason as EnrollFailureReason
-  }
-  if (result.ok === (result.reason !== undefined)) return null
-  if (value.seat !== undefined) {
-    if (value.seat !== null && !isInt(value.seat, 1, MAX_COURSE_CAPACITY)) return null
-    result.seat = value.seat
-  }
-  if (value.version !== undefined) {
-    if (!isInt(value.version, 0, Number.MAX_SAFE_INTEGER)) return null
-    result.version = value.version
-  }
-  if (value.used !== undefined) {
-    if (!isInt(value.used, 0, MAX_COURSE_CAPACITY)) return null
-    result.used = value.used
-  }
-  if (value.capacity !== undefined) {
-    if (!isInt(value.capacity, 1, MAX_COURSE_CAPACITY)) return null
-    result.capacity = value.capacity
-  }
-  return result
-}
-
-function parseCourse(value: unknown): CourseRecord {
-  if (!isRecord(value) ||
-      !isValidCourseId(value.id) ||
-      typeof value.title !== 'string' || value.title.trim().length === 0 || value.title.length > 80 ||
-      !isInt(value.capacity, 1, MAX_COURSE_CAPACITY) ||
-      !isInt(value.version, 0, Number.MAX_SAFE_INTEGER) ||
-      !isTimestamp(value.updatedAt) ||
-      !Array.isArray(value.roster) || value.roster.length > value.capacity) {
-    throw new Error('课程状态格式不正确')
-  }
-  const roster: string[] = []
-  const seen = new Set<string>()
-  for (const raw of value.roster) {
-    if (typeof raw !== 'string' || normalizeStudentIdCandidate(raw) !== raw || seen.has(raw)) {
-      throw new Error('课程名单格式不正确')
-    }
-    seen.add(raw)
-    roster.push(raw)
-  }
-  return {
-    id: value.id,
-    title: value.title,
-    capacity: value.capacity,
-    roster,
-    version: value.version,
-    updatedAt: value.updatedAt,
-  }
-}
-
-function parseSeedCourses(raw: unknown, now: number): CourseRecord[] {
-  if (!Array.isArray(raw) || raw.length > MAX_COURSES) throw new Error('初始课程数量或格式不正确')
-  const courses: CourseRecord[] = []
-  const seen = new Set<string>()
-  for (const item of raw) {
-    if (!isRecord(item) || !isValidCourseId(item.id) || !isValidCapacity(item.capacity)) {
-      throw new Error('初始课程配置不合法')
-    }
-    const title = normalizeEnrollTitle(item.title)
-    if (!title) throw new Error('初始课程标题不合法')
-    if (seen.has(item.id)) throw new Error('初始课程 ID 重复')
-    seen.add(item.id)
-    courses.push({ id: item.id, title, capacity: item.capacity, roster: [], version: 0, updatedAt: now })
-  }
-  return courses
-}
-
-function parseNonceValue(
-  nonce: string,
-  value: unknown,
-  systemId: string,
-  requireSystemId: boolean,
-): NonceEntry | null {
-  if (!isValidNonce(nonce) || !isRecord(value)) return null
-  if (requireSystemId && value.systemId !== systemId) return null
-  if (value.op !== 'enroll' && value.op !== 'drop') return null
-  if (!isValidCourseId(value.courseId) || typeof value.studentId !== 'string') return null
-  if (normalizeStudentIdCandidate(value.studentId) !== value.studentId) return null
-  const result = parseResponse(value.result)
-  if (!result || result.courseId !== value.courseId || result.studentId !== value.studentId) return null
-  if (!isTimestamp(value.ts)) return null
-  return {
-    systemId,
-    op: value.op,
-    courseId: value.courseId,
-    studentId: value.studentId,
-    result,
-    ts: value.ts,
-  }
-}
-
-function parseStoredNonce(key: unknown, value: unknown): [string, NonceEntry] | null {
-  if (typeof key !== 'string') return null
-  const sep = key.indexOf(':')
-  if (sep <= 0) return null
-  const systemId = key.slice(0, sep)
-  const nonce = key.slice(sep + 1)
-  if (!isValidShortCode(systemId) || systemId !== systemId.toUpperCase()) return null
-  const entry = parseNonceValue(nonce, value, systemId, true)
-  return entry ? [key, entry] : null
-}
-
-function parseStoredSystem(value: unknown): SystemRecord {
-  if (!isRecord(value) ||
-      typeof value.id !== 'string' || !isValidShortCode(value.id) || value.id !== value.id.toUpperCase() ||
-      typeof value.title !== 'string' || value.title.trim().length === 0 || value.title.length > MAX_ENROLL_TITLE_LENGTH ||
-      !isTimestamp(value.createdAt) || !isTimestamp(value.updatedAt) ||
-      !isInt(value.stateVersion, 0, Number.MAX_SAFE_INTEGER) ||
-      !Array.isArray(value.courses) || value.courses.length > MAX_COURSES) {
-    throw new Error('选课系统格式不正确')
-  }
-  let ownerHash: string | null = null
-  if (value.ownerHash === null) ownerHash = null
-  else if (typeof value.ownerHash === 'string' && OWNER_HASH_RE.test(value.ownerHash)) ownerHash = value.ownerHash
-  else throw new Error('选课系统创建者凭证格式不正确')
-  // 旧版 v2 文件没有生命周期字段：按升级前行为视为已开始，避免已有系统突然停用
-  let phase: EnrollPhase = 'open'
-  if (value.phase !== undefined) {
-    if (value.phase !== 'pending' && value.phase !== 'open' && value.phase !== 'closed') {
-      throw new Error('选课系统生命周期格式不正确')
-    }
-    phase = value.phase
-  }
-  const parseOptionalTs = (raw: unknown, label: string): number | null => {
-    if (raw === undefined || raw === null) return null
-    if (!isTimestamp(raw) || !Number.isInteger(raw)) throw new Error(`${label}格式不正确`)
-    return raw
-  }
-  const startAt = parseOptionalTs(value.startAt, '定时开始时间')
-  const startedAt = parseOptionalTs(value.startedAt, '开始时间')
-  const closedAt = parseOptionalTs(value.closedAt, '关闭时间')
-  if (phase === 'pending' && startedAt !== null) throw new Error('未开始系统不应有开始时间')
-  if (phase !== 'closed' && closedAt !== null) throw new Error('未结束系统不应有关闭时间')
-  if (phase === 'closed' && closedAt === null) throw new Error('已结束系统缺少关闭时间')
-  if (phase !== 'pending' && startAt !== null) throw new Error('已开始系统不应保留定时开始时间')
-  // 旧版 v2 文件没有学生标识规则：回退到默认学号规则
-  let studentIdPattern = DEFAULT_STUDENT_ID_PATTERN
-  if (value.studentIdPattern !== undefined) {
-    const validated = validateStudentIdPattern(value.studentIdPattern)
-    if (!validated.ok) throw new Error(`学生标识校验规则格式不正确：${validated.error}`)
-    studentIdPattern = validated.value
-  }
-  let studentIdHint = ''
-  if (value.studentIdHint !== undefined) {
-    const hint = normalizeStudentIdHint(value.studentIdHint)
-    if (hint === null) throw new Error('学生标识提示格式不正确')
-    studentIdHint = hint
-  }
-  const courses = value.courses.map(parseCourse)
-  if (new Set(courses.map((course) => course.id)).size !== courses.length) throw new Error('课程 ID 重复')
-  return {
-    id: value.id,
-    title: value.title,
-    ownerHash,
-    createdAt: value.createdAt,
-    updatedAt: value.updatedAt,
-    stateVersion: value.stateVersion,
-    phase,
-    startAt,
-    startedAt,
-    closedAt,
-    studentIdPattern,
-    studentIdHint,
-    courses,
-  }
-}
-
-function parseLegacyFile(data: Record<string, unknown>, now: number): StoredFile {
-  if (!isInt(data.stateVersion, 0, Number.MAX_SAFE_INTEGER) || !isTimestamp(data.updatedAt) ||
-      !Array.isArray(data.courses) || data.courses.length > MAX_COURSES) {
-    throw new Error('旧版选课状态格式不正确')
-  }
-  const courses = data.courses.map(parseCourse)
-  if (new Set(courses.map((course) => course.id)).size !== courses.length) throw new Error('课程 ID 重复')
-  const systems: SystemRecord[] = [{
-    id: LEGACY_SYSTEM_ID,
-    title: LEGACY_SYSTEM_TITLE,
-    ownerHash: null,
-    createdAt: data.updatedAt,
-    updatedAt: data.updatedAt,
-    stateVersion: data.stateVersion,
-    phase: 'open',
-    startAt: null,
-    startedAt: null,
-    closedAt: null,
-    studentIdPattern: DEFAULT_STUDENT_ID_PATTERN,
-    studentIdHint: '',
-    courses,
-  }]
-  const nonces = new Map<string, NonceEntry>()
-  if (data.nonces !== undefined) {
-    if (!Array.isArray(data.nonces) || data.nonces.length > MAX_ENROLL_NONCES) {
-      throw new Error('旧版幂等缓存格式不正确')
-    }
-    for (const pair of data.nonces) {
-      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string') {
-        throw new Error('旧版幂等缓存格式不正确')
-      }
-      const nonce = pair[0]
-      if (!isValidNonce(nonce)) throw new Error('旧版幂等缓存格式不正确')
-      const entry = parseNonceValue(nonce, pair[1], LEGACY_SYSTEM_ID, false)
-      if (!entry) throw new Error('旧版幂等缓存格式不正确')
-      // 已过期的幂等缓存条目是正常的历史数据：跳过而不是让整个文件判坏
-      if (now - entry.ts > ENROLL_NONCE_TTL_MS) continue
-      nonces.set(`${LEGACY_SYSTEM_ID}:${nonce}`, entry)
-    }
-  }
-  return { systems, nonces }
-}
-
-function parseFile(data: unknown, now: number): StoredFile {
-  if (!isRecord(data)) throw new Error('选课状态文件格式不正确')
-  if (data.version === 1) return parseLegacyFile(data, now)
-  if (data.version !== 2 ||
-      !Array.isArray(data.systems) || data.systems.length > MAX_ENROLL_SYSTEMS) {
-    throw new Error('选课状态文件版本或格式不支持')
-  }
-  const systems = data.systems.map(parseStoredSystem)
-  if (new Set(systems.map((system) => system.id)).size !== systems.length) throw new Error('选课系统 ID 重复')
-  const known = new Set(systems.map((system) => system.id))
-  const nonces = new Map<string, NonceEntry>()
-  if (data.nonces !== undefined) {
-    if (!Array.isArray(data.nonces) || data.nonces.length > MAX_ENROLL_NONCES * MAX_ENROLL_SYSTEMS) {
-      throw new Error('幂等缓存格式不正确')
-    }
-    for (const pair of data.nonces) {
-      if (!Array.isArray(pair) || pair.length !== 2) throw new Error('幂等缓存格式不正确')
-      const parsed = parseStoredNonce(pair[0], pair[1])
-      if (!parsed) throw new Error('幂等缓存格式不正确')
-      if (now - parsed[1].ts > ENROLL_NONCE_TTL_MS) continue
-      if (known.has(parsed[1].systemId)) nonces.set(parsed[0], parsed[1])
-    }
-  }
-  return { systems, nonces }
-}
-
-class FileEnrollStore {
-  readonly filePath: string
-
-  constructor(filePath: string) {
-    this.filePath = resolve(filePath)
-  }
-
-  load(now: number): StoredFile | null {
-    let raw: string
-    try {
-      try {
-        raw = readFileSync(this.filePath, 'utf8')
-      } catch (cause) {
-        if ((cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return null
-        throw cause
-      }
-      return parseFile(JSON.parse(raw) as unknown, now)
-    } catch (cause) {
-      throw new EnrollPersistenceError('无法读取选课状态；请保留原文件并检查数据目录', { cause })
-    }
-  }
-
-  save(file: StoredFile): void {
-    const tempPath = `${this.filePath}.${randomUUID()}.tmp`
-    let fd: number | undefined
-    let ownsTemp = false
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      fd = openSync(tempPath, 'wx', 0o600)
-      ownsTemp = true
-      const payload = {
-        version: 2,
-        systems: file.systems.map((system) => ({ ...system, courses: system.courses.map((course) => ({ ...course, roster: [...course.roster] })) })),
-        nonces: [...file.nonces.entries()],
-      }
-      writeFileSync(fd, JSON.stringify(payload) + '\n', 'utf8')
-      fsyncSync(fd)
-      closeSync(fd)
-      fd = undefined
-      replaceFileSync(tempPath, this.filePath)
-      ownsTemp = false
-    } catch (cause) {
-      const native = cause as NodeJS.ErrnoException | undefined
-      const detail = [native?.code, native?.syscall].filter(Boolean).join(' / ')
-      throw new EnrollPersistenceError(
-        `无法保存选课状态${detail ? `（${detail}）` : ''}；请检查数据目录是否可写或文件是否被占用`,
-        { cause },
-      )
-    } finally {
-      if (fd !== undefined) {
-        try { closeSync(fd) } catch { /* 保留原始持久化错误 */ }
-      }
-      if (ownsTemp) {
-        try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误 */ }
-      }
-    }
-  }
-}
-
-function cloneCourse(course: CourseRecord): CourseRecord {
-  return { ...course, roster: [...course.roster] }
-}
-function cloneSystemRecord(system: SystemRecord): SystemRecord {
-  return { ...system, courses: system.courses.map(cloneCourse) }
-}
 function publicSystem(system: SystemRecord): EnrollSystem {
   return {
     id: system.id,
@@ -497,9 +144,11 @@ function publicSystem(system: SystemRecord): EnrollSystem {
     phase: system.phase,
     startAt: system.startAt,
     startedAt: system.startedAt,
+    closeAt: system.closeAt,
     closedAt: system.closedAt,
     studentIdPattern: system.studentIdPattern,
     studentIdHint: system.studentIdHint,
+    allowlistEnabled: system.allowedStudentIds.length > 0,
   }
 }
 function adminCourse(course: CourseRecord): EnrollCourseState {
@@ -519,10 +168,20 @@ export interface EnrollServiceOptions {
   /** 持久化路径；null/省略表示仅内存（测试用） */
   file?: string | null
   now?: () => number
-  /** 身份识别实现；省略时使用仅校验格式的本地占位实现 */
+  /** 身份识别实现；省略时按 NODE_ENV 选择：生产环境默认 fail-closed，非生产使用本地占位实现 */
   identityVerifier?: EnrollIdentityVerifier
   /** 统一短码命名空间：已被文档房间或收集表占用的短码不能分配给选课系统 */
   codeTaken?: (code: string) => boolean
+  /** 身份 token 密钥环路径；省略时文件服务使用 enroll 文件同目录的伴生密钥环，null 表示仅用内存临时密钥 */
+  identityKeyFile?: string | null
+  /** 固定 HMAC 密钥（优先于密钥环文件；空字符串禁用环境变量密钥）；省略时读 COLANWRITE_ENROLL_IDENTITY_SECRET */
+  identitySecret?: string
+  /** 身份 token TTL（毫秒）；省略时读 COLANWRITE_ENROLL_IDENTITY_TTL_MS，默认 2 小时 */
+  identityTtlMs?: number
+  /** WAL/压实参数（测试可调） */
+  persistence?: EnrollStoreOptions
+  /** 环境变量来源（测试用）；默认 process.env */
+  env?: NodeJS.ProcessEnv
 }
 
 /** 服务端后台管理列表使用的选课系统摘要（不含名单与创建者摘要） */
@@ -544,21 +203,51 @@ interface MutationOutcome<T> {
   broadcast: boolean
 }
 
+type AllowlistUpdate =
+  | { kind: 'preserve' }
+  | { kind: 'clear' }
+  | { kind: 'set'; values: string[] }
+
+function parseAllowlistUpdate(raw: unknown): AllowlistUpdate {
+  if (raw === undefined) return { kind: 'preserve' }
+  if (raw === null) return { kind: 'clear' }
+  if (!Array.isArray(raw)) throw new EnrollValidationError('允许名单格式不正确，应为学号列表')
+  if (raw.length > MAX_ENROLL_ALLOWLIST) {
+    throw new EnrollValidationError(`允许名单最多包含 ${MAX_ENROLL_ALLOWLIST} 个学号`)
+  }
+  const values: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string') throw new EnrollValidationError('允许名单中的学号格式不正确')
+    const normalized = normalizeStudentIdCandidate(item)
+    if (!normalized) throw new EnrollValidationError('允许名单中的学号格式不正确')
+    if (seen.has(normalized)) continue
+    seen.add(normalized)
+    values.push(normalized)
+  }
+  return { kind: 'set', values }
+}
+
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index])
+}
+
 /**
  * 多系统选课权威状态。
  *
  * 1. 所有名额裁决与课程管理都按系统串行排队，避免并发超卖；
- * 2. 持久化失败整体回滚内存并抛错，HTTP 层返回 503；
+ * 2. 持久化采用快照 + 追加 WAL（每次变更 fsync 小差异记录，定期压实），失败整体回滚内存并抛错，HTTP 层返回 503；
  * 3. 学生公开接口/WS 只暴露课程计数与本人选课，完整名单只出现在创建者后台；
- * 4. 学号由短期 identityToken 解析（identityToken 只存内存，不落盘）。
+ * 4. 学号由带系统实例绑定的短期 HMAC 签名 identityToken 解析（服务端只保留密钥环，不存储 token/学生明文）。
  */
 export class EnrollService {
   private systems = new Map<string, SystemRecord>()
   private nonces = new Map<string, NonceEntry>()
   private queues = new Map<string, Promise<void>>()
-  private identities = new Map<string, EnrollIdentityInfo>()
   private listeners = new Set<(systemId: string) => void>()
   private readonly store: FileEnrollStore | null
+  private readonly keyring: EnrollIdentityKeyring
+  private readonly identityTtlMs: number
   private readonly now: () => number
   private readonly identityVerifier: EnrollIdentityVerifier
   private readonly codeTaken: ((code: string) => boolean) | null
@@ -567,14 +256,26 @@ export class EnrollService {
 
   constructor(options: EnrollServiceOptions = {}) {
     this.now = options.now ?? (() => Date.now())
-    this.store = options.file ? new FileEnrollStore(options.file) : null
-    this.identityVerifier = options.identityVerifier ?? new LocalPlaceholderIdentityVerifier()
+    this.store = options.file ? new FileEnrollStore(options.file, options.persistence) : null
+    this.identityVerifier = options.identityVerifier ?? createDefaultEnrollIdentityVerifier()
     this.codeTaken = options.codeTaken ?? null
     const loaded = this.store?.load(this.now())
     if (loaded) {
       this.systems = new Map(loaded.systems.map((system) => [system.id, system]))
       this.nonces = loaded.nonces
     }
+    const keyringFile = options.identityKeyFile !== undefined
+      ? options.identityKeyFile
+      : options.file
+        ? enrollIdentityKeyringPath(options.file)
+        : null
+    this.keyring = new EnrollIdentityKeyring({
+      file: keyringFile,
+      secret: options.identitySecret,
+      now: this.now,
+      env: options.env,
+    })
+    this.identityTtlMs = resolveEnrollIdentityTtlMs({ identityTtlMs: options.identityTtlMs, env: options.env })
     this.sweepTimer = setInterval(() => {
       void this.processDueSchedules().catch((error) => {
         log.warn('schedule-sweep-failed', { error })
@@ -583,12 +284,18 @@ export class EnrollService {
     this.sweepTimer.unref?.()
   }
 
-  /** 停止定时开始的轮询定时器（由 stack shutdown 调用；未调用时 unref 也不阻塞进程退出） */
+  /** 停止定时开始的轮询定时器，并尽力把 WAL 压入快照（失败仅告警，不影响关闭流程） */
   close(): void {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer)
       this.sweepTimer = null
     }
+    this.store?.close({ systems: [...this.systems.values()], nonces: this.nonces })
+  }
+
+  /** 轮换学生身份签名密钥：保留旧密钥用于校验，旧 token 到期前仍有效；管理员凭证不受影响 */
+  rotateIdentityKey(): string {
+    return this.keyring.rotateActiveKey()
   }
 
   identityInfo(): EnrollPublicIdentityInfo {
@@ -614,10 +321,24 @@ export class EnrollService {
     this.store?.save({ systems: [...this.systems.values()], nonces: this.nonces })
   }
 
-  /** 读取时若已到定时开始时间但轮询尚未落盘，先返回生效后的生命周期视图 */
+  /** 读取时若已到定时开始/结束时间但轮询尚未落盘，先返回生效后的生命周期视图 */
   private systemView(system: SystemRecord): EnrollSystem {
     const view = publicSystem(system)
-    if (system.phase === 'pending' && system.startAt !== null && system.startAt <= this.now()) {
+    if (system.phase === 'closed') return view
+    const now = this.now()
+    if (system.closeAt !== null && system.closeAt <= now) {
+      const startedAt = system.startedAt ??
+        (system.startAt !== null && system.startAt <= now ? system.startAt : null)
+      return {
+        ...view,
+        phase: 'closed',
+        startAt: null,
+        startedAt,
+        closeAt: null,
+        closedAt: system.closeAt,
+      }
+    }
+    if (system.phase === 'pending' && system.startAt !== null && system.startAt <= now) {
       return {
         ...view,
         phase: 'open',
@@ -668,6 +389,31 @@ export class EnrollService {
     return timingSafeEqual(digest, record.ownerHash)
   }
 
+  /**
+   * 替换创建者凭证摘要（供后续创建者权限转移使用）：
+   * 校验摘要格式、要求系统存在且已有创建者；持久化失败回滚并重抛。
+   * 不推进 stateVersion，也不通知监听者（不产生公开状态变更广播）。
+   */
+  async rotateOwnerHash(systemIdRaw: string, newOwnerHash: string): Promise<void> {
+    if (typeof newOwnerHash !== 'string' || !OWNER_HASH_RE.test(newOwnerHash)) {
+      throw new EnrollValidationError('创建者凭证格式不正确')
+    }
+    const systemId = this.resolve(systemIdRaw)
+    if (!systemId) throw new EnrollNotFoundError()
+    await this.enqueue(systemId, async () => {
+      const system = this.systemRecord(systemId)
+      if (!system) throw new EnrollNotFoundError()
+      const beforeSystem = cloneSystemRecord(system)
+      system.ownerHash = newOwnerHash
+      try {
+        this.persist()
+      } catch (error) {
+        this.systems.set(systemId, beforeSystem)
+        throw error
+      }
+    })
+  }
+
   createSystem(input: unknown, ownerHash: string): EnrollSystem {
     if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
     const title = normalizeEnrollTitle(input.title)
@@ -698,10 +444,13 @@ export class EnrollService {
         phase: 'pending',
         startAt: null,
         startedAt: null,
+        closeAt: null,
         closedAt: null,
         studentIdPattern: DEFAULT_STUDENT_ID_PATTERN,
         studentIdHint: '',
+        allowedStudentIds: [],
         courses,
+        instanceId: newSystemInstanceId(),
       }
       this.systems.set(code, record)
       try {
@@ -737,6 +486,22 @@ export class EnrollService {
     system.startAt = null
     system.startedAt = scheduledAt
     system.closedAt = null
+    // 保留 closeAt：定时结束后仍应在到点时自动关闭
+    system.stateVersion += 1
+    system.updatedAt = now
+    return true
+  }
+
+  /** 到点的定时结束：未开始或进行中的系统均自动关闭，使用计划时间作为 closedAt */
+  private applyDueClose(system: SystemRecord): boolean {
+    if (system.phase === 'closed' || system.closeAt === null) return false
+    const now = this.now()
+    if (system.closeAt > now) return false
+    const scheduledAt = system.closeAt
+    system.phase = 'closed'
+    system.startAt = null
+    system.closeAt = null
+    system.closedAt = scheduledAt
     system.stateVersion += 1
     system.updatedAt = now
     return true
@@ -752,7 +517,7 @@ export class EnrollService {
     }
   }
 
-  /** 在系统队列内执行一次变更：自动处理到点的定时开始，持久化失败整体回滚 */
+  /** 在系统队列内执行一次变更：自动处理到点的定时开始/结束，持久化失败整体回滚 */
   private mutateRecord<T>(
     systemId: string,
     mutate: (system: SystemRecord) => MutationOutcome<T>,
@@ -762,17 +527,18 @@ export class EnrollService {
     const beforeSystem = cloneSystemRecord(system)
     const beforeNonces = new Map(this.nonces)
     let outcome: MutationOutcome<T>
-    let autoStarted = false
+    let autoChanged = false
     try {
-      autoStarted = this.applyDueStart(system)
+      if (this.applyDueStart(system)) autoChanged = true
+      if (this.applyDueClose(system)) autoChanged = true
       outcome = mutate(system)
-      if (outcome.persist || autoStarted) this.persist()
+      if (outcome.persist || autoChanged) this.persist()
     } catch (error) {
       this.systems.set(systemId, beforeSystem)
       this.nonces = beforeNonces
       throw error
     }
-    return { value: outcome.value, broadcast: outcome.broadcast || autoStarted }
+    return { value: outcome.value, broadcast: outcome.broadcast || autoChanged }
   }
 
   private async mutateSystem<T>(
@@ -788,7 +554,10 @@ export class EnrollService {
     })
   }
 
-  /** 手动立即开始选课；已开始系统幂等返回当前状态，已结束系统拒绝重新开始 */
+  /**
+   * 手动立即开始选课；已开始系统幂等返回当前状态，已结束系统拒绝重新开始。
+   * 若定时结束时间已到，mutateRecord 会先应用自动关闭，因此这里会按已结束拒绝。
+   */
   async startSystem(systemIdRaw: string): Promise<EnrollSystem> {
     return this.mutateSystem(systemIdRaw, (system) => {
       if (system.phase === 'closed') throw new EnrollConflictError('选课已结束，不能重新开始')
@@ -806,7 +575,7 @@ export class EnrollService {
 
   /**
    * 关闭选课（未开始或进行中均可关闭；关闭后不可重新开始）。
-   * 学生端仍可凭身份查看课程与个人选课结果，但选课/退课会被拒绝。
+   * 学生端仍可凭身份查看课程与个人选课结果，但选课/退课会被拒绝。手动关闭会取消尚未到达的定时结束。
    */
   async closeSystem(systemIdRaw: string): Promise<EnrollSystem> {
     return this.mutateSystem(systemIdRaw, (system) => {
@@ -814,6 +583,7 @@ export class EnrollService {
       const now = this.now()
       system.phase = 'closed'
       system.startAt = null
+      system.closeAt = null
       system.closedAt = now
       system.stateVersion += 1
       system.updatedAt = now
@@ -824,6 +594,7 @@ export class EnrollService {
   /**
    * 设置/取消定时开始：仅未开始阶段可用；startAt=null 表示取消定时开始。
    * 到点后由 processDueSchedules 自动切换为进行中并广播（持久化失败自动回滚，下轮重试）。
+   * 已设置定时结束时，定时开始时间必须早于定时结束时间。
    */
   async scheduleStart(systemIdRaw: string, input: unknown): Promise<EnrollSystem> {
     if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
@@ -843,6 +614,9 @@ export class EnrollService {
       if (startAt !== null && startAt <= now) {
         throw new EnrollValidationError('定时开始时间必须晚于当前时间')
       }
+      if (startAt !== null && system.closeAt !== null && startAt >= system.closeAt) {
+        throw new EnrollValidationError('定时开始时间必须早于定时结束时间')
+      }
       if (system.startAt === startAt) {
         return { value: publicSystem(system), persist: false, broadcast: false }
       }
@@ -854,13 +628,56 @@ export class EnrollService {
   }
 
   /**
-   * 创建者配置学生标识的正则校验与提示文字。
+   * 设置/取消定时结束（自动关闭）：未开始或进行中阶段可用；closeAt=null 表示取消定时结束。
+   * 到点后由 processDueSchedules 自动关闭并广播；手动关闭会清空 closeAt。
+   * 未开始且已设置定时开始时，定时结束时间必须晚于定时开始时间。
+   */
+  async scheduleClose(systemIdRaw: string, input: unknown): Promise<EnrollSystem> {
+    if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
+    if (!('closeAt' in input)) throw new EnrollValidationError('缺少定时结束时间')
+    const raw = input.closeAt
+    if (raw !== null && !isValidEnrollCloseAt(raw)) {
+      throw new EnrollValidationError('定时结束时间需为正整数毫秒时间戳')
+    }
+    const closeAt = raw as number | null
+    return this.mutateSystem(systemIdRaw, (system) => {
+      if (system.phase === 'closed') {
+        throw new EnrollConflictError('选课已结束，不能修改定时结束时间')
+      }
+      const now = this.now()
+      if (closeAt !== null && closeAt <= now) {
+        throw new EnrollValidationError('定时结束时间必须晚于当前时间')
+      }
+      if (closeAt !== null && system.phase === 'pending' && system.startAt !== null &&
+          closeAt <= system.startAt) {
+        throw new EnrollValidationError('定时结束时间必须晚于定时开始时间')
+      }
+      if (system.closeAt === closeAt) {
+        return { value: publicSystem(system), persist: false, broadcast: false }
+      }
+      system.closeAt = closeAt
+      system.stateVersion += 1
+      system.updatedAt = now
+      return { value: publicSystem(system), persist: true, broadcast: true }
+    })
+  }
+
+  /**
+   * 创建者配置学生标识的正则校验、提示文字与允许名单。
    * 正则按整串匹配；已有学生名单不受规则变更影响，新识别/新选课按新规则校验。
+   * allowedStudentIds：undefined 保留原名单；null 或空数组清空；数组则规范化、去重、
+   * 校验每一项匹配生效的正则并保存。任何校验失败都不会修改状态或广播。
    */
   async setStudentIdRule(systemIdRaw: string, input: unknown): Promise<EnrollSystem> {
     if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
-    const validated = validateStudentIdPattern(input.pattern)
-    if (!validated.ok) throw new EnrollValidationError(validated.error)
+    const allowlistUpdate = parseAllowlistUpdate(input.allowedStudentIds)
+    // 允许名单可以单独更新（沿用现有正则）；其余情况保持原有行为：必须提供合法 pattern
+    let validatedPattern: string | undefined
+    if ('pattern' in input || allowlistUpdate.kind === 'preserve') {
+      const validated = validateStudentIdPattern(input.pattern)
+      if (!validated.ok) throw new EnrollValidationError(validated.error)
+      validatedPattern = validated.value
+    }
     let nextHint: string | undefined
     if ('hint' in input) {
       const parsedHint = normalizeStudentIdHint(input.hint)
@@ -870,40 +687,60 @@ export class EnrollService {
       nextHint = parsedHint
     }
     return this.mutateSystem(systemIdRaw, (system) => {
-      const pattern = validated.value
+      const pattern = validatedPattern !== undefined ? validatedPattern : system.studentIdPattern
       const hint = nextHint !== undefined ? nextHint : system.studentIdHint
-      if (system.studentIdPattern === pattern && system.studentIdHint === hint) {
+      let allowed: string[]
+      if (allowlistUpdate.kind === 'preserve') {
+        allowed = system.allowedStudentIds
+      } else if (allowlistUpdate.kind === 'clear') {
+        allowed = []
+      } else {
+        for (const studentId of allowlistUpdate.values) {
+          if (!testStudentIdPattern(pattern, studentId)) {
+            throw new EnrollValidationError(`允许名单中的学号「${studentId}」不符合学生标识规则`)
+          }
+        }
+        allowed = allowlistUpdate.values
+      }
+      if (system.studentIdPattern === pattern && system.studentIdHint === hint &&
+          sameStringList(system.allowedStudentIds, allowed)) {
         return { value: publicSystem(system), persist: false, broadcast: false }
       }
       system.studentIdPattern = pattern
       system.studentIdHint = hint
+      system.allowedStudentIds = [...allowed]
       system.stateVersion += 1
       system.updatedAt = this.now()
       return { value: publicSystem(system), persist: true, broadcast: true }
     })
   }
 
-  /** 轮询/手动触发所有到点的定时开始；也可由测试在不等待定时器的情况下直接调用 */
+  /** 轮询/手动触发所有到点的定时开始与定时结束；也可由测试在不等待定时器的情况下直接调用 */
   processDueSchedules(): Promise<void> {
     if (this.sweepPromise) return this.sweepPromise
     const run = (async () => {
       const now = this.now()
       const due = [...this.systems.values()]
-        .filter((system) => system.ownerHash !== null && system.phase === 'pending' &&
-          system.startAt !== null && system.startAt <= now)
+        .filter((system) => system.ownerHash !== null &&
+          ((system.phase === 'pending' && system.startAt !== null && system.startAt <= now) ||
+            (system.phase !== 'closed' && system.closeAt !== null && system.closeAt <= now)))
         .map((system) => system.id)
       for (const systemId of due) {
         try {
           await this.enqueue(systemId, async () => {
             const system = this.systemRecord(systemId)
-            if (!system || system.phase !== 'pending' || system.startAt === null || system.startAt > this.now()) return
+            if (!system) return
+            const current = this.now()
+            const startDue = system.phase === 'pending' && system.startAt !== null && system.startAt <= current
+            const closeDue = system.phase !== 'closed' && system.closeAt !== null && system.closeAt <= current
+            if (!startDue && !closeDue) return
             const outcome = this.mutateRecord<EnrollSystem>(systemId, (sys) => ({
               value: this.systemView(sys), persist: false, broadcast: false,
             }))
             if (outcome.broadcast) this.notify(systemId)
           })
         } catch (error) {
-          log.warn('schedule-start-failed', { system: systemId, error })
+          log.warn('schedule-apply-failed', { system: systemId, error })
         }
       }
     })()
@@ -917,8 +754,9 @@ export class EnrollService {
 
   /**
    * 删除整个选课系统（创建者后台或服务端后台管理）：
-   * 与选课/课程变更共用系统队列；清理课程、名单、幂等 nonce、本系统身份 token 并持久化，
-   * 失败时整体回滚；成功后通知监听者（WS 广播会断开该系统的在线订阅）。
+   * 与选课/课程变更共用系统队列；清理课程、名单、幂等 nonce 并持久化，
+   * 失败时整体回滚；成功后尽力压实快照并通知监听者（WS 广播会断开该系统的在线订阅）。
+   * 身份 token 因系统不存在而失效；即便之后用同一短码重建，实例标识不同也会拒绝旧 token。
    */
   async deleteSystem(systemIdRaw: string): Promise<EnrollSystem> {
     const systemId = this.resolve(systemIdRaw)
@@ -928,23 +766,23 @@ export class EnrollService {
       if (!system) throw new EnrollNotFoundError('选课系统不存在')
       const beforeSystem = cloneSystemRecord(system)
       const beforeNonces = new Map(this.nonces)
-      const removedIdentities = new Map<string, EnrollIdentityInfo>()
-      for (const [token, info] of this.identities) {
-        if (info.systemId === systemId) removedIdentities.set(token, info)
-      }
       this.systems.delete(systemId)
       const prefix = `${systemId}:`
       for (const key of [...this.nonces.keys()]) {
         if (key.startsWith(prefix)) this.nonces.delete(key)
       }
-      for (const token of removedIdentities.keys()) this.identities.delete(token)
       try {
         this.persist()
       } catch (error) {
         this.systems.set(systemId, beforeSystem)
         this.nonces = beforeNonces
-        for (const [token, info] of removedIdentities) this.identities.set(token, info)
         throw error
+      }
+      // 删除后尽力压实（失败不影响已成功的删除；WAL 仍保留可恢复）
+      try {
+        this.store?.compact()
+      } catch (error) {
+        log.warn('delete-compact-failed', { system: systemId, error })
       }
       const result = this.systemView(system)
       this.notify(systemId)
@@ -955,12 +793,6 @@ export class EnrollService {
   subscribe(listener: (systemId: string) => void): () => void {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
-  }
-
-  private pruneIdentities(now: number): void {
-    for (const [token, info] of this.identities) {
-      if (info.expiresAt <= now) this.identities.delete(token)
-    }
   }
 
   /** 当前系统的身份识别实现信息；学生前端用于说明是否为占位认证 */
@@ -1009,18 +841,16 @@ export class EnrollService {
       return this.identifyFailure('INVALID', '身份识别返回的学号不符合本系统的校验规则')
     }
     const verifiedStudentId = verifiedCandidate
+    // 配置了允许名单时，校验通过的学生仍必须在名单内，否则不签发身份 token
+    if (record.allowedStudentIds.length > 0 && !record.allowedStudentIds.includes(verifiedStudentId)) {
+      return this.identifyFailure('REJECTED', '该学号不在本系统的允许名单中，请联系老师')
+    }
     const finalDisplayName = verification.displayName !== undefined
       ? normalizeEnrollDisplayName(verification.displayName)
       : displayName
     const provider = verification.provider?.trim() || this.identityVerifier.name
     const provisional = verification.provisional ?? this.identityVerifier.provisional
     const now = this.now()
-    this.pruneIdentities(now)
-    while (this.identities.size >= MAX_ENROLL_IDENTITY_TOKENS) {
-      const oldest = this.identities.keys().next().value as string | undefined
-      if (oldest === undefined) break
-      this.identities.delete(oldest)
-    }
     const identity: EnrollIdentityInfo = {
       systemId: record.id,
       studentId: verifiedStudentId,
@@ -1028,21 +858,24 @@ export class EnrollService {
       provider,
       provisional,
       verifiedAt: now,
-      expiresAt: now + ENROLL_IDENTITY_TTL_MS,
+      expiresAt: now + this.identityTtlMs,
     }
-    const identityToken = randomBytes(24).toString('base64url')
-    this.identities.set(identityToken, identity)
+    const identityToken = this.keyring.issue(
+      { systemId: record.id, systemInstance: systemInstanceId(record) },
+      identity,
+    )
     return { ok: true, identityToken, identity: { ...identity } }
   }
 
   resolveIdentity(systemIdRaw: string, token: unknown): EnrollIdentityInfo | null {
     const record = this.systemRecord(systemIdRaw)
-    if (!record || typeof token !== 'string' || token.length < 16 || token.length > 128) return null
-    const now = this.now()
-    this.pruneIdentities(now)
-    const identity = this.identities.get(token)
-    if (!identity || identity.systemId !== record.id || identity.expiresAt <= now) return null
-    return { ...identity }
+    if (!record || typeof token !== 'string' || token.length > MAX_ENROLL_IDENTITY_TOKEN_LENGTH) return null
+    const verified = this.keyring.verify(token, this.now())
+    if (!verified) return null
+    if (verified.claims.systemId !== record.id) return null
+    // 绑定系统实例：删除后同短码重建的系统实例不同，旧 token 不会通过
+    if (verified.claims.systemInstance !== systemInstanceId(record)) return null
+    return { ...verified.identity }
   }
 
   /** 脱敏公开快照：无名单/无他人学号；viewer 只包含调用者本人的选课结果 */
@@ -1089,6 +922,7 @@ export class EnrollService {
       version: record.stateVersion,
       updatedAt: record.updatedAt,
       courses: record.courses.map(adminCourse),
+      allowedStudentIds: [...record.allowedStudentIds],
     }
   }
 

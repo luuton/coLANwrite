@@ -7,7 +7,7 @@ import {
 
 function makeState(): EnrollPublicState {
   return {
-    system: { id: 'SYS001', title: '测试选课', createdAt: 90, updatedAt: 100, phase: 'open', startAt: null, startedAt: 90, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' },
+    system: { id: 'SYS001', title: '测试选课', createdAt: 90, updatedAt: 100, phase: 'open', startAt: null, startedAt: 90, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false },
     version: 1,
     updatedAt: 100,
     courses: [
@@ -65,12 +65,12 @@ test('乐观选课：只更新课程计数与本机学生状态，满员/已选/
 
 test('乐观叠加只在进行中阶段生效：未开始与已结束不叠加占位', () => {
   const pending = makeState()
-  pending.system = { ...pending.system, phase: 'pending', startAt: 120, startedAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' }
+  pending.system = { ...pending.system, phase: 'pending', startAt: 120, startedAt: null, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false }
   const pendingViewer = withViewer(pending, 'S2', [])
   assert.equal(applyPendingEnroll(pendingViewer, 'c1', action('enroll', 'S2')), pendingViewer)
 
   const closed = makeState()
-  closed.system = { ...closed.system, phase: 'closed', startAt: null, startedAt: 90, closedAt: 120, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' }
+  closed.system = { ...closed.system, phase: 'closed', startAt: null, startedAt: 90, closeAt: null, closedAt: 120, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false }
   const closedViewer = withViewer(closed, 'S2', [])
   assert.equal(applyPendingEnroll(closedViewer, 'c1', action('enroll', 'S2')), closedViewer)
   assert.equal(applyPendingEnroll(closed, 'c1', action('drop', 'S1')), closed)
@@ -171,7 +171,7 @@ test('公开状态深拷贝：合并结果不与输入共享嵌套结构', () =>
 
 test('权威快照合并：按课程版本拒绝过期、旧帧保留缺课、脱敏 viewer=null 不覆盖本地身份', () => {
   const current: EnrollPublicState = {
-    system: { id: 'SYS001', title: '当前系统名', createdAt: 90, updatedAt: 500, phase: 'open', startAt: null, startedAt: 90, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' },
+    system: { id: 'SYS001', title: '当前系统名', createdAt: 90, updatedAt: 500, phase: 'open', startAt: null, startedAt: 90, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false },
     version: 5,
     updatedAt: 500,
     courses: [
@@ -187,7 +187,7 @@ test('权威快照合并：按课程版本拒绝过期、旧帧保留缺课、�
   }
   // WS 脱敏广播帧：viewer=null，身份/系统信息可能是旧的；c1 过期、c2 比当前新、缺少 c3
   const staleIncoming: EnrollPublicState = {
-    system: { id: 'SYS001', title: '旧标题', createdAt: 90, updatedAt: 400, phase: 'open', startAt: null, startedAt: 90, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' },
+    system: { id: 'SYS001', title: '旧标题', createdAt: 90, updatedAt: 400, phase: 'open', startAt: null, startedAt: 90, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false },
     version: 4,
     updatedAt: 400,
     courses: [
@@ -222,7 +222,7 @@ test('权威快照合并：按课程版本拒绝过期、旧帧保留缺课、�
 
   // 较新的完整快照：允许管理后台移除课程，更新系统/身份信息；viewer=null 仍保留本地身份并过滤已移除课程
   const freshIncoming: EnrollPublicState = {
-    system: { id: 'SYS001', title: '新系统名', createdAt: 90, updatedAt: 600, phase: 'open', startAt: null, startedAt: 90, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' },
+    system: { id: 'SYS001', title: '新系统名', createdAt: 90, updatedAt: 600, phase: 'open', startAt: null, startedAt: 90, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false },
     version: 6,
     updatedAt: 600,
     courses: [
@@ -253,7 +253,7 @@ test('权威快照合并：按课程版本拒绝过期、旧帧保留缺课、�
 
   // 带身份查询返回的 viewer 非空时替换本地身份（更换学号/重新识别后以服务端为准）
   const identified: EnrollPublicState = {
-    system: { id: 'SYS001', title: '最终标题', createdAt: 90, updatedAt: 700, phase: 'open', startAt: null, startedAt: 90, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '' },
+    system: { id: 'SYS001', title: '最终标题', createdAt: 90, updatedAt: 700, phase: 'open', startAt: null, startedAt: 90, closeAt: null, closedAt: null, studentIdPattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$', studentIdHint: '', allowlistEnabled: false },
     version: 7,
     updatedAt: 700,
     courses: [

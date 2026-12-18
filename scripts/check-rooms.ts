@@ -72,16 +72,32 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   broken.searchParams.set('mode', 'ws')
   broken.searchParams.set('observe', '1')
   await b.goto(broken.href)
+  // Hocuspocus 首次连接失败后会短暂进入"连接中"再回"已离线"。记录这次抖动：
+  // 检测结果必须保留，ServerCheck 不能在期间被卸载后重置回初始状态。
+  await b.locator('.status-badge').waitFor()
+  await b.evaluate(() => {
+    const badge = document.querySelector('.status-badge')
+    if (!badge) throw new Error('status-badge 不存在')
+    ;(window as unknown as { __sawConnecting?: boolean }).__sawConnecting = false
+    new MutationObserver(() => {
+      if (badge.classList.contains('phase-connecting')) (window as unknown as { __sawConnecting?: boolean }).__sawConnecting = true
+    }).observe(badge, { attributes: true, attributeFilter: ['class'] })
+  })
   await button(b, '检测连接').click()
-  const probe = b.getByRole('link', { name: '在新窗口检查服务端' })
+  const probe = b.getByRole('link', { name: '在新窗口检查服务' })
   await probe.waitFor()
   assert.equal(await probe.getAttribute('href'), 'https://localhost:1/api/health')
-  await button(b, '设置').click()
-  await b.getByRole('dialog').getByLabel('服务端地址').fill(new URL(url).origin)
+  await b.waitForFunction(() => (window as unknown as { __sawConnecting?: boolean }).__sawConnecting === true)
+  await b.locator('.status-badge.phase-offline').waitFor()
+  await probe.waitFor()
+  assert.equal(await probe.getAttribute('href'), 'https://localhost:1/api/health')
+  await b.locator('.server-check [role="status"]').filter({ hasText: '当前页面无法访问服务' }).waitFor()
+  await b.getByRole('region', { name: '服务地址' }).getByRole('button', { name: '设置', exact: true }).click()
+  await b.getByRole('dialog').getByLabel('服务地址').fill(new URL(url).origin)
   await button(b, '保存并重连').click()
   await checkObserver(a, b)
   assert.equal(new URL(b.url()).searchParams.get('server'), new URL(url).origin)
-  await button(b, '设置').click()
+  await b.getByRole('region', { name: '服务地址' }).getByRole('button', { name: '设置', exact: true }).click()
   await button(b, '恢复同源').click()
   await b.waitForURL(href => !href.searchParams.has('server'))
   await checkObserver(a, b)

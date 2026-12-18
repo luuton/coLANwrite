@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
 import { FindBar } from './FindBar.tsx'
+import { SlashMenu } from './SlashMenu.tsx'
 import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
 import { loadPageTheme, pageThemeValue, savePageTheme, type PageThemeId } from './pageTheme.ts'
 
@@ -10,13 +11,16 @@ interface EditorPaneProps {
   editor: Editor | null
   editable: boolean
   loading: boolean
+  /** 正在跟随的协作者名称；null/未传表示未开启跟随视角 */
+  followName?: string | null
+  onStopFollow?: () => void
 }
 
 interface CharacterCounter {
   characters: () => number
 }
 
-export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
+export function EditorPane({ editor, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
   // 字数由 CharacterCount 扩展在每次事务后重新计算，这里只读它的结果。
   // storage 的类型没有并入 TipTap 的声明，只能按结构断言。
   const characters = useEditorState({
@@ -71,6 +75,16 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
       {findOpen && editor && (
         <FindBar editor={editor} editable={editable} onClose={() => setFindOpen(false)} />
       )}
+      {followName && (
+        <div className="editor-follow-banner" role="status">
+          <span>正在跟随 {followName} 的视口</span>
+          {onStopFollow && (
+            <button type="button" className="editor-follow-stop" onClick={onStopFollow}>
+              退出跟随 (Esc)
+            </button>
+          )}
+        </div>
+      )}
       <div className="editor-scroll">
         {loading && (
           <div className="editor-loading" role="status">
@@ -79,6 +93,7 @@ export function EditorPane({ editor, editable, loading }: EditorPaneProps) {
         )}
         <EditorContent editor={editor} />
       </div>
+      <SlashMenu editor={editor} editable={editable} />
       <div className="editor-footer">
         <button
           type="button"

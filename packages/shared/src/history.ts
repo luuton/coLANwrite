@@ -144,42 +144,65 @@ export class HistoryRecorder {
     }
   }
 
-  /** 逐帧回放：返回每个增量应用后的文本快照，用于时间轴 */
-  frames(opts: { fragmentName?: string } = {}): HistoryFrame[] {
-    const fragmentName = opts.fragmentName ?? 'default'
-    const doc = new Y.Doc()
+  /** 轻量元数据列表，用于时间轴；不逐帧重建文本（大文档下避免 O(帧数 × 字数)） */
+  frameMetas(): HistoryFrameMeta[] {
+    return this.entries.map((e) => ({
+      seq: e.seq,
+      t: e.t,
+      bytes: e.bytes,
+      origin: e.origin,
+    }))
+  }
 
-    if (this.baseline) {
-      try { Y.applyUpdate(doc, this.baseline) } catch { console.warn('[history] 基线损坏，逐帧回放从空文档开始') }
-    }
+  /** 逐帧元数据（兼容命名）：与 frameMetas() 相同，不包含文本 */
+  frames(): HistoryFrameMeta[] {
+    return this.frameMetas()
+  }
 
-    const out: HistoryFrame[] = []
-    for (const e of this.entries) {
-      try {
-        Y.applyUpdate(doc, e.update)
-      } catch {
-        console.warn('[history] 跳过损坏的历史帧', e.seq)
-        continue
-      }
-      const fragment = doc.getXmlFragment(fragmentName)
-      out.push({
-        seq: e.seq,
-        t: e.t,
-        bytes: e.bytes,
-        origin: e.origin,
-        text: xmlToText(fragment.toString()),
-        xmlLength: fragment.length,
-      })
+  /**
+   * 按需重建单帧文本与结构长度：只回放到指定 seq，不计算其它帧。
+   * 目标序号不存在（早于首条或落在被跳过/损坏的帧）时返回 null。
+   */
+  frameAt(seq: number, opts: { fragmentName?: string } = {}): HistoryFrame | null {
+    const { doc, text, xmlLength, at } = this.replay(seq, opts)
+    doc.destroy()
+    if (!at || at.seq !== seq) return null
+    return {
+      seq: at.seq,
+      t: at.t,
+      bytes: at.bytes,
+      origin: at.origin,
+      text,
+      xmlLength,
     }
-    return out
   }
 }
 
-export interface HistoryFrame {
+/**
+ * 时间轴采样：帧数不超过 maxPoints 时原样返回；否则在首尾之间均匀采样，
+ * 始终保留第一帧与最后一帧（用于“恢复到最新”）。纯函数，不修改输入。
+ */
+export function sampleHistoryFrames<T>(frames: readonly T[], maxPoints = 200): T[] {
+  if (maxPoints < 1) return []
+  if (frames.length <= maxPoints) return frames.slice()
+  if (maxPoints === 1) return [frames[frames.length - 1]!]
+  const out: T[] = []
+  const step = (frames.length - 1) / (maxPoints - 1)
+  for (let i = 0; i < maxPoints; i++) {
+    const index = Math.round(i * step)
+    if (out.length === 0 || out[out.length - 1] !== frames[index]) out.push(frames[index]!)
+  }
+  return out
+}
+
+export interface HistoryFrameMeta {
   seq: number
   t: number
   bytes: number
   origin: UpdateOrigin
+}
+
+export interface HistoryFrame extends HistoryFrameMeta {
   text: string
   xmlLength: number
 }
