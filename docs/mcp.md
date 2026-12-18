@@ -165,6 +165,7 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 - `savePath` 指向其他路径：视为完整文件路径，父目录会按需创建；目标已存在且位于 `COLANWRITE_EXPORT_DIR` 之外时拒绝覆盖。
 - 符号链接目标一律拒绝；新目录以 `0700`、文件以 `0600` 尽力设置权限（Windows/受限文件系统不支持时忽略 chmod）。
 - MCP 结果只返回路径与大小，不把 `.xlsx`/`.csv` 以 base64 塞进上下文，避免大文件污染对话上下文。
+- MCP 仍直接调用现有 `GET .../export.xlsx|csv` 流式接口，不创建或轮询 HTTP 后台导出任务（`.../export-jobs`）；后台任务队列与 24 小时下载面板目前仅在 Web 创建者管理页使用（见 `docs/excel-export.md`）。
 
 ### 进度通知
 

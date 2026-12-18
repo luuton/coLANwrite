@@ -101,7 +101,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   margin: 0;
   letter-spacing: -0.02em;
   color: var(--primary-ink);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
 }
+.app-title:hover { opacity: 0.86; }
 
 .app-title span {
   background: linear-gradient(120deg, #1e40af 0%, #3b82f6 72%);
@@ -668,6 +671,18 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   align-items: center;
   justify-content: center;
   gap: 8px;
+  width: fit-content;
+  margin: 0 auto;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.lobby-brand:hover { opacity: 0.86; }
+.app-title:focus-visible,
+.lobby-brand:focus-visible,
+.collect-brand-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 4px;
 }
 
 .lobby-header h1 {
@@ -2829,6 +2844,15 @@ textarea.input { resize: vertical; min-height: 44px; }
 .collect-back-link:hover { color: var(--primary); }
 .collect-page-title { display: flex; align-items: center; gap: 9px; }
 .collect-page-title h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
+.collect-brand-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+}
+.collect-brand-link:hover { opacity: 0.86; }
 .collect-page-lead { margin: 0; max-width: 78ch; font-size: 0.8125rem; color: var(--text-muted); }
 .collect-mode-note {
   margin: 0;
@@ -4067,4 +4091,98 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   padding: 8px 10px;
   color: var(--text-faint);
   font-size: 0.75rem;
+}
+
+/* ========== 后台导出任务面板 ========== */
+.export-jobs-panel {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.export-jobs-head h2 {
+  margin: 0 0 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.export-jobs-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.export-jobs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.export-job {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.export-job.is-queued,
+.export-job.is-running {
+  border-left: 3px solid var(--primary);
+}
+
+.export-job.is-succeeded {
+  border-left: 3px solid var(--success);
+}
+
+.export-job.is-failed {
+  border-left: 3px solid var(--danger);
+}
+
+.export-job-info {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.export-job-info strong {
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+.export-job-meta {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.export-job-download {
+  flex: 0 0 auto;
+}
+
+.export-job-spinner {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: export-job-spin 0.9s linear infinite;
+}
+
+@keyframes export-job-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-job-spinner { animation: none; }
 }

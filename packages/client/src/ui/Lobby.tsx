@@ -386,10 +386,10 @@ export function Lobby({
     return (
       <div className="lobby">
         <header className="lobby-header">
-          <div className="lobby-brand">
+          <a className="lobby-brand" href="/" title="返回主页">
             <BrandMark size={30} />
             <h1>coLANwrite</h1>
-          </div>
+          </a>
         </header>
         <section className="lobby-card">
           <h2>加入房间 <code className="room-code">{code}</code>
@@ -416,10 +416,10 @@ export function Lobby({
   return (
     <div className="lobby">
       <header className="lobby-header">
-        <div className="lobby-brand">
+        <a className="lobby-brand" href="/" title="返回主页">
           <BrandMark size={38} />
           <h1>coLANwrite</h1>
-        </div>
+        </a>
         <p className="lobby-tagline">
           局域网内实时协作，不依赖公网，数据留在你自己的设备上
         </p>

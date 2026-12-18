@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createReadStream } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -10,6 +11,14 @@ import {
   normalizeOwnerTransferCode, OWNER_TRANSFER_CODE_LENGTH,
   type OwnerTransferKind, type OwnerTransferRedeemResponse,
 } from '@colanwrite/shared/ownerTransfer'
+import {
+  isExportJobFormat, isExportJobId,
+  type ExportJobFormat, type ExportJobKind,
+} from '@colanwrite/shared/exportJobs'
+import {
+  ExportJobBusyError, ExportJobLimitError, ExportJobPersistenceError,
+  type ExportJobDownloadInfo, type ExportJobService,
+} from './export-jobs.ts'
 import {
   EnrollConflictError, EnrollNotFoundError, EnrollPersistenceError, EnrollValidationError,
   MAX_ENROLL_IDENTITY_TOKEN_LENGTH,
@@ -54,6 +63,8 @@ export interface FeatureApiContext {
   dropDocument?: (documentName: string) => Promise<boolean>
   /** 由 stack 注入：持久化操作审计存储（未启用时为 null/undefined） */
   auditStore?: AuditStore | null
+  /** 由 stack 注入：后台导出任务持久化队列（未启用时为 null/undefined） */
+  exportJobs?: ExportJobService | null
 }
 
 /** 每个服务栈可注入自己的防护/转移码存储；直接调用处理函数时退化为模块级默认值 */
@@ -159,6 +170,159 @@ async function sendStreamingExport(
   })
   await pipeline(Readable.from(payload.chunks), counter, res)
   return bytes
+}
+
+/** 发送后台任务已生成到磁盘的导出文件：带 Content-Length、Content-Disposition 与 no-store */
+async function sendStoredExport(
+  res: ServerResponse,
+  info: Extract<ExportJobDownloadInfo, { state: 'ready' }>,
+  contentType: string,
+): Promise<number> {
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': String(info.bytes),
+    'Content-Disposition': `attachment; filename="${info.asciiFilename}"; filename*=UTF-8''${encodeRfc5987(info.filename)}`,
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Expose-Headers': 'Content-Disposition',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  })
+  let bytes = 0
+  const counter = new Transform({
+    transform(chunk, _encoding, callback) {
+      bytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk))
+      callback(null, chunk)
+    },
+  })
+  await pipeline(createReadStream(info.filePath), counter, res)
+  return bytes
+}
+
+function respondExportJobError(res: ServerResponse, error: unknown): void {
+  if (error instanceof ExportJobBusyError) {
+    json(res, 409, { error: error.message })
+    return
+  }
+  if (error instanceof ExportJobLimitError) {
+    log.warn('export-job-limit', { error: error.message })
+    json(res, 503, { error: error.message })
+    return
+  }
+  if (error instanceof ExportJobPersistenceError) {
+    log.error('export-job-persist-failed', { error })
+    json(res, 503, { error: error.message })
+    return
+  }
+  throw error
+}
+
+/**
+ * 后台导出任务路由（选课/收集表共用）：
+ *   POST   <base>/export-jobs                 { format?: 'xlsx'|'csv' } -> 202 { job }
+ *   GET    <base>/export-jobs                 列表（新→旧，最多 20）
+ *   GET    <base>/export-jobs/:id             单个任务状态
+ *   GET    <base>/export-jobs/:id/download    已完成任务文件；未完成/失败 409，文件丢失 410
+ * 所有路由均先经过资源创建者鉴权；任务与资源短码绑定，不能跨资源读取。
+ */
+async function handleExportJobsRoute(params: {
+  req: IncomingMessage
+  res: ServerResponse
+  pathname: string
+  tail: string
+  kind: ExportJobKind
+  resourceId: string
+  context: FeatureApiContext
+  authorize: () => Promise<boolean>
+}): Promise<boolean> {
+  const { req, res, pathname, tail, kind, resourceId, context, authorize } = params
+  const createOrList = tail === 'export-jobs'
+  const jobMatch = /^export-jobs\/([^/]+)(?:\/(download))?$/.exec(tail)
+  if (!createOrList && !jobMatch) return false
+  if (!createOrList && req.method !== 'GET') return false
+
+  const exportJobs = context.exportJobs
+  if (!exportJobs) {
+    json(res, 404, { error: '后台导出任务未启用' })
+    return true
+  }
+  const { guards } = context
+  const auditScope = kind === 'enroll' ? { system: resourceId } : { form: resourceId }
+
+  if (createOrList && req.method === 'POST') {
+    if (!(await authorize())) return true
+    if (!allowFeatureRequest(req, res, guards, 'export', resourceId)) return true
+    const body = await readJsonObject(req, pathname)
+    if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
+    const rawFormat = body['format'] ?? 'xlsx'
+    if (!isExportJobFormat(rawFormat)) {
+      json(res, 400, { error: '导出格式仅支持 xlsx 或 csv' })
+      return true
+    }
+    const format: ExportJobFormat = rawFormat
+    try {
+      const job = exportJobs.create(kind, resourceId, format)
+      audit.info(`${kind}-export-job-created`, {
+        ...auditScope, actor: 'owner', job: job.id, format, ip: requestIp(req),
+      })
+      json(res, 202, { job })
+    } catch (error) {
+      respondExportJobError(res, error)
+    }
+    return true
+  }
+
+  if (createOrList && req.method === 'GET') {
+    if (!(await authorize())) return true
+    json(res, 200, { jobs: exportJobs.list(kind, resourceId) })
+    return true
+  }
+
+  if (!jobMatch) return false
+  if (!(await authorize())) return true
+  const jobId = decodeSegment(jobMatch[1] ?? '')
+  if (!jobId || !isExportJobId(jobId)) {
+    json(res, 404, { error: '导出任务不存在' })
+    return true
+  }
+  const isDownload = jobMatch[2] === 'download'
+  if (!isDownload) {
+    const job = exportJobs.get(kind, resourceId, jobId)
+    if (!job) { json(res, 404, { error: '导出任务不存在' }); return true }
+    json(res, 200, { job })
+    return true
+  }
+  if (!allowFeatureRequest(req, res, guards, 'export', resourceId)) return true
+  const info = exportJobs.getDownloadInfo(kind, resourceId, jobId)
+  if (!info) { json(res, 404, { error: '导出任务不存在' }); return true }
+  if (info.state === 'not-ready') {
+    json(res, 409, { error: '导出任务尚未完成，请稍后重试', job: info.job })
+    return true
+  }
+  if (info.state === 'failed') {
+    json(res, 409, { error: info.job.error ?? '导出任务失败，请重新创建导出任务', job: info.job })
+    return true
+  }
+  if (info.state === 'missing') {
+    json(res, 410, { error: info.job.error ?? '导出文件已丢失，请重新创建导出任务', job: info.job })
+    return true
+  }
+  try {
+    const bytes = await sendStoredExport(
+      res,
+      info,
+      info.job.format === 'csv' ? CSV_MIME : XLSX_MIME,
+    )
+    audit.info(`${kind}-export-job-downloaded`, {
+      ...auditScope, actor: 'owner', job: info.job.id, format: info.job.format, bytes, ip: requestIp(req),
+    })
+  } catch (error) {
+    if (!res.headersSent) throw error
+    log.warn(`${kind}-export-job-download-failed`, {
+      ...auditScope, actor: 'owner', job: info.job.id, format: info.job.format, ip: requestIp(req), error,
+    })
+    res.destroy()
+  }
+  return true
 }
 
 async function readBody(req: IncomingMessage, limit = 1 << 20): Promise<string> {
@@ -496,6 +660,11 @@ export async function handleEnrollApi(
       json(res, 200, { system })
       return true
     }
+
+    if (await handleExportJobsRoute({
+      req, res, pathname, tail, kind: 'enroll', resourceId: systemId, context,
+      authorize: () => authorizeEnrollOwner(req, res, service, guards, systemId),
+    })) return true
 
     if ((tail === 'export.xlsx' || tail === 'export.csv') && req.method === 'GET') {
       const format = tail === 'export.csv' ? 'csv' : 'xlsx'
@@ -842,6 +1011,11 @@ export async function handleFormsApi(
       json(res, 200, list)
       return true
     }
+
+    if (await handleExportJobsRoute({
+      req, res, pathname, tail, kind: 'collect', resourceId: formId, context,
+      authorize: () => authorizeFormOwner(req, res, service, guards, formId),
+    })) return true
 
     if ((tail === 'export.xlsx' || tail === 'export.csv') && req.method === 'GET') {
       const format = tail === 'export.csv' ? 'csv' : 'xlsx'

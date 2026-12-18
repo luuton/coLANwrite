@@ -9,9 +9,13 @@ import {
 import {
   deleteForm, exportFormCsv, exportFormExcel, getFormSummary, updateFormColumns, updateFormSettings,
 } from '../../api/forms.ts'
+import { createExportJobClient } from '../../api/exportJobs.ts'
+import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
+import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
+import { useExportJobs } from '../export/useExportJobs.ts'
 import { CellEditor } from './CollectCells.tsx'
 import { collectFocusKey, useCollectSession, type CollectRowView } from './useCollectSession.ts'
 
@@ -114,6 +118,31 @@ export function CollectWorkspace({
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(420)
   const summaryReadyRef = useRef(false)
+
+  const exportJobClient = useMemo(
+    () => createExportJobClient('collect', form.id, ownerToken),
+    [form.id, ownerToken],
+  )
+  const handleJobDownloaded = useCallback((job: ExportJobView, blob: Blob): void => {
+    const fileName = job.filename ?? buildFileName({
+      code: form.id, title: form.title, extension: job.format,
+    })
+    downloadBlob(fileName, blob)
+    setActionMessage({
+      kind: 'ok',
+      text: job.format === 'csv'
+        ? `后台导出完成：已下载 ${fileName}（单表扁平 CSV，含全部有效数据；不含统计汇总工作表）。`
+        : `后台导出完成：已下载 ${fileName}，包含全部有效数据、统计汇总与选项计数。`,
+    })
+  }, [form.id, form.title])
+  const {
+    jobs: exportJobList, hasActiveJob, downloadingId, startJob, downloadJob,
+  } = useExportJobs({
+    client: exportJobClient,
+    onDownloaded: handleJobDownloaded,
+    onAuthError: (message) => { setActionMessage({ kind: 'error', text: `后台导出任务需要创建者管理权限：${message}` }) },
+    onJobError: (_job, message) => { setActionMessage({ kind: 'error', text: `后台导出任务失败：${message}` }) },
+  })
 
   const loadSummary = useCallback(async (): Promise<void> => {
     const requestId = ++summaryRequestRef.current
@@ -303,15 +332,35 @@ export function CollectWorkspace({
     }
   }
 
+  const startBackgroundExport = async (format: 'xlsx' | 'csv'): Promise<void> => {
+    setExporting(true)
+    setActionMessage(null)
+    try {
+      await startJob(format)
+      setActionMessage({
+        kind: 'ok',
+        text: format === 'csv'
+          ? '已创建 CSV 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。'
+          : '已创建 Excel 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。',
+      })
+    } catch (err) {
+      setActionMessage({ kind: 'error', text: `创建后台导出任务失败：${err instanceof Error ? err.message : String(err)}` })
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const handleExportExcel = async (): Promise<void> => {
-    if (exporting) return
+    if (exporting || hasActiveJob) return
     if (summary && summary.totalRows >= 5000) {
       const ok = await dialog.confirm({
-        title: '导出较大的收集表？',
-        description: `当前有效数据约 ${summary.totalRows} 行。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。`,
-        confirmText: '继续导出',
+        title: '创建后台导出任务？',
+        description: `当前有效数据约 ${summary.totalRows} 行。将创建 Excel 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间该表的其他导出会被暂时拒绝。`,
+        confirmText: '创建后台任务',
       })
       if (!ok) return
+      await startBackgroundExport('xlsx')
+      return
     }
     setExporting(true)
     setActionMessage(null)
@@ -328,14 +377,16 @@ export function CollectWorkspace({
   }
 
   const handleExportCsv = async (): Promise<void> => {
-    if (exporting) return
+    if (exporting || hasActiveJob) return
     if (summary && summary.totalRows >= 5000) {
       const ok = await dialog.confirm({
-        title: '导出较大的收集表？',
-        description: `当前有效数据约 ${summary.totalRows} 行。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。`,
-        confirmText: '继续导出',
+        title: '创建后台导出任务？',
+        description: `当前有效数据约 ${summary.totalRows} 行。将创建 CSV 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间该表的其他导出会被暂时拒绝。`,
+        confirmText: '创建后台任务',
       })
       if (!ok) return
+      await startBackgroundExport('csv')
+      return
     }
     setExporting(true)
     setActionMessage(null)
@@ -406,7 +457,7 @@ export function CollectWorkspace({
   }
 
   const handleDeleteForm = async (): Promise<void> => {
-    if (deleting) return
+    if (deleting || hasActiveJob) return
     const ok = await dialog.confirm({
       title: `删除收集表「${form.title}」？`,
       description: '删除后全部填写记录、分片与填写链接都会失效，且不可恢复；本机的管理记录也会一并移除。',
@@ -554,10 +605,10 @@ export function CollectWorkspace({
         <button type="button" className="btn btn-ghost" onClick={() => void handleLoadNext()}>
           加载更多
         </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting}>
+        <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting || hasActiveJob}>
           {exporting ? '正在导出…' : '导出 Excel'}
         </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting}>
+        <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting || hasActiveJob}>
           导出 CSV
         </button>
         {formStatus === 'open' && (
@@ -602,13 +653,19 @@ export function CollectWorkspace({
           type="button"
           className="btn btn-danger"
           onClick={() => void handleDeleteForm()}
-          disabled={deleting || exporting || columnsBusy || lifecycleBusy}
+          disabled={deleting || exporting || hasActiveJob || columnsBusy || lifecycleBusy}
           title="永久删除收集表及其全部填写数据（不可恢复）"
         >
           {deleting ? '正在删除…' : '删除收集表'}
         </button>
         <span className="collect-actions-hint">只有你能看到全部填写内容与汇总；填写者只会看到表单并提交，无法进入此表格。关闭或归档后填写者不能再提交，已收集数据仍可导出。</span>
       </div>
+
+      <ExportJobPanel
+        jobs={exportJobList}
+        downloadingId={downloadingId}
+        onDownload={(job) => { void downloadJob(job) }}
+      />
 
       {editingColumns && (
         <form

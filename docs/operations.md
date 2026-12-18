@@ -82,6 +82,10 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
   内存默认保留最近 2000 条（可配置，硬上限 10000）；追加达到 2000×2 条或文件达到 2 MiB 时原子压实为最近条目；
   重启时跳过损坏/残缺行（不阻止启动）、修复非单调 `seq` 并压实。写入/压实失败只告警一次并降级为内存记录，不影响业务。
   `COLANWRITE_DATA_DIR` 随数据目录一起备份；可用 `StackOptions.auditFile`（`null` 仅内存）、`auditMaxEntries`、`auditMaxFileBytes`、`auditCompactAfterEntries` 调整。
+- `export-jobs/`：后台导出任务目录（默认 `DATA_DIR/export-jobs`；`StackOptions.exportJobsDir` 覆盖，传 `null` 禁用后台任务）。
+  `jobs.json` 原子保存最近任务元数据（全局上限默认 100 条；成功/失败后保留 24 小时并自动清理），`<任务ID>.bin` 为已完成导出文件
+  （写入时先写 `<任务ID>.bin.tmp`、fsync 后原子替换）。不保存创建者凭证或原始请求，但 `.bin` 包含完整导出结果（与对应 `.xlsx`/`.csv` 同敏感级别，备份/权限按导出数据对待）。
+  服务重启后 `queued`/`running` 任务会重新排队，已成功的文件仍可下载；关停时进行中的写盘会中断并回到 `queued`，不记为失败。
 - `forms.json`（v2）：收集表标题、列定义（服务端分配的 `c1…`）、已开放分片数、生命周期状态 `status`（`open`/`closed`/`archived`，旧记录默认 `open`）、
   截止时间 `deadlineAt`（毫秒时间戳或 `null`，旧记录默认 `null`）与 `ownerHash`（创建者凭证摘要）；新写入文件带 SHA-256 校验和 `checksum`
   （旧文件缺少该字段仍兼容读取，校验不匹配会拒绝启动并保留原文件）
@@ -92,12 +96,12 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
   因此 `forms.json` 可能落后于最近尚未压实的元数据变更，直接读取数据目录时需同时考虑 `forms.wal`（备份前停服会自动压实）。
 - `collect-<收集表短码>-shard-<n>.ydoc`：收集表分片行数据快照（删除行默认写入 `_deleted` 墓碑，创建者可通过压实接口物理清理）
 
-重启后恢复登记、正文、收集表元数据与选课名单，在线人数从零统计。备份时先停服（会尽力把 `enroll.wal`/`forms.wal` 压实进快照），再复制整个目录
-（含 `enroll.wal`、`forms.wal` 与可选密钥环）。`COLANWRITE_DATA_DIR` 可指定独立目录，不要让多个实例共写。
+重启后恢复登记、正文、收集表元数据、选课名单与后台导出任务队列，在线人数从零统计。备份时先停服（会尽力把 `enroll.wal`/`forms.wal` 压实进快照，并等待进行中的后台导出回到队列），再复制整个目录
+（含 `enroll.wal`、`forms.wal`、可选密钥环与 `export-jobs/`）。`COLANWRITE_DATA_DIR` 可指定独立目录，不要让多个实例共写。
 
 Windows 上文件被短暂占用时，注册表保存会重试原子替换（最多约 150ms）。
 持续失败会保留旧文件并回滚内存修改，接口返回 503；不要把失败的操作当成已保存。
-`enroll.json`、`enroll.wal`、`forms.json`、`forms.wal` 与密钥环同样使用临时文件/追加 + fsync + 原子替换（Windows 有限重试），
+`enroll.json`、`enroll.wal`、`forms.json`、`forms.wal`、密钥环与 `export-jobs/jobs.json`/`.bin` 同样使用临时文件/追加 + fsync + 原子替换（Windows 有限重试），
 失败会回滚内存状态；选课名额与收集表元数据均为单实例权威，不要让多个实例共写同一数据目录。
 
 ### 应用凭证、旧数据与身份 token

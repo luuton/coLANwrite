@@ -110,6 +110,7 @@ packages/shared/        ← 三人共用的契约层
   src/xlsx.ts             零依赖真正 XLSX（STORED ZIP + OOXML）生成与文件名清洗
   src/enroll.ts           学生标识正则校验/规范化纯函数（服务端与前端共用）
   src/collect.ts          收集表列校验/行结构/汇总纯函数
+  src/exportJobs.ts       后台导出任务共享契约（状态/格式校验、路径、可见项与字节格式）
 
 packages/server/
   src/stack.ts            单端口 TLS 服务，复用 页面/collab/signaling/api
@@ -119,7 +120,8 @@ packages/server/
   src/http-api.ts         /api/rooms 等
   src/discovery.ts        UDP 局域网通告，scripts/discover.ts 接收并显示入口
   src/tls.ts              证书加载与 SAN 校验
-  src/feature-api.ts      /api/forms*、/api/enroll*、identity-config 与 .xlsx 导出路由
+  src/feature-api.ts      /api/forms*、/api/enroll*、identity-config、.xlsx/.csv 导出与后台导出任务路由
+  src/export-jobs.ts      后台导出任务持久化队列（jobs.json + <id>.bin、分块写盘、重启恢复、互斥/审计）
   src/forms.ts            收集表 v2（ownerHash/分片/汇总/exportData）
   src/enroll.ts           选课多系统权威状态（生命周期/串行队列/身份占位/学生标识正则规则）
   src/excel-export.ts     选课与收集表工作簿组装
@@ -212,6 +214,7 @@ npm run build:client
 | 在线收集表（F14） | 已实现且默认私有：`/collect` + `ui/Collect/*`（`CollectWorkspace` 创建者视图、`CollectFillPage` 填写者视图）、`api/forms.ts`、`shared/ownedFeatures.ts`；服务端 `forms.ts`（v2 ownerHash/遗留存档、公开表头、HTTP 响应提交串行分片、Hocuspocus `DirectConnection` 写入、汇总）、`feature-api.ts`、`collab-factory.ts appendCollectRow`、`stack.ts passwordOf/rowWriter`；创建者凭证仅本机 localStorage，服务端只存摘要；`collect-*` 受管命名空间且要求 ownerHash；创建者视图强制服务器协同模式，填写者不连接 Y.Doc；「新建房间」含收集表入口（预填标题）；大厅「加入房间」经统一 `GET /api/join/:code` 解析进入（去除主页工具分块与页面互跳）；服务端后台 `/admin` 列出收集表摘要并可删除（断开分片连接、抑制延迟落盘并清理全部 `.ydoc`，失败回滚）；旧 v1 无凭证数据仅后台可见并可清理 |
 | 选课配额裁决（F15） | 已实现且多系统隔离：`/enroll` 学生端与 `/enroll/admin` 独立管理后台 + `ui/Enroll/*`（`EnrollPage`、`EnrollAdminPage`、`useEnrollEvents`、`enrollOptimistic`）、`api/enroll.ts`、`shared/ownedFeatures.ts`；服务端 `enroll.ts`（v2 `{systems,nonces}`、按系统串行队列、nonce 幂等、公开/管理快照、`EnrollIdentityVerifier`/`LocalPlaceholderIdentityVerifier` 与内存 identityToken）、`feature-api.ts` 多系统路由、`enroll-ws.ts?system=` 按系统广播脱敏快照；课程 CRUD 仅创建者；学生端只显示名额与本人状态，不信任请求体自报学号；旧 v1 迁移隐藏短码 `ARCH24`；「新建房间」含选课系统入口并直达管理后台；「加入房间」统一入口在无本机凭证时进入学生端、有凭证进入管理后台；创建者后台与 `/admin` 可删除整个系统（清理课程/名单/nonce/身份 token、关闭 `/enroll-ws` 连接，持久化失败回滚）；`/enroll/admin` 我创建的选课系统列表支持单条与全选批量删除（404 清理本地记录、失败保留）且悬停/长内容不再产生横向滚动条；生命周期 `phase/startAt/startedAt/closedAt` 持久化（旧 v2 缺字段按 open，新系统默认 pending），创建者接口 `POST .../{start,schedule,close}`，250ms 扫描到点自动开始并广播，未开始/已结束返回 NOT_STARTED/CLOSED、仍可查看课程，结束后学生可识别查看个人选课结果；单实例权威 |
 | 本地 MCP 与 Excel 导出 | 已实现：`packages/mcp`（stdio JSON-RPC、零第三方依赖、房间/收集表/选课/规则配置/导出工具）、`shared/src/xlsx.ts` 与 `server/src/excel-export.ts`（真实 `.xlsx`，创建者导出接口 `GET .../export.xlsx`），文档见 `docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md` |
+| 后台导出任务 | 已实现：`shared/src/exportJobs.ts`、`server/src/export-jobs.ts` 与 `feature-api.ts` 的 `POST/GET .../export-jobs`、`/:id`、`/:id/download`；任务元数据与成功文件落盘 `DATA_DIR/export-jobs/`（24h 保留、重启恢复、单实例权威）；客户端 `ui/export/useExportJobs.ts` + `ExportJobPanel.tsx` 在大规模导出（选课 ≥2000 / 收集表 ≥5000）时改为后台任务并自动下载；批量 ZIP 与服务端跨资源归档仍不在后台任务范围 |
 | 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |
 | 局域网跨设备验收 | 已完成（2026-12-18 用户真机复测通过：UDP 通告/扫码/短码兜底/P2P 退场/只读观察者；手机端完整编辑不承诺，仅业务页） |
 

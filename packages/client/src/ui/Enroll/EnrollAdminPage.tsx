@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { normalizeShortCode } from '@colanwrite/shared'
+import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import {
   DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
@@ -17,6 +18,7 @@ import {
   setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse,
 } from '../../api/enroll.ts'
 import { fetchEnrollAudit } from '../../api/audit.ts'
+import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
@@ -28,6 +30,9 @@ import {
   type BulkExportFormat, type BulkExportProgress,
 } from '../export/bulkExport.ts'
 import { buildEnrollArchive } from '../export/enrollArchive.ts'
+import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
+import { hasActiveExportJob } from '../export/exportJobDisplay.ts'
+import { useExportJobs } from '../export/useExportJobs.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
 import { useEnrollEvents } from './useEnrollEvents.ts'
 
@@ -524,9 +529,35 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [importFailures, setImportFailures] = useState<Array<{ row: number; id: string; title: string; message: string }>>([])
   const importInputRef = useRef<HTMLInputElement>(null)
 
+  const exportJobClient = useMemo(
+    () => (ownerToken ? createExportJobClient('enroll', systemId, ownerToken) : null),
+    [ownerToken, systemId],
+  )
+  const handleJobDownloaded = useCallback((job: ExportJobView, blob: Blob): void => {
+    const fileName = job.filename ?? buildFileName({
+      code: systemId, title: state?.system.title ?? systemId, extension: job.format,
+    })
+    downloadBlob(fileName, blob)
+    setNotice({
+      kind: 'ok',
+      text: job.format === 'csv'
+        ? `后台导出完成：已下载 ${fileName}（单表扁平 CSV 名单；不含系统信息/课程汇总等工作表）。`
+        : `后台导出完成：已下载 ${fileName}（含系统信息、课程汇总与完整选课名单）。`,
+    })
+  }, [systemId, state?.system.title])
+  const {
+    jobs: exportJobList, hasActiveJob, downloadingId, startJob, downloadJob,
+  } = useExportJobs({
+    client: exportJobClient,
+    onDownloaded: handleJobDownloaded,
+    onAuthError: (message) => { setLoadError(message); setLoadErrorAuth(true) },
+    onJobError: (_job, message) => { setNotice({ kind: 'error', text: `后台导出任务失败：${message}` }) },
+  })
+
   // 归档与导出/删除/阶段/规则/课程/导入互斥：任一侧进行中时另一侧都不能启动。
   const archiveBlocked = archiveBusy || exportBusy || deleteBusy || importBusy ||
-    phaseBusy !== null || addBusy || ruleBusy || courseBusy !== null || refreshing
+    phaseBusy !== null || addBusy || ruleBusy || courseBusy !== null || refreshing ||
+    hasActiveExportJob(exportJobList)
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!ownerToken) { setLoading(false); return }
@@ -1066,16 +1097,41 @@ function AdminConsole({ systemId }: { systemId: string }) {
     }
   }
 
+  const startBackgroundExport = async (format: 'xlsx' | 'csv'): Promise<void> => {
+    setExportBusy(true)
+    setNotice(null)
+    try {
+      await startJob(format)
+      setNotice({
+        kind: 'ok',
+        text: format === 'csv'
+          ? '已创建 CSV 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。'
+          : '已创建 Excel 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。',
+      })
+    } catch (error) {
+      if (isExportJobAuthError(error)) {
+        setLoadError(errorText(error))
+        setLoadErrorAuth(true)
+      } else {
+        setNotice({ kind: 'error', text: `创建后台导出任务失败：${errorText(error)}` })
+      }
+    } finally {
+      setExportBusy(false)
+    }
+  }
+
   const handleExportExcel = async (): Promise<void> => {
-    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || hasActiveJob || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
-        title: '导出较大的选课结果？',
-        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
-        confirmText: '继续导出',
+        title: '创建后台导出任务？',
+        description: `当前约 ${rosterCount} 条已选名单。将创建 Excel 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间其他导出会被暂时拒绝。`,
+        confirmText: '创建后台任务',
       })
       if (!ok) return
+      await startBackgroundExport('xlsx')
+      return
     }
     setExportBusy(true)
     setNotice(null)
@@ -1093,15 +1149,17 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleExportCsv = async (): Promise<void> => {
-    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || hasActiveJob || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
-        title: '导出较大的选课结果？',
-        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
-        confirmText: '继续导出',
+        title: '创建后台导出任务？',
+        description: `当前约 ${rosterCount} 条已选名单。将创建 CSV 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间其他导出会被暂时拒绝。`,
+        confirmText: '创建后台任务',
       })
       if (!ok) return
+      await startBackgroundExport('csv')
+      return
     }
     setExportBusy(true)
     setNotice(null)
@@ -1284,10 +1342,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button type="button" className="btn-ghost" onClick={() => void handleCopyStudentLink()}>
                 {copiedLink ? '已复制学生链接' : '复制学生选课链接'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy || hasActiveJob}>
                 {exportBusy ? '正在导出…' : '导出 Excel'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy || archiveBusy}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy || archiveBusy || hasActiveJob}>
                 导出 CSV
               </button>
               {state.system.phase === 'closed' && (
@@ -1301,7 +1359,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   {archiveBusy ? '正在归档…' : '一键归档 ZIP'}
                 </button>
               )}
-              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy}>
+              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy || hasActiveJob}>
                 {deleteBusy ? '正在删除…' : '删除选课系统'}
               </button>
             </div>
@@ -1313,6 +1371,12 @@ function AdminConsole({ systemId }: { systemId: string }) {
             这是创建者专属页面，可查看完整名单并管理课程；请不要把本页链接当作学生选课链接分享。
           </p>
         </section>
+
+        <ExportJobPanel
+          jobs={exportJobList}
+          downloadingId={downloadingId}
+          onDownload={(job) => { void downloadJob(job) }}
+        />
 
         <OwnerTransferGenerator
           kind="enroll"

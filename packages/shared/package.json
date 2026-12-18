@@ -16,7 +16,8 @@
     "./ownedFeatures": "./src/ownedFeatures.ts",
     "./sheet": "./src/sheet.ts",
     "./xlsx": "./src/xlsx.ts",
-    "./ownerTransfer": "./src/ownerTransfer.ts"
+    "./ownerTransfer": "./src/ownerTransfer.ts",
+    "./exportJobs": "./src/exportJobs.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

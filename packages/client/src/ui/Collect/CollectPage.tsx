@@ -264,7 +264,9 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
       <header className="collect-page-head">
         <a className="collect-back-link" href="/">← 返回大厅</a>
         <div className="collect-page-title">
-          <BrandMark size={30} />
+          <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
+            <BrandMark size={30} />
+          </a>
           <h1>收集表</h1>
         </div>
         <p className="collect-page-lead">

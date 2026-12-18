@@ -128,6 +128,50 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 - **与 xlsx 的独立性**：CSV 不包含系统信息/统计汇总/选项统计等工作表，也不含任何 Excel 样式或日期序列号；需要汇总统计时请导出 `.xlsx`。
   导入回填仍只面向 `.xlsx`（见第 4 节），不支持把 CSV 上传回填。
 
+### 后台导出任务（持久化队列，选课 / 收集表）
+
+较大导出可改为服务端后台任务：`ExportJobService`（`packages/server/src/export-jobs.ts`）在数据目录中持久化任务与生成文件，
+`docs/optimization-roadmap.md` 的 P1-1「后台导出任务/持久化队列」与 P2-1「流式写盘」由该实现覆盖；共享契约在
+`packages/shared/src/exportJobs.ts`（`ExportJobView`、状态/格式校验、路径辅助、24 小时 TTL、列表上限 20）。
+
+**HTTP 接口（均需资源创建者 Bearer；任务与资源短码绑定，不能跨资源读取）**：
+
+| 方法与路径 | 作用 | 结果 |
+| --- | --- | --- |
+| `POST /api/enroll/systems/:id/export-jobs`、`POST /api/forms/:id/export-jobs` | 创建任务，body `{ "format": "xlsx" \| "csv" }`（`format` 省略默认 `xlsx`；空体/非法格式 400） | `202 { job }`；同资源已有导出或任务占用返回 409，全局任务数达到上限（默认 100）或元数据无法保存返回 503 |
+| `GET .../export-jobs` | 列出该资源最近任务（新→旧，最多 20 条） | `200 { jobs }` |
+| `GET .../export-jobs/:jobId` | 查询单个任务状态 | `200 { job }`；编号不合法/不存在/跨资源 404 |
+| `GET .../export-jobs/:jobId/download` | 下载已完成任务的生成文件（同样受 `export` 动作限流） | 200 带 `Content-Type`、`Content-Length`、`Content-Disposition`（ASCII + RFC 5987）、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff`；queued/running 或 failed 返回 409（含 `job`），成功文件丢失返回 410 |
+
+任务视图字段：`id`（32 位小写十六进制）、`kind`（`enroll`/`collect`）、`resourceId`、`format`、`status`
+（`queued`/`running`/`succeeded`/`failed`）、`filename`、`createdAt`/`startedAt`/`finishedAt`/`expiresAt`、`bytes`、`error`。
+不保存也不返回创建者凭证、学号名单或行数据；`asciiFilename` 仅服务端内部用于 `Content-Disposition`。
+
+**队列、持久化与重启语义**：
+
+- 创建任务时通过 `FeatureGuards.exportGate` 占用 `${kind}|${resourceId}` 互斥（与 `GET .../export.xlsx|csv` 共用）；
+  同一资源同时只能有一个直接导出或后台任务。任务成功/失败、关停时释放；失败/取消不会泄漏锁。
+- 单 worker 按创建顺序（FIFO）处理队列；开始任务时调用 `EnrollService.adminSnapshot(id)` 或
+  `CollectService.exportData(id)` 并复用既有 `streamEnrollWorkbook` / `streamCollectCsv` 等流式生成器。资源已被删除时任务失败并生成
+  `选课系统不存在或已删除` / `收集表不存在或已删除` 的中文错误。
+- 字节分块写入 `<DATA_DIR>/export-jobs/<id>.bin.tmp`（每块写全、`fsync` 后原子替换为 `<id>.bin`）；任务元数据原子写入
+  `export-jobs/jobs.json`（先写临时文件再替换）。生成器仍会在 `adminSnapshot`/`exportData` 阶段按既有服务层实现物化数据，
+  但不再把整本工作簿同时留在 HTTP 响应缓冲或内存中，响应连接断开也不影响已持久化的任务。
+- 成功/失败后 `expiresAt = finishedAt + 24h`；过期任务自动删除元数据与 `.bin`，启动/列表/查询时清理孤儿与临时负载。
+  关停时 `close()` 停止 worker，正在写盘的任务在下一个分块检查点中断并回到 `queued`（不标失败、不写失败审计），
+  下次启动重新生成；`queued`/`running` 任务重启后都会按创建时间重新排队，已成功文件仍可查询/下载。
+  重启时若发现成功任务文件缺失会标为失败（`导出文件已丢失，请重新创建导出任务`），下载接口返回 410。
+- 审计事件：`enroll-export-job-created` / `-finished` / `-failed` / `-downloaded` 与 `collect-export-job-*` 对应事件，
+  字段包含资源短码（`system`/`form`）、`actor: owner`、`job`、`format`，完成/下载含实际 `bytes`（失败含脱敏错误摘要与耗时），
+  不包含名单、令牌或原始学生数据。直接导出仍记录原有 `enroll-exported` / `collect-exported`。
+- 数据目录可用 `StackOptions.exportJobsDir` 覆盖（`null` 禁用后台任务；默认 `DATA_DIR/export-jobs`），`/api/info` 以
+  `capabilities.exportJobs` 暴露是否启用。
+
+**客户端行为**：`ui/export/useExportJobs.ts` 在管理页挂载时拉取任务列表，对 `queued`/`running` 任务每秒轮询并在面板显示；
+`ExportJobPanel` 展示进行中任务与最近一个已结束任务。选课名单 ≥2000 条、收集表有效数据 ≥5000 行时，现有规模确认弹窗会改为确认创建后台任务
+（Excel/CSV 均适用），创建成功后当前页面在任务完成时自动下载一次；刷新页面后保留的任务只展示手动「下载文件」按钮，不自动重复下载。
+后台任务进行中会禁用该资源的其他导出、删除与选课归档等互斥操作。低于阈值的导出、创建者列表批量 ZIP 与选课结束一键归档仍沿用原有浏览器/直接流式路径。
+
 ### 批量 ZIP 归档（创建者，浏览器本地）
 
 入口：`/enroll/admin`（短码列表页，未进入单个系统时）与 `/collect` 首页的「我创建的…」列表新增勾选框、全选与
@@ -149,7 +193,8 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
   收集表每条有效响应一行，不含统计汇总与选项统计工作表。批量 CSV 不会绕过大体量确认：确认前逐项读取规模（选课用管理快照统计
   已选名单条数，收集表用 `GET /api/forms/:id/summary` 的 `totalRows`），存在选课名单 ≥2000 条或收集表有效数据 ≥5000 行时，仍会弹出
   与单资源一致的「导出较大的…？」确认，取消则不下载。
-- 边界：整个归档仍会在浏览器内存中组装（受本机已创建资源数量与各工作簿大小限制），不提供流式写盘、ZIP64（>4 GiB）或服务端后台任务；
+- 边界：整个归档仍会在浏览器内存中组装（受本机已创建资源数量与各工作簿大小限制），不提供流式写盘、ZIP64（>4 GiB）或服务端批量归档接口；
+  单资源的大规模导出（选课名单 ≥2000 / 收集表 ≥5000 行）已在管理页改用服务端后台导出任务（见上节），但批量 ZIP 仍逐项走直接流式接口；
   `.xlsx` 归档内容是各资源当前的完整 `.xlsx` 快照（不打包 `.csv`、文档或电子表格房间导出），`.csv` 归档只打包各资源的扁平 CSV 明细
   （不打包 `.xlsx` 统计汇总），两者都不改变资源生命周期或服务端数据。
 
@@ -176,7 +221,7 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
   失败（401/403、网络、导出互斥、内容为空等）不下载归档并显示易读错误；401/403 进入创建者权限失效提示。
   归档完成后常规「导出 Excel」「导出 CSV」仍可继续使用。
 - 边界：归档是系统**关闭后的全量结束快照**，只打包当前 `state` 对应的 xlsx / csv / manifest，不做增量/差异或包内改写；
-  整个 ZIP 在浏览器内存中组装（无流式写盘、ZIP64 或服务端后台任务）；仅 `closed` 阶段可生成（helper 会拒绝 pending/open、
+  整个 ZIP 在浏览器内存中组装（无流式写盘、ZIP64 或服务端归档接口；单系统大导出不走后台导出任务，仍使用现有直接流式接口）；仅 `closed` 阶段可生成（helper 会拒绝 pending/open、
   空内容或缺失快照）；两次既有导出仍各自记录 `enroll-exported` 审计事件，不新增服务端路由或审计事件类型。
 
 ## 3. HTTP 响应与下载
@@ -222,7 +267,7 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 选课名单 ≥2000 条）；尚未新增独立估算接口或响应头。若后续要接入，可在导出前调用 `estimateEnrollExport(state, { exportedAt })` /
 `estimateCollectExport(form, rows, { summary, exportedAt })`，按 `stats.rowCount`、`stats.estimatedCompressedBytes`、`stats.warnings`
 返回提示。服务端流式路由在开始写响应前已保留鉴权、404、导出互斥；`stats` 的预遍历目前仍在 `stream*Workbook` 内计算但路由未使用。
-后台导出任务、持久化导出队列及独立估算接口尚未实现。
+后台导出任务与持久化导出队列已实现（见上节「后台导出任务（持久化队列，选课 / 收集表）」）；独立估算接口与导出前流式预读仍未做。
 
 ### 3.2 导出前规模估算与提示
 
@@ -245,7 +290,8 @@ MCP 工具则把二进制直接写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`，�
 
 - 当前 HTTP 导出路由已改为流式分块响应并默认 DEFLATE 压缩，不再在路由层整包缓冲 `.xlsx` 字节；
   但取数据阶段 `service.exportData()` / `adminSnapshot()` 仍会物化行数据，且 `stream*Workbook` 为计算 `stats` 会先遍历一次数据。
-  后台任务或持久化导出队列尚未实现；收集表按分片存储并受总行数上限约束，适合单实例中规模导出。
+  后台导出任务（见上节）会按分块写入磁盘并在重启后恢复队列/已完成文件；仍受单实例数据目录约束，尚未实现 ZIP64 或服务端跨资源批量归档；
+  收集表按分片存储并受总行数上限约束，适合单实例中规模导出。
 - 所有文本（`.xlsx` 以 inline string、`.csv` 前置单引号）都按普通文本写出，避免以 `=`, `+`, `-`, `@` 开头的内容被 Excel 当公式执行；日期与数字语义单元格只写入数值
   `<v>`，同样不含 `<f>`。工作表名与文件名由服务端清洗/固定，不采用用户输入的 sheet 名。
 - 字符串最长保留 32767 字符（Excel 单元格上限），非法 XML 控制字符被移除。

@@ -175,7 +175,9 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
       <header className="collect-page-head">
         <button type="button" className="collect-back-link" onClick={onExit}>← 收集表入口</button>
         <div className="collect-page-title">
-          <BrandMark size={30} />
+          <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
+            <BrandMark size={30} />
+          </a>
           <h1>{form.title}</h1>
         </div>
         <p className="collect-page-lead">

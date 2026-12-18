@@ -247,10 +247,10 @@ export function App() {
     <div className="app-shell">
       <header className="app-header">
         <div className="app-header-left">
-          <h1 className="app-title">
+          <a className="app-title" href="/" title="返回主页">
             <BrandMark size={22} />
             <span>coLANwrite</span>
-          </h1>
+          </a>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
             requiresPassword={!!target.password} roomKind={target.kind}
             onJoin={enterRoom} onLeave={leaveRoom} />
