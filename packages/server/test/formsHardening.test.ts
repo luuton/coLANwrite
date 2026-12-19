@@ -268,6 +268,28 @@ test('行快照源缓存：版本未变复用分片行/统计，变化分片重�
   )
 })
 
+test('大表重复汇总与导出互相隔离，时间戳更新，分片故障恢复后不会复用降级数据', () => {
+  let now = 1000
+  const service = new CollectService({ now: () => now })
+  const { id } = service.create(INPUT, OWNER_HASH)
+  const rows = Array.from({ length: 5000 }, (_, i) => row(String(i), i, '甲', { c2: i, c3: '现场' }))
+  let failed = false
+  service.setRowSourceSnapshot(() => failed ? { version: 'error:read', rows: [] } : { version: 'v1', rows })
+  const first = service.summary(id)!
+  assert.equal(first.columns[1]!.sum, 12497500)
+  first.columns[2]!.counts!['现场'] = 0
+  first.shards[0]!.rows = 0
+  now = 2000
+  const second = service.exportData(id)!.summary
+  assert.equal(second.generatedAt, now)
+  assert.equal(second.columns[2]!.counts!['现场'], 5000)
+  assert.equal(second.shards[0]!.rows, 5000)
+  failed = true
+  assert.equal(service.summary(id)!.totalRows, 0)
+  failed = false
+  assert.equal(service.summary(id)!.totalRows, 5000)
+})
+
 test('行快照源容错：抛错/非法形状/error: 版本安全降级且不缓存失败结果，恢复后重算', () => {
   const service = new CollectService({ now: () => 8000 })
   const form = service.create(INPUT, OWNER_HASH)

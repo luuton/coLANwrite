@@ -99,6 +99,7 @@ interface ShardCacheEntry {
 interface FormCacheEntry {
   signature: string
   shards: Map<string, ShardCacheEntry>
+  summary?: CollectSummary
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -225,14 +226,14 @@ function buildSummaryFromShardStats(
   generatedAt: number,
 ): CollectSummary {
   const authorSet = new Set<string>()
-  const merged: ShardColumnStats[] = form.columns.map((column) => ({
+  const merged = form.columns.map((column) => ({
     filled: 0,
-    numberValues: column.type === 'number' ? [] : null,
+    count: 0, sum: 0, min: Infinity, max: -Infinity,
     selectCounts: column.type === 'select'
       ? Object.fromEntries((column.options ?? []).map((option) => [option, 0])) as Record<string, number>
       : null,
-    earliest: null,
-    latest: null,
+    earliest: null as string | null,
+    latest: null as string | null,
   }))
   let totalRows = 0
   for (const shard of shards) {
@@ -244,8 +245,13 @@ function buildSummaryFromShardStats(
       const from = shard.stats.columns[i]
       if (!from) continue
       into.filled += from.filled
-      if (column.type === 'number' && from.numberValues && into.numberValues) {
-        for (const value of from.numberValues) into.numberValues.push(value)
+      if (column.type === 'number' && from.numberValues) {
+        for (const value of from.numberValues) {
+          into.count++
+          into.sum += value
+          if (value < into.min) into.min = value
+          if (value > into.max) into.max = value
+        }
       } else if (column.type === 'select' && from.selectCounts && into.selectCounts) {
         for (const [option, count] of Object.entries(from.selectCounts)) {
           into.selectCounts[option] = (into.selectCounts[option] ?? 0) + count
@@ -269,16 +275,7 @@ function buildSummaryFromShardStats(
       filled: acc.filled,
     }
     if (column.type === 'number') {
-      const values = acc.numberValues ?? []
-      let sum = 0
-      let min = Infinity
-      let max = -Infinity
-      for (const value of values) {
-        sum += value
-        if (value < min) min = value
-        if (value > max) max = value
-      }
-      const count = values.length
+      const { count, sum, min, max } = acc
       summary.count = count
       summary.sum = sum
       summary.min = count > 0 ? min : null
@@ -467,6 +464,7 @@ export class CollectService {
     const snapshot = this.readSnapshotSafe(docName)
     const existing = cache.shards.get(docName)
     if (!snapshot.failed && existing && existing.version === snapshot.version) return existing
+    delete cache.summary
     const entry: ShardCacheEntry = {
       version: snapshot.version,
       rows: snapshot.rows,
@@ -489,9 +487,29 @@ export class CollectService {
       entries.push({ index, docName, entry: this.snapshotShardEntry(form, cache, docName) })
     }
     for (const cachedDoc of [...cache.shards.keys()]) {
-      if (!expected.has(cachedDoc)) cache.shards.delete(cachedDoc)
+      if (!expected.has(cachedDoc)) {
+        cache.shards.delete(cachedDoc)
+        delete cache.summary
+      }
     }
     return entries
+  }
+
+  /** 每次仍检查各分片版本。只有完整、未变化的快照才能复用跨分片汇总。 */
+  private snapshotSummary(form: CollectForm, entries: Array<{ index: number; docName: string; entry: ShardCacheEntry }>): CollectSummary {
+    const cache = this.shardCache.get(form.id)!
+    const generatedAt = this.now()
+    if (!cache.summary) {
+      const summary = buildSummaryFromShardStats(
+        form, entries.map(({ index, entry }) => ({ index, stats: entry.stats })), generatedAt,
+      )
+      // 失败的分片只为本次请求提供降级数据，不能把它写回缓存。
+      if (!entries.every(({ docName, entry }) => cache.shards.get(docName) === entry)) return summary
+      cache.summary = summary
+    }
+    const result = structuredClone(cache.summary)
+    result.generatedAt = generatedAt
+    return result
   }
 
   private assertAccepting(form: CollectForm, now: number = this.now()): void {
@@ -1110,11 +1128,7 @@ export class CollectService {
     if (!record) return null
     if (this.rowSourceSnapshot) {
       const entries = this.gatherSnapshotEntries(record.form)
-      return buildSummaryFromShardStats(
-        record.form,
-        entries.map((item) => ({ index: item.index, stats: item.entry.stats })),
-        this.now(),
-      )
+      return this.snapshotSummary(record.form, entries)
     }
     const { allRows, shards } = this.gatherRows(record.form)
     return this.buildSummary(record.form, allRows, shards)
@@ -1133,11 +1147,7 @@ export class CollectService {
       return {
         form: cloneForm(record.form),
         rows,
-        summary: buildSummaryFromShardStats(
-          record.form,
-          entries.map((item) => ({ index: item.index, stats: item.entry.stats })),
-          this.now(),
-        ),
+        summary: this.snapshotSummary(record.form, entries),
       }
     }
     const { allRows, shards } = this.gatherRows(record.form)
