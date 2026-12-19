@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 import { BrandMark } from "./BrandMark.tsx"
 import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
+import { withBackendQuery } from "./navigation.ts"
 
 const TOC = [
   ["intro", "这是什么"],
@@ -24,7 +25,7 @@ export function Guide() {
   return (
     <div className="guide">
       <header className="guide-header">
-        <a className="guide-home" href="/">
+        <a className="guide-home" href={withBackendQuery("/")}>
           <BrandMark size={22} />
           <span>coLANwrite</span>
         </a>
@@ -40,7 +41,7 @@ export function Guide() {
           coLANwrite 不建云端账号，也不把正文上传到公网。它让同一局域网里的设备直接互相协作，数据留在你自己的电脑上。
         </p>
         <div className="guide-cta">
-          <a className="btn-primary" href="/">进入大厅</a>
+          <a className="btn-primary" href={withBackendQuery("/")}>进入大厅</a>
           <a className="btn-secondary" href="#start">5 分钟上手</a>
         </div>
       </section>
@@ -214,14 +215,14 @@ export function Guide() {
             </p>
             <h3>收集表</h3>
             <ul>
-              <li><strong>创建与填写：</strong>在大厅新建「收集表」或打开 <a href="/collect">/collect</a>，创建后可复制填写链接；填写者只看到表头与填写表单，默认只有创建者能看到全部内容与汇总。</li>
+              <li><strong>创建与填写：</strong>在大厅新建「收集表」，或打开 <a href={withBackendQuery("/collect/new")}>/collect/new</a> 创建；在 <a href={withBackendQuery("/collect")}>/collect</a> 管理已创建的收集表。创建后可复制填写链接，填写者只看到表头与填写表单，默认只有创建者能看到全部内容与汇总。</li>
               <li><strong>生命周期与列：</strong>创建者可开放、关闭、归档，设置截止时间；可修改列标题、必填项、追加选项或新列，但不能删除列或修改类型。可修改或删除单条记录，并可压实已删除的墓碑行。</li>
               <li><strong>防重复与上限：</strong>填写提交带幂等令牌，重复提交不会生成多行；每张收集表默认最多 20000 条有效记录，超出后会提示创建者整理。</li>
               <li><strong>导出：</strong>创建者可导出包含有效数据与统计汇总的 Excel 文件，或导出单表扁平 CSV（公式安全文本，不含统计汇总与选项统计工作表）；数据较大时会先提示确认。需要下载多个表时，可在「我创建的收集表」列表勾选后点「导出所选 ZIP」打包多个 Excel，或点「导出所选 CSV ZIP」把各表的扁平 CSV 明细打成一个 ZIP（同样在浏览器本地逐个导出并打包，部分失败会提示，较大的表仍会先确认）。</li>
             </ul>
             <h3>选课系统</h3>
             <ul>
-              <li><strong>创建与分享：</strong>在大厅新建「选课系统」或打开 <a href="/enroll/admin">/enroll/admin</a>；学生通过 <code>/enroll?system=短码</code> 打开学生端，只看到课程名额、阶段和本人结果。</li>
+              <li><strong>创建与分享：</strong>在大厅新建「选课系统」或打开 <a href={withBackendQuery("/enroll/admin")}>/enroll/admin</a>；学生通过 <code>/enroll?system=短码</code> 打开学生端，只看到课程名额、阶段和本人结果。</li>
               <li><strong>课程与阶段：</strong>管理后台可增删改课程、设置名额；新建系统为未开始，可手动开始或设置定时开始（学生端会显示倒计时），也可设置定时结束（到点自动关闭）或手动关闭选课；关闭后学生仍可识别身份查看个人结果。名额由满员变为有空位时，在线学生页会即时出现可关闭的「空位提醒」提示（不占名额，也不是候补队列）。</li>
               <li><strong>身份识别：</strong>创建者可配置学号规则、提示与允许名单；正式环境默认拒绝占位身份识别，需部署方接入真实认证。识别失败过多会触发短时冷却。</li>
               <li><strong>导出与权限：</strong>创建者可导出系统信息、课程汇总与完整名单的 Excel 文件，或导出单表扁平 CSV 名单（不含系统信息、课程汇总等统计工作表）；完整名单不会出现在公开接口、学生端或实时广播中。返回管理后台列表后，可在「我创建的选课系统」勾选多个系统并点「导出所选 ZIP」打包多个 Excel，或点「导出所选 CSV ZIP」把各系统的扁平 CSV 名单打成一个 ZIP（浏览器本地逐个导出并打包，部分失败会提示，较大的名单仍会先确认）。</li>
@@ -272,11 +273,11 @@ export function Guide() {
             </p>
             <h3>P2P 一直显示「同步中」</h3>
             <p>
-              请确认两端网络互通并都打开了同一房间。若仍无法连接，可以切换到服务器模式，或打开<a href="/status">连接诊断</a>查看原因。
+              请确认两端网络互通并都打开了同一房间。若仍无法连接，可以切换到服务器模式，或打开<a href={withBackendQuery("/status")}>连接诊断</a>查看原因。
             </p>
             <h3>显示已同步，但看不到对方的内容</h3>
             <p>
-              先确认双方短码、模式一致，「服务」指向同一台主机。首次进入时等「已同步」出现后再输入；仍无内容时，可在<a href="/status">连接诊断</a>查看协同连接状态。
+              先确认双方短码、模式一致，「服务」指向同一台主机。首次进入时等「已同步」出现后再输入；仍无内容时，可在<a href={withBackendQuery("/status")}>连接诊断</a>查看协同连接状态。
             </p>
             <h3>页面更新后空白或仍是旧界面</h3>
             <p>
@@ -307,8 +308,8 @@ export function Guide() {
         <aside className="guide-side" aria-label="快捷入口">
           <section className="guide-side-card">
             <h2>开始使用</h2>
-            <a className="btn-primary btn-block" href="/">进入大厅</a>
-            <a className="btn-secondary btn-block" href="/status">连接诊断</a>
+            <a className="btn-primary btn-block" href={withBackendQuery("/")}>进入大厅</a>
+            <a className="btn-secondary btn-block" href={withBackendQuery("/status")}>连接诊断</a>
           </section>
           <section className="guide-side-card">
             <h2>项目</h2>

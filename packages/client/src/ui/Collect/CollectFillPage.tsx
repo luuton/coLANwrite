@@ -6,6 +6,7 @@ import {
 import { createFormSubmitter, FormApiError } from '../../api/forms.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
+import { withBackendQuery } from '../navigation.ts'
 
 export interface CollectFillPageProps {
   form: CollectPublicForm
@@ -39,17 +40,18 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submit] = useState(createFormSubmitter)
   const [now, setNow] = useState(() => Date.now())
+  const [serverUnavailable, setServerUnavailable] = useState<string | null>(null)
 
   const status = form.status ?? 'open'
   const deadlineAt = form.deadlineAt ?? null
   const deadlinePassed = deadlineAt !== null && now >= deadlineAt
-  const unavailableMessage = status === 'archived'
+  const unavailableMessage = serverUnavailable ?? (status === 'archived'
     ? '该收集表已归档，不再接受填写。'
     : status === 'closed'
       ? '该收集表已关闭，不再接受填写。'
       : deadlinePassed
         ? '该收集表已过截止时间，不再接受填写。'
-        : null
+        : null)
   const unavailable = unavailableMessage !== null
   const locked = busy || unavailable
 
@@ -101,6 +103,9 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
       const result = await submit(form.id, answers, author)
       setSubmitted(result)
     } catch (err) {
+      if (err instanceof FormApiError && err.status === 409) {
+        setServerUnavailable('该收集表已停止收集或已过截止时间，不再接受填写；请刷新页面确认。')
+      }
       setError(fieldErrorText(err))
     } finally {
       setBusy(false)
@@ -159,7 +164,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
       <header className="collect-page-head">
         <button type="button" className="collect-back-link" onClick={onExit}>← 收集表入口</button>
         <div className="collect-page-title">
-          <a className="collect-brand-link" href="/" aria-label="coLANwrite 主页" title="返回主页">
+          <a className="collect-brand-link" href={withBackendQuery('/')} aria-label="coLANwrite 主页" title="返回主页">
             <BrandMark size={30} />
           </a>
           <h1>{form.title}</h1>
@@ -187,7 +192,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
           </p>
           <div className="collect-state-actions">
             <button type="button" className="btn btn-primary" onClick={handleAgain}>再填一份</button>
-            <a className="btn btn-ghost" href="/">返回大厅</a>
+            <a className="btn btn-ghost" href={withBackendQuery('/')}>返回大厅</a>
           </div>
         </section>
       ) : (

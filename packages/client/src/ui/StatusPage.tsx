@@ -5,6 +5,8 @@ import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
 import { classifyCandidate, summarizeCandidates, type CandidateInfo } from "../diagnostics.ts"
 import { clientLog, type ClientLogEntry } from "../log.ts"
 import { fetchServiceInfo, collabEnabled, signalingEnabled, type ServiceInfo, MODE_LABEL } from "../hooks/useBackendCapabilities.ts"
+import { copyText } from "./clipboard.ts"
+import { withBackendQuery } from "./navigation.ts"
 
 type ProbeState = "idle" | "running" | "ok" | "warn" | "fail" | "info"
 
@@ -477,23 +479,28 @@ export function StatusPage() {
   ].join("\n")
 
   const copyReport = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(report)
+    const ok = await copyText(report)
+    if (ok) {
       setFeedback("报告已复制")
-    } catch {
-      setFeedback("复制失败，请从下方文本框手动复制")
+      return
+    }
+    setFeedback("复制失败，请展开下方诊断报告并手动复制")
+    const reportDetails = document.getElementById("status-report") as HTMLDetailsElement | null
+    if (reportDetails) {
+      reportDetails.open = true
+      reportDetails.scrollIntoView({ block: "nearest" })
     }
   }
 
   return (
     <div className="status-page">
       <header className="guide-header">
-        <a className="guide-home" href="/">
+        <a className="guide-home" href={withBackendQuery("/")}>
           <BrandMark size={22} />
           <span>coLANwrite</span>
         </a>
         <div className="status-header-actions">
-          <a className="header-repo" href="/guide">使用指南</a>
+          <a className="header-repo" href={withBackendQuery("/guide")}>使用指南</a>
           <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener">
             GitHub <span aria-hidden="true">↗</span>
           </a>
@@ -513,7 +520,7 @@ export function StatusPage() {
           <button type="button" className="btn-secondary" onClick={() => void copyReport()}>
             复制报告
           </button>
-          <a className="btn-ghost status-tips-link" href="/guide#faq">查看常见问题</a>
+          <a className="btn-ghost status-tips-link" href={withBackendQuery("/guide#faq")}>查看常见问题</a>
         </div>
         {feedback && <p className="status-feedback" role="status">{feedback}</p>}
       </section>
@@ -623,7 +630,7 @@ export function StatusPage() {
             {tips.map((tip) => <li key={tip}>{tip}</li>)}
           </ul>
           <p className="status-meta">
-            更多说明见 <a href="/guide#faq">使用指南 · 常见问题</a>。
+            更多说明见 <a href={withBackendQuery("/guide#faq")}>使用指南 · 常见问题</a>。
           </p>
         </section>
       </div>
@@ -644,7 +651,7 @@ export function StatusPage() {
         </pre>
       </details>
 
-      <details className="status-report">
+      <details className="status-report" id="status-report">
         <summary>诊断报告（可复制给技术支持）</summary>
         <textarea readOnly value={report} rows={16} aria-label="诊断报告" />
       </details>

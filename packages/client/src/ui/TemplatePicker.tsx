@@ -12,6 +12,8 @@ export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
 
 interface TemplatePickerProps {
   initial: NewRoomChoice
+  /** 收集表/选课系统依赖服务端，P2P 模式下禁用 */
+  allowServerApps?: boolean
   onChange: (id: NewRoomChoice) => void
   onCancel: () => void
   onConfirm: () => void
@@ -49,7 +51,7 @@ const APP_TOOLS: readonly AppToolOption[] = [
  * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
  * 默认停在「空白」，与旧行为一致。
  */
-export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: TemplatePickerProps) {
+export function TemplatePicker({ initial, allowServerApps = true, onChange, onCancel, onConfirm }: TemplatePickerProps) {
   const [selected, setSelected] = useState<NewRoomChoice>(initial)
   const choose = (choice: NewRoomChoice): void => {
     setSelected(choice)
@@ -93,20 +95,27 @@ export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: Templ
       <div className="template-tool-section">
         <span className="template-tool-heading">局域网应用</span>
         <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
-          {APP_TOOLS.map((tool) => (
-            <button
-              key={tool.id}
-              type="button"
-              role="radio"
-              aria-checked={selected === tool.id}
-              className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
-              onClick={() => choose(tool.id)}
-            >
-              <span className="template-name">{tool.name}</span>
-              <span className="template-summary">{tool.summary}</span>
-              <span className="template-sections">{tool.sections}</span>
-            </button>
-          ))}
+          {APP_TOOLS.map((tool) => {
+            const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
+            const disabled = requiresServer && !allowServerApps
+            return (
+              <button
+                key={tool.id}
+                type="button"
+                role="radio"
+                aria-checked={selected === tool.id}
+                aria-disabled={disabled || undefined}
+                disabled={disabled}
+                title={disabled ? '仅服务器模式可用，请先在大厅切换到服务器模式' : undefined}
+                className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
+                onClick={() => { if (!disabled) choose(tool.id) }}
+              >
+                <span className="template-name">{tool.name}{disabled ? '（仅服务器模式）' : ''}</span>
+                <span className="template-summary">{tool.summary}</span>
+                <span className="template-sections">{tool.sections}</span>
+              </button>
+            )
+          })}
         </div>
       </div>
       <p className="dialog-desc">{description}</p>

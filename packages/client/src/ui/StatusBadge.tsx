@@ -32,12 +32,21 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
   const showSyncHint = phase === 'connected' && !synced
   const disconnected = mode === 'ws' && phase !== 'auth-failed' && !(phase === 'connected' && synced)
   const [slow, setSlow] = useState(false)
+  const [p2pSlow, setP2pSlow] = useState(false)
+  const p2pWaiting = mode === 'p2p' && !synced
   useEffect(() => {
     setSlow(false)
     if (!disconnected) return
     const timer = setTimeout(() => setSlow(true), 4000)
     return () => clearTimeout(timer)
   }, [disconnected, serverOrigin])
+  useEffect(() => {
+    setP2pSlow(false)
+    if (!p2pWaiting) return
+    // P2P 单机/尚未发现对端属于正常等待，不能刚进房就误报“口令错误”；等待数秒后才提供重填入口。
+    const timer = setTimeout(() => setP2pSlow(true), 8000)
+    return () => clearTimeout(timer)
+  }, [p2pWaiting, serverOrigin])
   // ServerCheck 的检测结果属于用户操作，不能因 phase/slow 短暂抖动被卸载重置。
   // 在 disconnected 期间保持挂载，仅用 hidden 控制是否显示。
   const showServerCheck = slow || phase === 'offline' || phase === 'reconnecting'
@@ -59,7 +68,9 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
       {showSyncHint && !slow && (
         <span className="status-hint">
           {mode === 'p2p'
-            ? '已发现协作者，但连接尚未建立，请检查网络'
+            ? (status.peers.length > 0
+              ? '已发现协作者，但连接尚未建立，请检查网络'
+              : '等待协作者加入，或正在建立连接')
             : '正在同步数据，请稍候'}
         </span>
       )}
@@ -75,10 +86,13 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
         </>
       )}
 
-      {!synced && mode === 'p2p' && onRetryPassword && (
-        <button type="button" className="btn-reconnect" onClick={onRetryPassword}>
-          重新输入口令
-        </button>
+      {!synced && mode === 'p2p' && onRetryPassword && p2pSlow && (
+        <>
+          <span className="status-hint">若确认房间有口令且不一致，可重新输入</span>
+          <button type="button" className="btn-reconnect" onClick={onRetryPassword}>
+            重新输入口令
+          </button>
+        </>
       )}
 
       {(phase === 'offline' || phase === 'reconnecting') && (

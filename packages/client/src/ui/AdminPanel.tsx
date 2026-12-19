@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom,
   adminRemoveCollectForm, adminRemoveEnrollSystem, verifyAdminToken,
-  loadAdminToken, saveAdminToken,
+  loadAdminToken, saveAdminToken, RoomApiError,
   type AdminRoom, type AdminCollectForm, type AdminEnrollSystem, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
 import { useDialog } from './Dialog.tsx'
@@ -21,9 +21,12 @@ import { clientLog } from '../log.ts'
 export function AdminPanel() {
   const dialog = useDialog()
   const [token, setToken] = useState<string>(() => loadAdminToken())
+  const activeTokenRef = useRef<string>(token)
+  const sessionEpochRef = useRef(0)
   const [tokenInput, setTokenInput] = useState('')
   const [authed, setAuthed] = useState<boolean>(false)
   const [authError, setAuthError] = useState<string | null>(null)
+  const [loginBusy, setLoginBusy] = useState(false)
 
   const [rooms, setRooms] = useState<AdminRoom[]>([])
   const [collectForms, setCollectForms] = useState<AdminCollectForm[]>([])
@@ -47,10 +50,12 @@ export function AdminPanel() {
     : enrollSystems, [enrollSystems, trimmedQuery])
 
   const refresh = useCallback(async (t: string) => {
-    if (!t) return
+    if (!t || t !== activeTokenRef.current) return
+    const epoch = sessionEpochRef.current
     setLoading(true)
     try {
       const d = await adminRooms(t)
+      if (epoch !== sessionEpochRef.current || t !== activeTokenRef.current) return
       setRooms(d.rooms)
       setCollectForms(d.collectForms ?? [])
       setEnrollSystems(d.enrollSystems ?? [])
@@ -59,16 +64,19 @@ export function AdminPanel() {
       setError(null)
       setAuthed(true)
     } catch (e) {
+      if (epoch !== sessionEpochRef.current || t !== activeTokenRef.current) return
       const msg = e instanceof Error ? e.message : String(e)
       clientLog.warn('admin-refresh-failed', msg)
-      if (msg.includes('401')) {
+      if (e instanceof RoomApiError && (e.status === 401 || e.status === 403)) {
         setAuthed(false)
         setAuthError('令牌无效或已过期，请重新输入')
+      } else if (e instanceof RoomApiError && e.status === 429) {
+        setError('请求过于频繁，请稍后再试。')
       } else {
-        setError(msg)
+        setError(`无法刷新管理数据：${msg}`)
       }
     } finally {
-      setLoading(false)
+      if (epoch === sessionEpochRef.current) setLoading(false)
     }
   }, [])
 
@@ -81,24 +89,47 @@ export function AdminPanel() {
   }, [auto, authed, refresh, token])
 
   const login = async (): Promise<void> => {
+    if (loginBusy) return
     const t = tokenInput.trim()
     if (!t) { setAuthError('请输入管理令牌'); return }
-    const ok = await verifyAdminToken(t)
-    if (!ok) {
-      clientLog.warn('admin-login-failed')
-      setAuthError('令牌无效')
-      return
-    }
+    setLoginBusy(true)
     setAuthError(null)
-    saveAdminToken(t)
-    setToken(t)
-    setTokenInput('')
+    setError(null)
+    try {
+      const ok = await verifyAdminToken(t)
+      if (!ok) {
+        clientLog.warn('admin-login-failed')
+        setAuthError('令牌无效或已过期')
+        return
+      }
+      sessionEpochRef.current += 1
+      activeTokenRef.current = t
+      saveAdminToken(t)
+      setToken(t)
+      setTokenInput('')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-login-failed', msg)
+      if (e instanceof RoomApiError && e.status === 429) {
+        setAuthError('登录尝试过于频繁，请稍后再试')
+      } else if (e instanceof RoomApiError && e.status >= 500) {
+        setAuthError(`服务暂时不可用（${e.status}），请稍后重试`)
+      } else {
+        setAuthError(`无法连接管理服务：${msg}`)
+      }
+    } finally {
+      setLoginBusy(false)
+    }
   }
 
   const logout = (): void => {
+    sessionEpochRef.current += 1
+    activeTokenRef.current = ''
     saveAdminToken('')
     setToken('')
     setAuthed(false)
+    setAuthError(null)
+    setError(null)
     setRooms([])
     setCollectForms([])
     setEnrollSystems([])
@@ -237,14 +268,18 @@ export function AdminPanel() {
               className="room-input"
               type="password"
               value={tokenInput}
-              onChange={(e) => { setTokenInput(e.target.value); setAuthError(null) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void login() }}
+              onChange={(e) => { setTokenInput(e.target.value); setAuthError(null); setError(null) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void login() }}
               placeholder="粘贴管理令牌"
               aria-label="管理令牌"
+              disabled={loginBusy}
             />
-            <button type="button" className="btn-primary" onClick={() => void login()}>登录</button>
+            <button type="button" className="btn-primary" onClick={() => void login()} disabled={loginBusy}>
+              {loginBusy ? '登录中…' : '登录'}
+            </button>
           </div>
           {authError && <p className="field-error" role="alert">{authError}</p>}
+          {error && <p className="field-error" role="alert">{error}</p>}
         </section>
       </div>
     )
@@ -358,7 +393,8 @@ export function AdminPanel() {
                   <button
                     type="button"
                     className="admin-op"
-                    disabled={busy === r.code}
+                    disabled={busy === r.code || !r.closed}
+                    title={r.closed ? undefined : '请先关闭房间，断开在线成员后再删除'}
                     onClick={() => void remove(r.code)}
                   >
                     删除
@@ -458,7 +494,7 @@ export function AdminPanel() {
       />
 
       <p className="admin-note">
-        强制关闭会断开该房间所有在线用户。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
+        强制关闭会断开该房间所有在线用户；活跃房间需先关闭再删除，避免在线成员继续写入已移除房间。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
         操作审计仅在手动刷新或重新进入本页时更新，不会自动轮询。管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
     </div>

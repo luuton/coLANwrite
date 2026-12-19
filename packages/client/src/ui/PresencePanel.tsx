@@ -1,10 +1,12 @@
-import type { PeerInfo } from '@colanwrite/shared'
+import type { CollabMode, PeerInfo } from '@colanwrite/shared'
 
 interface PresencePanelProps {
   peers: PeerInfo[]
   selfName: string
   selfColor: string
   selfReadOnly?: boolean
+  /** 当前协作模式：仅 P2P 模式人数较多时提示切换服务器模式 */
+  mode?: CollabMode
   /** 当前正在跟随的协作者 clientId；null/未传表示未跟随 */
   followedClientId?: number | null
   /** 点击协作者切换跟随视角；未传时列表项不可点击（如电子表格房间） */
@@ -16,6 +18,7 @@ export function PresencePanel({
   selfName,
   selfColor,
   selfReadOnly = false,
+  mode,
   followedClientId = null,
   onToggleFollow,
 }: PresencePanelProps) {
@@ -25,7 +28,7 @@ export function PresencePanel({
     <section className="presence-panel" aria-label="在线协作者">
       <header className="panel-header">
         <h2>在线 {total} 人</h2>
-        {peers.length >= 13 && (
+        {mode === 'p2p' && peers.length >= 13 && (
           <span className="warn-chip" title="人数较多时 P2P 延迟会明显上升">
             建议切换服务器模式
           </span>

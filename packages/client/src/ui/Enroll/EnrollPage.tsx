@@ -13,6 +13,7 @@ import {
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
+import { withBackendQuery } from '../navigation.ts'
 import {
   applyEnrollSuccess, applyPendingEnroll, mergeEnrollState,
   type PendingEnrollAction, type PendingEnrollKind,
@@ -125,10 +126,10 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
   return (
     <div className="enroll-page">
       <header className="enroll-header">
-        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <a className="enroll-brand" href={withBackendQuery('/')}><BrandMark size={26} /><span>coLANwrite</span></a>
         <nav className="enroll-nav" aria-label="页面导航">
-          <a href="/enroll/admin">管理后台</a>
-          <a href="/">返回大厅</a>
+          <a href={withBackendQuery('/enroll/admin')}>管理后台</a>
+          <a href={withBackendQuery('/')}>返回大厅</a>
         </nav>
       </header>
       <main className="enroll-main">
@@ -449,10 +450,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   return (
     <div className="enroll-page">
       <header className="enroll-header">
-        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <a className="enroll-brand" href={withBackendQuery('/')}><BrandMark size={26} /><span>coLANwrite</span></a>
         <nav className="enroll-nav" aria-label="页面导航">
           {hasAdminAccess && <a href={`/enroll/admin?system=${encodeURIComponent(systemId)}`}>管理后台</a>}
-          <a href="/">返回大厅</a>
+          <a href={withBackendQuery('/')}>返回大厅</a>
         </nav>
       </header>
 

@@ -35,16 +35,24 @@ import {
 import { XLSX_MIME } from '@colanwrite/shared/xlsx'
 import type { CollabSession } from '../../collab/useCollab.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
+import { useDialog } from '../Dialog.tsx'
 import { PresencePanel } from '../PresencePanel.tsx'
 import { BackendPanel } from '../BackendPanel.tsx'
 import { TrafficPanel } from '../TrafficPanel.tsx'
 import { PwaPanel } from '../PwaPanel.tsx'
 import { REPO_URL } from '../SiteFooter.tsx'
+import { withBackendQuery } from '../navigation.ts'
 import { buildWorkbookXlsxAsync, loadXlsxWorkbook } from './xlsxIo.ts'
 
 const ROW_HEIGHT = 28
 const HEADER_HEIGHT = 28
 const OVERSCAN_ROWS = 6
+const ROW_HEADER_WIDTH = 44
+const COL_WIDTH = 96
+
+function isComposing(event: ReactKeyboardEvent): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229
+}
 
 export interface SheetWorkspaceProps {
   collab: CollabSession
@@ -116,6 +124,7 @@ export function SheetWorkspace({
   seedInitial = false,
   onSeedApplied,
 }: SheetWorkspaceProps): JSX.Element {
+  const dialog = useDialog()
   const doc = collab.doc
   const editable = !isReadOnly
   const [version, setVersion] = useState(0)
@@ -183,6 +192,8 @@ export function SheetWorkspace({
 
   const selRow = Math.min(selection.row, Math.max(0, rowCount - 1))
   const selCol = Math.min(selection.col, Math.max(0, colCount - 1))
+  const docRef = useRef(doc)
+  docRef.current = doc
 
   const canEdit = editable && !!doc && !importing
   const canEditCells = canEdit && !!active
@@ -252,17 +263,30 @@ export function SheetWorkspace({
     if (element) element.focus({ preventScroll: true })
   }
 
-  const ensureRowVisible = (row: number): void => {
+  const ensureCellVisible = (row: number, col: number): void => {
     const element = scrollRef.current
-    if (!element || element.clientHeight <= 0) return
-    const contentTop = HEADER_HEIGHT + row * ROW_HEIGHT
-    const contentBottom = contentTop + ROW_HEIGHT
-    const visibleTop = element.scrollTop + HEADER_HEIGHT
-    const visibleBottom = element.scrollTop + element.clientHeight
-    if (contentTop < visibleTop) {
-      element.scrollTop = Math.max(0, contentTop - HEADER_HEIGHT)
-    } else if (contentBottom > visibleBottom) {
-      element.scrollTop = contentBottom - element.clientHeight
+    if (!element) return
+    if (element.clientHeight > 0) {
+      const contentTop = HEADER_HEIGHT + row * ROW_HEIGHT
+      const contentBottom = contentTop + ROW_HEIGHT
+      const visibleTop = element.scrollTop + HEADER_HEIGHT
+      const visibleBottom = element.scrollTop + element.clientHeight
+      if (contentTop < visibleTop) {
+        element.scrollTop = Math.max(0, contentTop - HEADER_HEIGHT)
+      } else if (contentBottom > visibleBottom) {
+        element.scrollTop = contentBottom - element.clientHeight
+      }
+    }
+    if (element.clientWidth > 0) {
+      const contentLeft = ROW_HEADER_WIDTH + col * COL_WIDTH
+      const contentRight = contentLeft + COL_WIDTH
+      const visibleLeft = element.scrollLeft + ROW_HEADER_WIDTH
+      const visibleRight = element.scrollLeft + element.clientWidth
+      if (contentLeft < visibleLeft) {
+        element.scrollLeft = Math.max(0, contentLeft - ROW_HEADER_WIDTH)
+      } else if (contentRight > visibleRight) {
+        element.scrollLeft = contentRight - element.clientWidth
+      }
     }
   }
 
@@ -323,7 +347,7 @@ export function SheetWorkspace({
     nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), nextRow))
     nextCol = Math.max(0, Math.min(Math.max(0, colCount - 1), nextCol))
     setSelection({ row: nextRow, col: nextCol })
-    ensureRowVisible(nextRow)
+    ensureCellVisible(nextRow, nextCol)
     window.setTimeout(focusGrid, 0)
   }
 
@@ -334,6 +358,7 @@ export function SheetWorkspace({
   }
 
   const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (isComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -357,11 +382,11 @@ export function SheetWorkspace({
     const nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), row))
     const nextCol = Math.max(0, Math.min(Math.max(0, colCount - 1), col))
     setSelection({ row: nextRow, col: nextCol })
-    ensureRowVisible(nextRow)
+    ensureCellVisible(nextRow, nextCol)
   }
 
   const handleGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!active || editingRef.current) return
+    if (!active || editingRef.current || isComposing(event)) return
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       moveSelection(selRow - 1, selCol)
@@ -375,7 +400,6 @@ export function SheetWorkspace({
       event.preventDefault()
       moveSelection(selRow, selCol + 1)
     } else if (event.key === 'Tab') {
-      event.preventDefault()
       const step = event.shiftKey ? -1 : 1
       let nextRow = selRow
       let nextCol = selCol + step
@@ -386,6 +410,9 @@ export function SheetWorkspace({
         nextCol = Math.max(0, colCount - 1)
         nextRow -= 1
       }
+      // 已在网格首/末边界时放行默认 Tab，避免键盘焦点被困在网格中。
+      if (nextRow < 0 || nextRow >= rowCount) return
+      event.preventDefault()
       moveSelection(nextRow, nextCol)
     } else if (event.key === 'Enter' || event.key === 'F2') {
       if (canEditCells) {
@@ -458,8 +485,15 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteSheet = (): void => {
+  const handleDeleteSheet = async (): Promise<void> => {
     if (!doc || !active || !canEdit || sheets.length <= 1) return
+    const ok = await dialog.confirm({
+      title: `删除工作表「${active.name}」？`,
+      description: '该工作表的全部单元格会立即同步删除，且没有撤销按钮；此操作不可恢复。',
+      confirmText: '删除工作表',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
       const index = sheets.findIndex((sheet) => sheet.id === active.id)
@@ -500,11 +534,18 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteRow = (): void => {
+  const handleDeleteRow = async (): Promise<void> => {
     if (!doc || !active || !canEditCells || active.rowCount <= 1) return
+    const removedRow = selRow + 1
+    const ok = await dialog.confirm({
+      title: `删除第 ${removedRow} 行？`,
+      description: '该行内容会立即同步删除，下方行整体上移；此操作不可恢复。',
+      confirmText: '删除行',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
-      const removedRow = selRow + 1
       deleteRows(doc, active.id, selRow, 1)
       setSelection({
         row: Math.max(0, Math.min(selRow, active.rowCount - 2)),
@@ -516,11 +557,18 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteColumn = (): void => {
+  const handleDeleteColumn = async (): Promise<void> => {
     if (!doc || !active || !canEditCells || active.colCount <= 1) return
+    const removedCol = sheetColumnName(selCol)
+    const ok = await dialog.confirm({
+      title: `删除 ${removedCol} 列？`,
+      description: '该列内容会立即同步删除，右侧列整体左移；此操作不可恢复。',
+      confirmText: '删除列',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
-      const removedCol = sheetColumnName(selCol)
       deleteColumns(doc, active.id, selCol, 1)
       setSelection({
         row: selRow,
@@ -545,6 +593,8 @@ export function SheetWorkspace({
     setImporting(true)
     try {
       const inputs = await loadXlsxWorkbook(file)
+      // 解析期间切换房间/文档或卸载后，不能把旧房间导入内容写入已销毁的文档。
+      if (docRef.current !== doc) return
       if (inputs.length === 0) throw new Error('文件中没有可导入的工作表')
 
       const currentEmpty = countNonEmptyCells(doc) === 0
@@ -597,7 +647,7 @@ export function SheetWorkspace({
 
   const sidebar = (
     <aside className="app-sidebar">
-      <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} />
+      <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} mode={collab.provider?.mode} />
       <BackendPanel backend={collab.backend} />
       <TrafficPanel
         lastUpdateBytes={collab.lastUpdateBytes}
@@ -664,9 +714,9 @@ export function SheetWorkspace({
           <li>超过 13 人建议切回服务器模式。</li>
           <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
           <li>
-            <a className="inline-link" href="/guide">使用指南</a>
+            <a className="inline-link" href={withBackendQuery('/guide')}>使用指南</a>
             <span aria-hidden="true"> · </span>
-            <a className="inline-link" href="/status">连接诊断</a>
+            <a className="inline-link" href={withBackendQuery('/status')}>连接诊断</a>
             <span aria-hidden="true"> · </span>
             <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
               GitHub
@@ -734,7 +784,7 @@ export function SheetWorkspace({
             disabled={!canEditCells || rowCount <= 1}
             title="删除当前选中的行"
             aria-label="删除行"
-            onClick={handleDeleteRow}
+            onClick={() => void handleDeleteRow()}
           >
             删除行
           </button>
@@ -744,7 +794,7 @@ export function SheetWorkspace({
             disabled={!canEditCells || colCount <= 1}
             title="删除当前选中的列"
             aria-label="删除列"
-            onClick={handleDeleteColumn}
+            onClick={() => void handleDeleteColumn()}
           >
             删除列
           </button>
@@ -778,7 +828,7 @@ export function SheetWorkspace({
             disabled={!canEdit || !active || sheets.length <= 1}
             title="删除当前工作表（至少保留一个）"
             aria-label="删除当前工作表"
-            onClick={handleDeleteSheet}
+            onClick={() => void handleDeleteSheet()}
           >
             删除工作表
           </button>
@@ -814,6 +864,7 @@ export function SheetWorkspace({
                     onFocus={(event) => event.currentTarget.select()}
                     onBlur={commitRename}
                     onKeyDown={(event) => {
+                      if (isComposing(event)) return
                       if (event.key === 'Enter') {
                         event.preventDefault()
                         commitRename()

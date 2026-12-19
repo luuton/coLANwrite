@@ -9,7 +9,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { Capacitor } from '@capacitor/core'
 import { clientLog } from '../log.ts'
 
-export type PwaStatus = 'unsupported' | 'insecure' | 'registered' | 'failed'
+export type PwaStatus = 'unsupported' | 'insecure' | 'registering' | 'registered' | 'failed'
 
 export interface PwaState {
   status: PwaStatus
@@ -61,6 +61,8 @@ export function initPwa(): void {
   }
 
   try {
+    state = { ...state, status: 'registering' }
+    emit()
     const update = registerSW({
       immediate: true,
       onNeedRefresh() {
@@ -86,7 +88,7 @@ export function initPwa(): void {
 
     state = {
       ...state,
-      status: 'registered',
+      // 注册是异步的：状态只在 onRegisteredSW 回调后变为 registered，避免先显示成功再失败。
       update: () => { void update(true) },
     }
     emit()
