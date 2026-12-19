@@ -19,11 +19,11 @@ import { buildFileName, downloadBlob } from '../export/download.ts'
 import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
 import { useExportJobs } from '../export/useExportJobs.ts'
 import { CellEditor } from './CollectCells.tsx'
+import { createSummaryRefresh } from './summaryRefresh.ts'
 import { collectFocusKey, useCollectSession, type CollectRowView } from './useCollectSession.ts'
 
 const ROW_HEIGHT = 44
 const OVERSCAN_ROWS = 4
-const SUMMARY_DEBOUNCE_MS = 800
 
 const FORM_STATUS_LABELS: Record<CollectFormStatus, string> = {
   open: '开放中',
@@ -134,14 +134,12 @@ export function CollectWorkspace({
   const [summaryError, setSummaryError] = useState<string | null>(null)
   const [summaryLoading, setSummaryLoading] = useState(false)
   const summaryRequestRef = useRef(0)
-  const summaryTimerRef = useRef<number | undefined>(undefined)
-  const summaryPendingRef = useRef(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const wantBottomRef = useRef(false)
   const [scrollTick, setScrollTick] = useState(0)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(420)
-  const summaryReadyRef = useRef(false)
+  const previousRows = useRef(session.rows)
 
   const exportJobClient = useMemo(
     () => createExportJobClient('collect', form.id, ownerToken),
@@ -188,68 +186,27 @@ export function CollectWorkspace({
     }
   }, [form.id, ownerToken])
 
-  const scheduleSummary = useCallback((): void => {
-    if (typeof document !== 'undefined' && document.hidden) {
-      // 页面在后台时跳过自动刷新，回到前台后再补一次，避免无意义抖动
-      summaryPendingRef.current = true
-      return
-    }
-    if (summaryTimerRef.current !== undefined) window.clearTimeout(summaryTimerRef.current)
-    summaryTimerRef.current = window.setTimeout(() => {
-      summaryTimerRef.current = undefined
-      if (typeof document !== 'undefined' && document.hidden) {
-        summaryPendingRef.current = true
-        return
-      }
-      void loadSummary()
-    }, SUMMARY_DEBOUNCE_MS)
-  }, [loadSummary])
-
-  const refreshSummaryNow = useCallback((): void => {
-    if (summaryTimerRef.current !== undefined) {
-      window.clearTimeout(summaryTimerRef.current)
-      summaryTimerRef.current = undefined
-    }
-    summaryPendingRef.current = false
-    void loadSummary()
-  }, [loadSummary])
+  const summaryRefresh = useMemo(
+    () => createSummaryRefresh(loadSummary, () => document.hidden),
+    [loadSummary],
+  )
 
   useEffect(() => {
-    void loadSummary()
+    void summaryRefresh.now()
+    document.addEventListener('visibilitychange', summaryRefresh.onVisibilityChange)
     return () => {
       summaryRequestRef.current += 1
-      if (summaryTimerRef.current !== undefined) window.clearTimeout(summaryTimerRef.current)
+      summaryRefresh.cancel()
+      document.removeEventListener('visibilitychange', summaryRefresh.onVisibilityChange)
     }
-  }, [loadSummary])
+  }, [summaryRefresh])
 
+  // 本地和远端修改都由行索引发布新快照，连接状态和光标变化不影响引用。
   useEffect(() => {
-    if (typeof document === 'undefined') return
-    const onVisibilityChange = (): void => {
-      if (!document.hidden && summaryPendingRef.current) {
-        summaryPendingRef.current = false
-        scheduleSummary()
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
-  }, [scheduleSummary])
-
-  // 行数据指纹只随内容变化，用于让服务端汇总自动跟上远端填写者的提交与单元格修改；
-  // 在线光标/连接状态变化不会改变指纹，避免无意义重算。
-  const rowsFingerprint = useMemo(() => JSON.stringify(session.rows.map((row) => [
-    row.key,
-    row.author,
-    row.createdAt,
-    ...form.columns.map((column) => row.cells[column.id] ?? ''),
-  ])), [session.rows, form.columns])
-
-  useEffect(() => {
-    if (!summaryReadyRef.current) {
-      summaryReadyRef.current = true
-      return
-    }
-    scheduleSummary()
-  }, [rowsFingerprint, scheduleSummary])
+    if (previousRows.current === session.rows) return
+    previousRows.current = session.rows
+    summaryRefresh.schedule()
+  }, [session.rows, summaryRefresh])
 
   useEffect(() => {
     const element = scrollRef.current
@@ -329,7 +286,6 @@ export function CollectWorkspace({
       })
       wantBottomRef.current = true
       setScrollTick((value) => value + 1)
-      scheduleSummary()
     } catch (err) {
       setActionMessage({ kind: 'error', text: `新增行失败：${err instanceof Error ? err.message : String(err)}` })
     } finally {
@@ -347,7 +303,6 @@ export function CollectWorkspace({
     if (!ok) return
     session.deleteRow(row)
     setActionMessage({ kind: 'info', text: '已删除该行，协作者会同步看到。' })
-    scheduleSummary()
   }
 
   const handleCopyLink = async (): Promise<void> => {
@@ -593,7 +548,6 @@ export function CollectWorkspace({
       setForm(updated)
       setEditingColumns(false)
       setActionMessage({ kind: 'ok', text: '列设置已保存；已有行的数据仍按原列 ID 对应。' })
-      scheduleSummary()
     } catch (err) {
       setColumnsError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -606,7 +560,7 @@ export function CollectWorkspace({
     const loaded = await session.loadNextShard()
     if (!loaded) {
       setActionMessage({ kind: 'info', text: '当前没有更多数据可加载（可能已全部加载或连接尚未就绪）。' })
-      scheduleSummary()
+      summaryRefresh.schedule()
     }
   }
 
@@ -875,7 +829,7 @@ export function CollectWorkspace({
           <button
             type="button"
             className="btn-ghost collect-summary-refresh"
-            onClick={refreshSummaryNow}
+            onClick={summaryRefresh.now}
             disabled={summaryLoading}
           >
             {summaryLoading ? '刷新中…' : '刷新汇总'}
