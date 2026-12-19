@@ -181,6 +181,9 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   identityTokenRef.current = identityToken
   const pendingRef = useRef<Record<string, PendingEnrollAction>>({})
   const requestIdRef = useRef(0)
+  const viewerTimer = useRef<number | undefined>(undefined)
+  const fetchingViewer = useRef(false)
+  const latestPush = useRef(0)
 
   const [state, setState] = useState<EnrollPublicState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -216,10 +219,21 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const refresh = useCallback(async (tokenOverride?: string | null): Promise<void> => {
     const token = tokenOverride === undefined ? identityTokenRef.current : tokenOverride
     const requestId = ++requestIdRef.current
+    window.clearTimeout(viewerTimer.current)
+    viewerTimer.current = undefined
+    fetchingViewer.current = !!token
     try {
       const next = await fetchPublicEnrollState(systemId, token)
       if (requestId !== requestIdRef.current) return
       applyIncoming(next)
+      // 加入候补后的首次查询尚未返回时，也可能已经收到递补广播。
+      // 公开广播不含个人信息，等旧请求结束后合并补查一次。
+      if (token && next.version < latestPush.current) {
+        viewerTimer.current = window.setTimeout(() => {
+          viewerTimer.current = undefined
+          if (identityTokenRef.current === token) void refresh()
+        }, 200)
+      }
     } catch (error) {
       if (requestId !== requestIdRef.current) return
       if (error instanceof EnrollApiError && error.status === 401 && token) {
@@ -241,13 +255,19 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       }
       setLoadError(errorText(error))
     } finally {
-      if (requestId === requestIdRef.current) setLoading(false)
+      if (requestId === requestIdRef.current) {
+        fetchingViewer.current = false
+        setLoading(false)
+      }
     }
   }, [systemId, applyIncoming, clearIdentityState])
 
   useEffect(() => {
     void refresh()
-    return () => { requestIdRef.current += 1 }
+    return () => {
+      requestIdRef.current += 1
+      window.clearTimeout(viewerTimer.current)
+    }
   }, [refresh])
 
   // 空位提醒：只比较相邻两份「权威公开 state」（WS 快照与 /public 刷新），
@@ -288,15 +308,15 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
 
   // 广播不带个人信息。本人排队或已选的课程发生变化后，再鉴权拉取排名与座位。
   // 同一时间窗只发一次请求，持续有人选课时也能定期更新。
-  const viewerTimer = useRef<number | undefined>(undefined)
-  useEffect(() => () => window.clearTimeout(viewerTimer.current), [])
   const live = useEnrollEvents(systemId, incoming => {
+    if (incoming.system.id !== systemId) return
+    latestPush.current = Math.max(latestPush.current, incoming.version)
     applyIncoming(incoming)
-    if (!identityTokenRef.current || !state?.viewer || viewerTimer.current !== undefined) return
+    if (!identityTokenRef.current || !state?.viewer || fetchingViewer.current || viewerTimer.current !== undefined) return
     const mine = [...state.viewer.enrolled, ...(state.viewer.waiting ?? [])]
     if (!mine.some(({ courseId }) =>
       state.courses.find(c => c.id === courseId)?.version !== incoming.courses.find(c => c.id === courseId)?.version
-    ) && incoming.system.phase === state.system.phase && !state.viewer.waiting?.length) return
+    ) && incoming.system.phase === state.system.phase) return
     viewerTimer.current = window.setTimeout(() => {
       viewerTimer.current = undefined
       if (identityTokenRef.current) void refresh()

@@ -92,16 +92,30 @@ try {
   await button(admin, '移除候补 00102').click()
   await confirm(admin, '确认移除')
   await b.getByText(/候补申请已移除/).waitFor()
+  // 把再次加入后的首个个人快照延迟到退课、扩容两次递补完成后才送达。
+  let release!: () => void
+  let captured!: () => void
+  const resume = new Promise<void>(resolve => { release = resolve })
+  const delayed = new Promise<void>(resolve => { captured = resolve })
+  await b.route('**/api/enroll/systems/*/public', async route => {
+    const response = await route.fetch()
+    captured()
+    await resume
+    await route.fulfill({ response })
+  }, { times: 1 })
   await button(b, '加入候补').click()
   await b.getByText('候补第 2 位').waitFor()
+  await Promise.race([delayed, b.waitForTimeout(5000).then(() => { throw new Error('未捕获个人快照') })])
   await button(a, '退课').click()
   await confirm(a, '退课')
   await c.getByText(/候补成功/).waitFor()
   await button(c, '退课').waitFor()
-  await b.getByText('候补第 1 位').waitFor()
   await button(admin, '编辑标题/容量').click()
   await admin.locator('#admin-edit-capacity-test').fill('2')
   await button(admin, '保存修改').click()
+  await b.locator('[role="progressbar"][aria-valuemax="2"]').waitFor()
+  release()
+  await b.getByText(/候补成功/).waitFor()
   await button(b, '退课').waitFor()
   await admin.locator('.enroll-waitlist').waitFor({ state: 'detached' })
   assert.deepEqual(await admin.locator('.enroll-roster-list .enroll-student').allTextContents(), [ids[2], ids[1]])

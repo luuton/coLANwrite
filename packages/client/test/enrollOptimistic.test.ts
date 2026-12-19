@@ -50,6 +50,18 @@ test('候补只按服务端排名更新，不抢占座位、制造空位或泄�
   assert.deepEqual(mergeEnrollState(latest, { ...latest, viewer: null, courses: [] }).viewer?.waiting, [])
 })
 
+test('加入候补成功后即时采用本人排名，退出、旧回执和切换身份不会留下重复排名', () => {
+  const initial = makeState()
+  const ack: EnrollResponse = { ok: true, studentId: 'S1', courseId: 'c2', version: 2, position: 1 }
+  const joined = applyEnrollSuccess(initial, ack, 'join')
+  assert.deepEqual(joined.viewer?.waiting, [{ courseId: 'c2', position: 1 }])
+  assert.deepEqual(applyEnrollSuccess(joined, ack, 'join'), joined)
+  assert.deepEqual(applyEnrollSuccess(joined, { ...ack, position: null, version: 3 }, 'cancel').viewer?.waiting, [])
+  assert.equal(applyEnrollSuccess(joined, { ...ack, version: 0 }, 'cancel'), joined)
+  assert.equal(applyEnrollSuccess(joined, { ...ack, studentId: 'S2' }, 'cancel'), joined)
+  assert.equal(mergeEnrollState({ ...joined, version: 3 }, withViewer(initial, 'S2', [])).viewer?.studentId, 'S2')
+})
+
 test('乐观选课：只更新课程计数与本机学生状态，满员/已选/未识别时不叠加超额或重复', () => {
   const s2 = withViewer(makeState(), 'S2', [])
   const optimistic = applyPendingEnroll(s2, 'c1', action('enroll', 'S2'))

@@ -97,9 +97,19 @@ export function applyEnrollSuccess(
   result: EnrollResponse,
   kind: PendingEnrollKind,
 ): EnrollPublicState {
-  if (!result.ok || kind === 'join' || kind === 'cancel') return state
+  if (!result.ok) return state
   const course = state.courses.find((item) => item.id === result.courseId)
   if (!course) return state
+  if (kind === 'join' || kind === 'cancel') {
+    const viewer = state.viewer
+    if (!viewer || viewer.studentId !== result.studentId || (result.version ?? 0) < course.version) return state
+    const waiting = (viewer.waiting ?? []).filter(item => item.courseId !== result.courseId)
+    if (kind === 'join') {
+      if (!result.position) return state
+      waiting.push({ courseId: result.courseId, position: result.position })
+    }
+    return { ...state, viewer: { ...viewer, waiting } }
+  }
   let next: EnrollPublicState = state
   let fallbackSeat = course.used
   if (result.version === undefined || result.version >= course.version) {
