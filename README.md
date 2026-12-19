@@ -28,7 +28,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 - 仅后端（前端另行静态托管）：`npm run dev:backend`、`start-backend.sh` / `start-backend.cmd`。
 - 方案 A（P2P）：`npm run dev:p2p` 或 `start.cmd p2p` / `./start.sh p2p`（静态页 + 信令 + `/api`，无 `/collab`；仅信令用 `npm run dev:signal`）。
 
-站内入口：大厅 `/`、使用指南 `/guide`、连接诊断 `/status`、收集表 `/collect`、选课学生端 `/enroll?system=<短码>`、选课管理后台 `/enroll/admin?system=<短码>`。
+站内入口：大厅 `/`、使用指南 `/guide`、连接诊断 `/status`、收集表管理 `/collect`（新建 `/collect/new`）、选课学生端 `/enroll?system=<短码>`、选课管理后台 `/enroll/admin?system=<短码>`。
 
 ## 核心功能
 
