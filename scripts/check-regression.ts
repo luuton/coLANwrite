@@ -270,7 +270,7 @@ async function main(url: string): Promise<void> {
 }
 
 try {
-  stack = await startStack({ port: 0, staticDir: DIST })
+  stack = await startStack({ port: 0, staticDir: DIST, certDir: join(dataDir, 'certs') })
   const address = stack.server.address()
   assert.ok(address && typeof address !== 'string')
   const url = `https://localhost:${address.port}/`

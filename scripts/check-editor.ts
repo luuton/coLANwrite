@@ -1,4 +1,4 @@
-/** 构建前端并信任 localhost 证书后，运行 npm run test:editor。 */
+/** 构建前端后运行 npm run test:editor，使用临时测试证书。 */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -466,7 +466,7 @@ try {
   const log = console.log
   try {
     console.log = () => {} // 不记录临时管理员令牌
-    stack = await startStack({ port: 0, staticDir: DIST })
+    stack = await startStack({ port: 0, staticDir: DIST, certDir: join(dataDir, 'certs') })
   } finally { console.log = log }
   const address = stack.server.address()
   assert.ok(address && typeof address !== 'string')

@@ -404,11 +404,13 @@ export class CollectService {
   }
 
   private rowsOf(docName: string): CollectRowData[] {
+    // 统计可降级展示，选片、配额和按行改删必须基于可靠快照。
+    if (this.rowSourceSnapshot) {
+      const snapshot = this.readSnapshotSafe(docName)
+      if (snapshot.failed) throw new CollectPersistenceError('无法读取收集表分片')
+      return snapshot.rows
+    }
     try {
-      if (this.rowSourceSnapshot) {
-        const snapshot = this.rowSourceSnapshot(docName)
-        return snapshot && Array.isArray(snapshot.rows) ? snapshot.rows : []
-      }
       return this.rowSource?.(docName) ?? []
     } catch (error) {
       log.warn('row-source-failed', { doc: docName, error })

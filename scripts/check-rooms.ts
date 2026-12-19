@@ -1,4 +1,4 @@
-/** 可选的双浏览器回归。先构建前端，信任 localhost 开发证书，再运行 npm run test:rooms。 */
+/** 构建前端后运行 npm run test:rooms，使用临时测试证书。 */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -292,7 +292,7 @@ try {
   const log = console.log
   try {
     console.log = () => {} // 测试日志不记录临时管理员令牌
-    stack = await startStack({ port: 0, staticDir: DIST })
+    stack = await startStack({ port: 0, staticDir: DIST, certDir: join(dataDir, 'certs') })
   } finally { console.log = log }
   const address = stack.server.address()
   assert.ok(address && typeof address !== 'string')

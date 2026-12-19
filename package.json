@@ -18,6 +18,7 @@
     "dev:backend": "node --experimental-strip-types scripts/serve-full.ts --no-static",
     "discover": "node --experimental-strip-types scripts/discover.ts",
     "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
+    "test:collect": "node --experimental-strip-types scripts/check-collect.ts",
     "test:editor": "node --experimental-strip-types scripts/check-editor.ts",
     "test:regression": "node --experimental-strip-types scripts/check-regression.ts",
     "build": "npm run build:client",

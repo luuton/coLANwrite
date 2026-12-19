@@ -3,7 +3,7 @@ import {
   COLLECT_MAX_TEXT_LENGTH, collectColumnTypeLabel, parseCollectCellInput,
   type CollectColumn, type CollectPublicForm, type CollectSubmitResult,
 } from '@colanwrite/shared/collect'
-import { FormApiError, submitFormResponse } from '../../api/forms.ts'
+import { createFormSubmitter, FormApiError } from '../../api/forms.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 
@@ -29,20 +29,6 @@ function formatSubmittedAt(ts: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-/** 每次提交尝试的幂等令牌：网络重试复用同一令牌，服务端不会重复写入 */
-function createSubmitToken(): string {
-  try {
-    const cryptoObj = globalThis.crypto
-    if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID()
-    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-      const bytes = new Uint8Array(16)
-      cryptoObj.getRandomValues(bytes)
-      return 't-' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-    }
-  } catch { /* 回退到非加密随机令牌 */ }
-  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
-}
-
 /** 填写者页面：只展示表头字段与提交表单，不连接 Y.Doc、不展示行内容/汇总。 */
 export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPageProps) {
   const [answers, setAnswers] = useState<Record<string, string>>({})
@@ -51,7 +37,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
   const [submitted, setSubmitted] = useState<CollectSubmitResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [clientToken, setClientToken] = useState(createSubmitToken)
+  const [submit] = useState(createFormSubmitter)
   const [now, setNow] = useState(() => Date.now())
 
   const status = form.status ?? 'open'
@@ -112,8 +98,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     setBusy(true)
     setError(null)
     try {
-      // 同一填写尝试的网络重试复用 clientToken；成功前不更换
-      const result = await submitFormResponse(form.id, { answers, author: author.trim(), clientToken })
+      const result = await submit(form.id, answers, author)
       setSubmitted(result)
     } catch (err) {
       setError(fieldErrorText(err))
@@ -127,7 +112,6 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     setFieldErrors({})
     setError(null)
     setSubmitted(null)
-    setClientToken(createSubmitToken())
   }
 
   const renderField = (column: CollectColumn) => {

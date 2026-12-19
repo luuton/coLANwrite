@@ -70,6 +70,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 | `npm run typecheck` | 类型检查 |
 | `npm test` | 单元测试与服务端集成测试 |
 | `npm run test:rooms` / `npm run test:editor` | 双浏览器房间 / 编辑器回归（默认 Edge，可用 `BROWSER_PATH` 指定） |
+| `npm run test:regression` / `npm run test:collect` | 构建前端后运行综合回归 / 收集表双端保存与重试测试，使用临时数据目录 |
 
 ## 使用约束与已知边界
 

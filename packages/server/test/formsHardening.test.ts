@@ -105,9 +105,14 @@ test('readCollectRowsSnapshot：活跃 Y.Doc 返回状态向量版本，行变�
   assert.notEqual(second.version, first.version)
   assert.equal(second.rows[0]!.cells['c2'], 9)
 
+  map.delete('c2')
+  const cleared = readCollectRowsSnapshot(docName, doc)
+  assert.notEqual(cleared.version, second.version)
+  assert.deepEqual(cleared.rows[0]!.cells, { c1: '张三' })
+
   map.set('_deleted', true)
   const third = readCollectRowsSnapshot(docName, doc)
-  assert.notEqual(third.version, second.version)
+  assert.notEqual(third.version, cleared.version)
   assert.deepEqual(third.rows, [])
 
   appendRowToDoc(doc, row('r2', 11, '', { c1: '李四' }))
