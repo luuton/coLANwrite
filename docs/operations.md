@@ -327,6 +327,8 @@ LOG_FILE=logs/app.log npm run dev:full        # 写入文件（自动创建父�
 LOG_MAX_BYTES=5242880 LOG_MAX_FILES=3 npm run dev:full   # 5 MiB 轮转、保留 3 个历史文件（默认）
 ```
 
+`LOG_LEVEL` 控制控制台和 `LOG_FILE` 的输出。操作审计独立接收 `app.audit` 的 info、warn 和 error 事件，调高日志级别后仍会记录。
+
 主要 scope：
 
 - `app.audit`：建房、关房、改名、删除、选课/收集表配置与生命周期、课程/导出/删除等（actor=owner/admin）；同时持久化到 `audit.jsonl`，可在 `/admin` 与 `/enroll/admin` 的「操作审计」区块查询
