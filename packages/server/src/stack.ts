@@ -45,6 +45,8 @@ const MIME: Record<string, string> = {
 
 export interface StackOptions {
   port?: number
+  /** 默认向局域网提供服务。自动化验收只绑定本机回环地址。 */
+  host?: string
   /** 静态资源目录（前端构建产物） */
   staticDir?: string | null
   /** 是否启用协同服务（方案 B 需要；方案 A 只需信令） */
@@ -514,7 +516,7 @@ export async function startStack(opts: StackOptions = {}) {
       log.error('listen-failed', { port, error })
       reject(error)
     })
-    server.listen(port, '0.0.0.0', () => resolve())
+    server.listen(port, opts.host ?? '0.0.0.0', () => resolve())
   })
   log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling, wsCompression })
 

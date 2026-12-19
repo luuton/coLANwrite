@@ -4,19 +4,10 @@ import { BrandMark } from "./BrandMark.tsx"
 import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
 import { classifyCandidate, summarizeCandidates, type CandidateInfo } from "../diagnostics.ts"
 import { clientLog, type ClientLogEntry } from "../log.ts"
-import { fetchServiceInfo, collabEnabled, signalingEnabled, type ServiceInfo, MODE_LABEL } from "../hooks/useBackendCapabilities.ts"
+import { connectionAdvice, probeServer, type ProbeResult, type ProbeState } from "../api/connectionProbe.ts"
+import { type ServiceInfo, MODE_LABEL } from "../hooks/useBackendCapabilities.ts"
 import { copyText } from "./clipboard.ts"
 import { withBackendQuery } from "./navigation.ts"
-
-type ProbeState = "idle" | "running" | "ok" | "warn" | "fail" | "info"
-
-interface ProbeResult {
-  state: ProbeState
-  detail: string
-  ms?: number
-  /** 原始错误摘要，只显示在检测日志里，便于反馈问题时定位 */
-  error?: string
-}
 
 const IDLE: ProbeResult = { state: "idle", detail: "待检测" }
 const RUNNING = (detail: string): ProbeResult => ({ state: "running", detail })
@@ -38,131 +29,6 @@ function stateText(state: ProbeState): string {
   }
 }
 
-interface InfoProbe {
-  result: ProbeResult
-  info: ServiceInfo | null
-}
-
-async function probeInfo(origin: string): Promise<InfoProbe> {
-  const start = performance.now()
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 4000)
-  try {
-    const res = await fetch(origin + "/api/info", { cache: "no-store", signal: controller.signal })
-    const ms = Math.round(performance.now() - start)
-    if (!res.ok) {
-      return { result: { state: "warn", detail: "未提供详细服务信息（可能是旧版本）", ms }, info: null }
-    }
-    const info = await res.json().catch(() => null) as ServiceInfo | null
-    if (!info || info.service !== "colanwrite" || typeof info.capabilities !== "object") {
-      return { result: { state: "warn", detail: "服务信息格式异常", ms }, info: null }
-    }
-    return {
-      result: {
-        state: "ok",
-        detail: (MODE_LABEL[info.mode] ?? info.mode) + " · v" + info.version,
-        ms,
-      },
-      info,
-    }
-  } catch (error) {
-    return {
-      result: {
-        state: "warn",
-        detail: "无法读取服务信息",
-        ms: Math.round(performance.now() - start),
-        error: error instanceof Error ? error.message : String(error),
-      },
-      info: null,
-    }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-async function probeApi(origin: string): Promise<ProbeResult> {
-  const start = performance.now()
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 4000)
-  try {
-    const res = await fetch(origin + "/api/health", { cache: "no-store", signal: controller.signal })
-    const ms = Math.round(performance.now() - start)
-    if (!res.ok) {
-      return { state: "fail", detail: "服务返回异常", ms, error: "HTTP " + res.status }
-    }
-    const body = await res.json().catch(() => null) as { ok?: unknown } | null
-    if (body && body.ok === true) return { state: "ok", detail: "服务连接正常", ms }
-    return {
-      state: "warn",
-      detail: "返回内容不是预期格式",
-      ms,
-      error: "unexpected-body",
-    }
-  } catch (error) {
-    return {
-      state: "fail",
-      detail: "无法访问（连接超时、证书未信任或网络受限）",
-      ms: Math.round(performance.now() - start),
-      error: error instanceof Error ? error.message : String(error),
-    }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-function probeWebSocket(url: string, expectPong: boolean): Promise<ProbeResult> {
-  return new Promise((resolve) => {
-    const start = performance.now()
-    let settled = false
-    let socket: WebSocket | null = null
-    let timer = 0
-
-    const finish = (state: ProbeState, detail: string, error?: string): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      try { socket?.close() } catch { /* 已经关闭 */ }
-      const result: ProbeResult = { state, detail, ms: Math.round(performance.now() - start) }
-      if (error !== undefined) result.error = error
-      resolve(result)
-    }
-
-    timer = window.setTimeout(() => finish("fail", "连接超时", "timeout"), 5000)
-
-    try {
-      socket = new WebSocket(url)
-    } catch (error) {
-      finish("fail", "无法建立连接", error instanceof Error ? error.message : String(error))
-      return
-    }
-
-    socket.onopen = () => {
-      if (!expectPong) {
-        finish("ok", "协同连接已建立")
-        return
-      }
-      try {
-        socket?.send(JSON.stringify({ type: "ping" }))
-      } catch (error) {
-        finish("fail", "发送探测消息失败", error instanceof Error ? error.message : String(error))
-      }
-    }
-
-    socket.onmessage = (event) => {
-      if (expectPong && String(event.data).includes("pong")) {
-        finish("ok", "连接服务正常")
-      }
-    }
-
-    socket.onerror = () => finish("fail", "连接失败（请检查证书、端口与地址）", "websocket-error")
-    socket.onclose = (event) => finish(
-      "fail",
-      "连接被关闭",
-      "close " + event.code + (event.reason ? " " + event.reason : "")
-    )
-  })
-}
-
 interface IceProbe {
   result: ProbeResult
   candidates: CandidateInfo[]
@@ -178,7 +44,12 @@ function probeIce(): Promise<IceProbe> {
 
   const start = performance.now()
   return new Promise((resolve) => {
-    const pc = new RTCPeerConnection({ iceServers: [] })
+    let pc: RTCPeerConnection
+    try { pc = new RTCPeerConnection({ iceServers: [] }) }
+    catch {
+      resolve({ result: { state: "fail", detail: "浏览器无法开启 P2P 直连" }, candidates: [] })
+      return
+    }
     const raws: string[] = []
     let done = false
 
@@ -264,7 +135,7 @@ export function StatusPage() {
   const [probeLogs, setProbeLogs] = useState<string[]>([])
   const [appLogs, setAppLogs] = useState<ClientLogEntry[]>(() => clientLog.snapshot())
   const [serviceInfo, setServiceInfo] = useState<ServiceInfo | null>(null)
-  const runId = useRef(0)
+  const probe = useRef<AbortController | null>(null)
 
   const backend = resolveBackend()
 
@@ -303,8 +174,10 @@ export function StatusPage() {
   }, [])
 
   const runAll = useCallback(async () => {
-    const id = ++runId.current
-    const alive = (): boolean => runId.current === id
+    probe.current?.abort()
+    const controller = new AbortController()
+    probe.current = controller
+    const alive = (): boolean => !controller.signal.aborted
 
     setRunning(true)
     setFeedback("")
@@ -331,23 +204,11 @@ export function StatusPage() {
       setSignaling({ state: "fail", detail: "无法确定服务地址" })
     } else {
       add("服务 " + target.origin + "（" + (SOURCE_TEXT[target.source] ?? target.source) + "）")
-      const infoProbe = await probeInfo(target.origin)
+      const { info, api: apiResult, collab: collabResult, signaling: signalingResult } =
+        await probeServer(target.origin, true, controller.signal)
       if (!alive()) return
-      setServiceInfo(infoProbe.info)
-      add("服务信息: " + infoProbe.result.detail +
-        (infoProbe.result.error ? " · " + infoProbe.result.error : ""))
-      const collabAllowed = collabEnabled(infoProbe.info)
-      const signalingAllowed = signalingEnabled(infoProbe.info)
-      const [apiResult, collabResult, signalingResult] = await Promise.all([
-        probeApi(target.origin),
-        collabAllowed
-          ? probeWebSocket(target.wsOrigin + "/collab", false)
-          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前服务仅支持 P2P 直连" }),
-        signalingAllowed
-          ? probeWebSocket(target.wsOrigin + "/signaling", true)
-          : Promise.resolve<ProbeResult>({ state: "info", detail: "当前服务未提供 P2P 连接服务" }),
-      ])
-      if (!alive()) return
+      setServiceInfo(info)
+      add(info ? "服务信息已获取" : "未获取服务声明，已按实际通道检测")
       setApi(apiResult)
       setCollab(collabResult)
       setSignaling(signalingResult)
@@ -372,7 +233,10 @@ export function StatusPage() {
     setRunning(false)
   }, [])
 
-  useEffect(() => { void runAll() }, [runAll])
+  useEffect(() => {
+    void runAll()
+    return () => probe.current?.abort()
+  }, [runAll])
 
   const secure: ProbeResult = window.isSecureContext
     ? { state: "ok", detail: "当前使用安全连接，可启用离线缓存" }
@@ -394,19 +258,6 @@ export function StatusPage() {
     ? { state: "ok", detail: "当前在线" }
     : { state: "warn", detail: "当前离线，恢复网络后会自动合并" }
 
-  const results = [secure, rtc, sw, idb, api, collab, signaling, ice]
-  const failCount = results.filter((r) => r.state === "fail").length
-  const warnCount = results.filter((r) => r.state === "warn").length
-  const runningAny = [api, collab, signaling, ice].some((r) => r.state === "running")
-
-  const overall = runningAny
-    ? { state: "info", title: "正在检测…", detail: "通常 5 秒内完成，期间可以继续使用其他页面。" }
-    : failCount > 0
-      ? { state: "fail", title: "发现 " + failCount + " 项失败", detail: "按下方提示逐项排查，也可以复制报告反馈。" }
-      : warnCount > 0
-        ? { state: "warn", title: "有 " + warnCount + " 项需要注意", detail: "基础连接可用，但部分能力受限。" }
-        : { state: "ok", title: "连接正常", detail: "页面、服务与 P2P 连接均未发现明显问题。" }
-
   const params = new URLSearchParams(location.search)
   const modeParam = params.get("mode")
   const mode = modeParam === "p2p" || modeParam === "ws" ? modeParam : readStoredMode()
@@ -415,23 +266,36 @@ export function StatusPage() {
 
   const summary = summarizeCandidates(candidates)
 
+  // 服务器协作不依赖 WebRTC。P2P 缺失时仍在明细中保留检测结果。
+  const results = mode === "ws" ? [secure, sw, idb, api, collab] : [secure, rtc, sw, idb, signaling, ice]
+  const failCount = results.filter(r => r.state === "fail").length
+  const warnCount = results.filter(r => r.state === "warn").length
+  const runningAny = results.some(r => r.state === "running" || r.state === "idle")
+  const overall = runningAny
+    ? { state: "info", title: "正在检测…", detail: "检测在此页面进行，原房间可以继续编辑。" }
+    : mode === "ws" && (collab.state !== "ok" || api.state !== "ok")
+      ? { state: "fail", title: "服务器协作不可用", detail: connectionAdvice(api, collab) }
+      : mode === "p2p" && signaling.state === "info"
+        ? { state: "warn", title: "未提供 P2P 连接服务", detail: "新设备加入时需要可用的信令服务。" }
+        : failCount > 0
+          ? { state: "fail", title: "发现 " + failCount + " 项失败", detail: "请查看下方排查建议。" }
+          : warnCount > 0
+            ? { state: "warn", title: "有 " + warnCount + " 项需要注意", detail: "请查看下方检测明细。" }
+            : { state: "ok", title: "当前模式连接检查通过", detail: mode === "ws"
+              ? "服务接口和协作通道握手正常。请回到房间确认是否已同步。"
+              : "信令与本地网络能力正常。请在房间内确认对端已加入。" }
+
   const tips: string[] = []
   if (!window.isSecureContext) {
     tips.push("请使用安全连接（HTTPS）打开，否则离线缓存、剪贴板和部分功能不可用。")
   }
-  if (api.state === "fail") {
-    tips.push("请先确认主机上的服务可以访问；本机能访问而其他设备不行时，检查地址、端口、证书与防火墙。")
-  }
-  if (api.state === "ok" && collab.state === "fail") {
-    tips.push("服务可访问但协同连接失败：请确认主机运行的是完整服务，而不是只提供静态页面。")
-  }
-  if (api.state === "fail" && backend && backend.source !== "same-origin") {
-    tips.push("如果服务使用自签名证书，请先在「服务」设置里打开服务地址并信任证书，或由管理员配置受信任证书。")
+  if (!runningAny && mode === "ws" && (api.state !== "ok" || collab.state !== "ok")) {
+    tips.push("请主机同学确认当前地址和端口。若页面和服务地址不同，还需检查浏览器的本地网络访问权限。")
   }
   if (signaling.state === "fail") {
-    tips.push("P2P 直连需要连接服务；只使用服务器模式时可以忽略这一项。")
+    tips.push("新设备通过 P2P 加入需要信令服务。服务器模式可忽略此项。")
   }
-  if (summary.mdns > 0) {
+  if (mode === "p2p" && summary.mdns > 0) {
     tips.push("浏览器隐藏了部分局域网地址，跨设备可能无法直连：可改用服务器模式或更换浏览器。")
   }
   if (backend && backend.source !== "same-origin") {
@@ -441,41 +305,19 @@ export function StatusPage() {
     tips.push("未发现明显问题。若仍未同步，查看使用指南的常见问题。")
   }
 
+  // 复制内容只使用固定字段。原始 URL、短码、地址、运行日志和服务返回值仅在本机查看。
   const report = [
     "coLANwrite 连接诊断",
-    "时间: " + (checkedAt ? new Date(checkedAt).toLocaleString() : "未检测"),
-    "页面: " + location.href,
-    "服务: " + (backend ? backend.origin + "（来源：" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" : "无法解析"),
-    "模式: " + (mode === "p2p" ? "P2P 直连" : "服务器模式") + (room ? "，房间 " + room : ""),
-    "",
-    "服务信息: " + (serviceInfo
-      ? serviceInfo.service + " v" + serviceInfo.version + " · " + serviceInfo.mode +
-        " · collab=" + String(serviceInfo.capabilities.collab) +
-        " signaling=" + String(serviceInfo.capabilities.signaling) +
-        " rooms=" + String(serviceInfo.capabilities.rooms)
-      : "未获取"),
-    "安全连接: " + stateText(secure.state) + " - " + secure.detail,
-    "P2P 直连: " + stateText(rtc.state) + " - " + rtc.detail,
-    "离线缓存: " + stateText(sw.state) + " - " + sw.detail,
-    "本地存储: " + stateText(idb.state) + " - " + idb.detail,
-    "在线状态: " + stateText(onlineResult.state) + " - " + onlineResult.detail,
-    "服务接口: " + stateText(api.state) + " - " + api.detail + (api.ms === undefined ? "" : " (" + api.ms + " ms)"),
-    "协同连接: " + stateText(collab.state) + " - " + collab.detail + (collab.ms === undefined ? "" : " (" + collab.ms + " ms)"),
-    "连接服务: " + stateText(signaling.state) + " - " + signaling.detail + (signaling.ms === undefined ? "" : " (" + signaling.ms + " ms)"),
-    "网络地址: " + stateText(ice.state) + " - " + ice.detail,
-    "  可用局域网地址: " + (summary.lan.length ? summary.lan.join(", ") : "无"),
-    "",
-    "检测日志:",
-    ...probeLogs,
-    "",
-    "运行日志:",
-    ...appLogs.slice(-30).map((entry) =>
-      new Date(entry.ts).toLocaleTimeString() + " " + entry.level.toUpperCase() +
-      " [" + entry.scope + "] " + entry.message +
-      (entry.detail ? " · " + entry.detail : "")
-    ),
-    "",
-    "UA: " + navigator.userAgent,
+    "时间 " + (checkedAt ? new Date(checkedAt).toLocaleString() : "未检测"),
+    "页面协议 " + location.protocol,
+    "服务 " + (backend ? (backend.origin === location.origin ? "同源" : "跨源") +
+      " · " + SOURCE_TEXT[backend.source] : "无法解析"),
+    "模式 " + (mode === "p2p" ? "P2P 直连" : "服务器模式"),
+    ...Object.entries({ 安全连接: secure, 在线状态: onlineResult, 离线缓存: sw, 本地存储: idb,
+      服务接口: api, 协作通道: collab, 信令服务: signaling, 浏览器直连: rtc, 网络地址: ice,
+    }).map(([label, item]) => label + " " + stateText(item.state) +
+      (item.ms === undefined ? "" : " · " + item.ms + " ms") + (item.error ? " · " + item.error : "")),
+    "可用局域网地址数 " + summary.lan.length,
   ].join("\n")
 
   const copyReport = async (): Promise<void> => {
@@ -511,7 +353,7 @@ export function StatusPage() {
         <p className="guide-eyebrow">连接诊断</p>
         <h1>检查页面、服务与 P2P 是否连通</h1>
         <p className="status-lead">
-          诊断只在当前浏览器本地进行，不会上传内容或口令。修改服务地址后，重新检测即可。
+          复制报告会省略房间码、链接、网络地址和原始日志。检测不会提交文档或口令。
         </p>
         <div className="status-actions">
           <button type="button" className="btn-primary" onClick={() => void runAll()} disabled={running}>
@@ -586,6 +428,11 @@ export function StatusPage() {
             <ProbeRow label="协同通道" result={collab} />
             <ProbeRow label="连接服务" result={signaling} />
           </dl>
+          {backend && api.state === "fail" && (
+            <a className="inline-link" href={backend.origin + "/api/health"} target="_blank" rel="noreferrer">
+              在新窗口检查服务
+            </a>
+          )}
           <p className="status-meta">
             连接检查只验证能否连通，不包含房间口令校验。
           </p>

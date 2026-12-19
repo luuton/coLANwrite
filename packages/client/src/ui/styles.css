@@ -326,7 +326,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   font-size: 0.75rem;
 }
 .server-check[hidden] { display: none; }
-.server-check [role="status"] { flex-basis: 100%; }
+.server-check [role="status"] { flex-basis: 100%; min-width: 0; line-height: 1.6; }
+.server-check-results, .server-check-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.server-check-results { color: var(--warning); }
+.server-check-results .is-ok { color: var(--success); }
+.server-check-links { margin-top: 3px; }
 .server-check a { color: var(--text); text-decoration: underline; }
 
 .btn-reconnect {

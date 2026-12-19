@@ -22,6 +22,14 @@ export interface ServiceInfo {
 }
 
 const CACHE_MS = 30_000
+export function isServiceInfo(value: unknown): value is ServiceInfo {
+  if (!value || typeof value !== 'object') return false
+  const info = value as Partial<ServiceInfo>
+  return info.service === 'colanwrite' && typeof info.mode === 'string' && typeof info.version === 'string'
+    && !!info.capabilities && typeof info.capabilities === 'object' && !Array.isArray(info.capabilities)
+    && Object.values(info.capabilities).every(v => typeof v === 'boolean' || Array.isArray(v))
+}
+
 const cache = new Map<string, { at: number; info: ServiceInfo | null }>()
 
 export async function fetchServiceInfo(origin: string, signal?: AbortSignal): Promise<ServiceInfo | null> {
@@ -39,7 +47,7 @@ export async function fetchServiceInfo(origin: string, signal?: AbortSignal): Pr
       return null
     }
     const data = await res.json() as ServiceInfo
-    if (!data || data.service !== 'colanwrite' || typeof data.capabilities !== 'object') {
+    if (!isServiceInfo(data)) {
       cache.set(origin, { at: Date.now(), info: null })
       return null
     }

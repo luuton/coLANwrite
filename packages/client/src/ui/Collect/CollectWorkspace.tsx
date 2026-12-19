@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type UIEvent } from 'react'
-import type { CollabMode } from '@colanwrite/shared'
+import { resolveBackend, type CollabMode } from '@colanwrite/shared'
 import {
   COLLECT_MAX_COLUMNS, COLLECT_MAX_LABEL_LENGTH,
   computeVisibleRange, collectColumnTypeLabel,
@@ -13,12 +13,14 @@ import { createExportJobClient } from '../../api/exportJobs.ts'
 import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
+import { ServerCheck } from '../ServerCheck.tsx'
 import { copyText } from '../clipboard.ts'
 import { appShareUrl } from '../navigation.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
 import { useExportJobs } from '../export/useExportJobs.ts'
 import { CellEditor } from './CollectCells.tsx'
+import { collectConnection } from './collectConnection.ts'
 import { createSummaryRefresh } from './summaryRefresh.ts'
 import { collectFocusKey, useCollectSession, type CollectRowView } from './useCollectSession.ts'
 
@@ -231,27 +233,16 @@ export function CollectWorkspace({
     setScrollTop(element.scrollTop)
   }, [scrollTick, session.rows.length])
 
-  const primaryStatus = session.shardStatuses.find((item) => item.index === 0)
-  const statusTone = !primaryStatus
-    ? 'warn'
-    : primaryStatus.phase === 'auth-failed'
-      ? 'error'
-      : primaryStatus.phase === 'connected' && primaryStatus.synced
-        ? 'ok'
-        : primaryStatus.phase === 'offline' || primaryStatus.phase === 'reconnecting'
-          ? 'warn'
-          : 'warn'
-  const statusLabel = !primaryStatus
-    ? '连接中…'
-    : primaryStatus.phase === 'auth-failed'
-      ? '无法连接收集表（可能已关闭或链接已失效）'
-      : primaryStatus.phase === 'offline'
-        ? '当前离线：恢复连接后会自动同步修改'
-        : primaryStatus.phase === 'reconnecting'
-          ? '重连中…'
-          : primaryStatus.phase === 'connected' && primaryStatus.synced
-            ? '已连接 · 实时同步'
-            : '已连接 · 同步中…'
+  const connection = collectConnection(session.shardStatuses)
+  const origin = useMemo(() => resolveBackend()?.origin, [form.id, mode])
+  const pendingSync = mode === 'ws' && connection.tone === 'warn' && session.shardStatuses.length > 0
+  const [slowSync, setSlowSync] = useState(false)
+  useEffect(() => {
+    setSlowSync(false)
+    if (!pendingSync) return
+    const timer = window.setTimeout(() => setSlowSync(true), 4000)
+    return () => window.clearTimeout(timer)
+  }, [pendingSync, origin])
 
   const visibleRange = computeVisibleRange({
     scrollTop,
@@ -594,14 +585,17 @@ export function CollectWorkspace({
       </header>
 
       <div className="collect-statusbar">
-        <span className={`collect-live is-${statusTone}`}>
-          <i className="status-dot" aria-hidden="true" />{statusLabel}
+        <span className={`collect-live is-${connection.tone}`} role="status">
+          <i className="status-dot" aria-hidden="true" />{connection.label}
         </span>
         <span className="collect-meta">
           {session.onlineNames.length > 0
             ? `在线协作者：${session.onlineNames.join('、')}`
             : '暂无其他协作者'}
         </span>
+        {pendingSync && origin && (
+          <ServerCheck key={origin} origin={origin} hidden={!connection.disconnected && !slowSync} />
+        )}
       </div>
       {session.error && <p className="collect-alert is-error" role="alert">{session.error}</p>}
       {actionMessage && (

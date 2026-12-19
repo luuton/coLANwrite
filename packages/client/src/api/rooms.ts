@@ -1,4 +1,5 @@
 import { isRoomKind, resolveBackend, type RoomKind, type RoomSummary } from '@colanwrite/shared'
+import { probeApi } from './connectionProbe.ts'
 
 /**
  * API 基地址。
@@ -142,16 +143,7 @@ export async function checkRoomAccess(code: string): Promise<RoomAccess> {
 
 /** 只验证 HTTP 接口。静态站回退到首页或请求超时，都不能判定服务可用。 */
 export async function checkServer(origin = apiBase()): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 3000)
-  try {
-    const res = await fetch(`${origin}/api/health`, { signal: controller.signal, cache: 'no-store' })
-    return res.ok && (await res.json())?.ok === true
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
-  }
+  return (await probeApi(origin)).state === 'ok'
 }
 
 /** 关闭自己创建的房间。token 来自创建时的响应。 */

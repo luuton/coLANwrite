@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { CollabMode, CollabStatus } from '@colanwrite/shared'
-import { checkServer } from '../api/rooms.ts'
+import { ServerCheck } from './ServerCheck.tsx'
 
 interface StatusBadgeProps {
   status: CollabStatus
@@ -95,7 +95,7 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
         </>
       )}
 
-      {(phase === 'offline' || phase === 'reconnecting') && (
+      {(phase === 'offline' || phase === 'reconnecting' || (slow && disconnected)) && (
         <button type="button" className="btn-reconnect" onClick={onReconnect}>
           手动重连
         </button>
@@ -103,27 +103,6 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
       {disconnected && serverOrigin && (
         <ServerCheck key={serverOrigin} origin={serverOrigin} hidden={!showServerCheck} />
       )}
-    </div>
-  )
-}
-
-function ServerCheck({ origin, hidden }: { origin: string; hidden: boolean }) {
-  const [result, setResult] = useState<'idle' | 'checking' | 'ok' | 'unavailable'>('idle')
-  const check = async () => {
-    setResult('checking')
-    setResult(await checkServer(origin) ? 'ok' : 'unavailable')
-  }
-  return (
-    <div className="server-check" hidden={hidden}>
-      <span>当前修改尚未确认同步。服务 <strong>{origin}</strong></span>
-      <button className="btn-reconnect" type="button" disabled={result === 'checking'} onClick={check}>
-        {result === 'checking' ? '检测中…' : '检测连接'}
-      </button>
-      {result === 'ok' && <span role="status">服务可以访问。若仍未同步，请确认主机上的服务正常运行后重试。</span>}
-      {result === 'unavailable' && <span role="status">
-        当前页面无法访问服务。请检查服务地址、证书和网络连接。
-        <a href={origin + '/api/health'} target="_blank" rel="noreferrer">在新窗口检查服务</a>
-      </span>}
     </div>
   )
 }

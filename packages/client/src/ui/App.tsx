@@ -156,8 +156,11 @@ export function App() {
     setObserveOnly(false)
   }, [])
 
+  // synced 记录是否曾经同步，断线后仍为 true。退出提醒与顶部的当前状态保持一致。
+  const needsLeaveWarning = target?.active && collab.status.phase !== 'auth-failed'
+    && (collab.status.phase !== 'connected' || !collab.status.synced)
   const requestLeave = useCallback(async (): Promise<void> => {
-    if (target?.active && !collab.status.synced && collab.status.phase !== 'auth-failed') {
+    if (needsLeaveWarning) {
       const ok = await dialog.confirm({
         title: '离开当前房间？',
         description: '当前协作尚未显示“已同步”，离开会断开连接；未同步到其他成员的内容可能只保留在本机缓存。',
@@ -167,10 +170,10 @@ export function App() {
       if (!ok) return
     }
     leaveRoom()
-  }, [collab.status.synced, dialog, leaveRoom, target?.active])
+  }, [needsLeaveWarning, dialog, leaveRoom])
 
   const goHome = useCallback(async (): Promise<void> => {
-    if (target?.active && !collab.status.synced && collab.status.phase !== 'auth-failed') {
+    if (needsLeaveWarning) {
       const ok = await dialog.confirm({
         title: '返回主页？',
         description: '当前协作尚未显示“已同步”，返回主页会离开房间并重新加载页面。',
@@ -180,7 +183,7 @@ export function App() {
       if (!ok) return
     }
     assignWithBackend('/')
-  }, [collab.status.synced, dialog, target?.active])
+  }, [needsLeaveWarning, dialog])
 
   const reenterP2pPassword = (): void => {
     if (!target?.active) return

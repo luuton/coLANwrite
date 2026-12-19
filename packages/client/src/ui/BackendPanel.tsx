@@ -103,7 +103,7 @@ export function BackendPanel({ backend }: BackendPanelProps) {
       {capabilities.info && (
         <p className="metric-note">
           服务：{MODE_LABEL[capabilities.info.mode] ?? capabilities.info.mode}
-          {' · '}协同 {capabilities.info.capabilities.collab === false ? '未提供' : '可用'}
+          {' · '}协同 {capabilities.info.capabilities.collab === false ? '未提供' : '已启用'}
         </p>
       )}
       {Capacitor.isNativePlatform() && (
@@ -114,9 +114,9 @@ export function BackendPanel({ backend }: BackendPanelProps) {
         className="backend-open-btn"
         onClick={() => { if (backend) openBackendForTrust(backend.origin) }}
         disabled={!backend || backend.origin === location.origin}
-        title={!backend ? '尚未找到服务地址' : '在新窗口打开服务地址，信任证书'}
+        title={!backend ? '尚未找到服务地址' : '在新窗口检查服务地址和证书'}
       >
-        打开服务地址（信任证书）
+        打开服务地址（检查证书）
       </button>
     </section>
   )
@@ -175,12 +175,12 @@ function BackendForm({ initial, isSecurePage, onSave, onReset }: BackendFormProp
         className="btn-secondary backend-open-btn"
         onClick={() => { if (preview) openBackendForTrust(preview) }}
         disabled={!preview || preview === location.origin}
-        title={preview ? '在新窗口打开服务地址，信任证书' : '请先填写合法的服务地址'}
+        title={preview ? '在新窗口检查服务地址和证书' : '请先填写合法的服务地址'}
       >
         打开服务地址（检查证书）
       </button>
       <p className="metric-note">
-        如果服务使用自签名证书，请先在上面的新窗口中继续访问并信任证书，再回来保存。
+        若浏览器显示证书警告，请先与主机同学核对服务地址和证书，确认无误后再连接。
       </p>
 
       <div className="dialog-actions">
