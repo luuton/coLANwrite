@@ -199,6 +199,8 @@ export function DocWorkspace({
     <main className="app-main">
       <EditorPane
         editor={editor}
+        doc={collab.doc}
+        author={selfName}
         editable={!replaying && !isReadOnly}
         loading={loading}
         followName={followedPeer?.name ?? null}
