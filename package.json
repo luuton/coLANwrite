@@ -21,6 +21,7 @@
     "test:collect": "node --experimental-strip-types scripts/check-collect.ts",
     "test:waitlist": "node --experimental-strip-types scripts/check-waitlist.ts",
     "test:comments": "node --experimental-strip-types scripts/check-comments.ts",
+    "test:sheet": "node --experimental-strip-types scripts/check-sheet.ts",
     "test:editor": "node --experimental-strip-types scripts/check-editor.ts",
     "test:regression": "node --experimental-strip-types scripts/check-regression.ts",
     "build": "npm run build:client",
