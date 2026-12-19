@@ -21,6 +21,7 @@
     "test:classroom": "node --experimental-strip-types scripts/check-classroom.ts",
     "test:enroll-concurrency": "node --experimental-strip-types scripts/check-enroll-concurrency.ts",
     "test:connection": "node --experimental-strip-types scripts/check-connection.ts",
+    "test:acceptance": "npm run build:client && npm run test:connection && npm run test:classroom && npm run test:enroll-concurrency",
     "test:collect": "node --experimental-strip-types scripts/check-collect.ts",
     "test:waitlist": "node --experimental-strip-types scripts/check-waitlist.ts",
     "test:comments": "node --experimental-strip-types scripts/check-comments.ts",

@@ -72,6 +72,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 | `npm run test:rooms` / `npm run test:editor` | 双浏览器房间 / 编辑器回归（默认 Edge，可用 `BROWSER_PATH` 指定） |
 | `npm run test:regression` / `npm run test:collect` | 构建前端后运行综合回归 / 收集表双端保存与重试测试，使用临时数据目录 |
 | `npm run test:waitlist` / `npm run test:sheet` / `npm run test:comments` | 构建前端后分别验证选课候补、表格计算与下拉验证、文档评论协作 |
+| `npm run test:acceptance` | 自动构建并运行[课堂联调验收](./docs/classroom-acceptance.md)，覆盖连接诊断、三端协同和 48 人并发选课 |
 
 ## 使用约束与已知边界
 

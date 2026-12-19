@@ -231,7 +231,7 @@ https://<域名>
 | 连接被拒 `证书不匹配` | SAN 缺公网 IP | `PUBLIC_HOST=<服务器公网IP> npm run cert` 后重启 |
 | `npm run cert` 报找不到 `node-forge` | 用 `--omit=dev` 安装时漏掉根目录生产依赖（证书生成依赖根 `package.json` 的 `node-forge`） | 按上文 workspace 命令安装（含 `--include-workspace-root`），或重新执行该命令 |
 | 服务起来又没了 | nohup 被 SIGTERM | 改用 systemd |
-| 页面连不上，无明确报错 | HTTPS 页面连 http 后端，或后端证书不受信任 | 后端必须是 https，前端填 https 地址；按「打开服务地址（信任证书）/（检查证书）」先接受证书 |
+| 页面连不上，无明确报错 | HTTPS 页面连 http 后端，或后端证书不受信任 | 后端必须是 https，前端填 https 地址；点「打开服务地址（检查证书）」并向主机核对证书 |
 | 内存吃紧 | 并发过多或文档过大 | 先 `free -m` 与监控确认；旧版本某次 500 并发参考值约 437 MB，仅作量级参考，以实际负载为准 |
 | 证书续期后仍看到旧证书 | Nginx 未重载 | 续期钩子执行 `nginx -t && systemctl reload nginx` |
 

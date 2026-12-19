@@ -91,14 +91,15 @@ async function exercise(browser: Browser, app: Stack, untrusted: Stack) {
   console.log('通过诊断报告脱敏、原会话自动重连和重新检测。')
 
   // 独立临时证书没有加入系统信任。页面仍可加载，但浏览器必须拒绝后端。
-  const failed = page.waitForEvent('requestfailed', {
-    predicate: request => request.url() === tls + '/api/health' && !!request.failure()?.errorText.includes('CERT'),
-  })
   const broken = new URL(page.url())
   broken.searchParams.set('server', tls)
   await page.goto(broken.href)
-  await button(page, '检测连接').click()
-  await failed
+  await Promise.all([
+    page.waitForEvent('requestfailed', {
+      predicate: request => request.url() === tls + '/api/health' && !!request.failure()?.errorText.includes('CERT'),
+    }),
+    button(page, '检测连接').click(),
+  ])
   await check.getByText('服务接口 · 失败').waitFor()
   await check.getByText('协作通道 · 失败').waitFor()
   const link = check.getByRole('link', { name: '在新窗口检查服务' })

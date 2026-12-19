@@ -35,6 +35,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [waitlist.md](./waitlist.md) | 班级名单导入、候补申请、递补与权限 |
+| [classroom-acceptance.md](./classroom-acceptance.md) | 课堂联调命令、真机操作步骤与三条分工线的验收记录 |
 | [sheet-calculation.md](./sheet-calculation.md) | 电子表格公式、下拉验证与 Excel 兼容范围 |
 | [inline-comments.md](./inline-comments.md) | 选区评论、回复、解决与原文删除后的行为 |
 | [excel-export.md](./excel-export.md) | 选课/收集表 `.xlsx` / `.csv` 导出、后台导出任务、批量 ZIP、电子表格房间导入导出边界 |

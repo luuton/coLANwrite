@@ -53,9 +53,11 @@ function probeIce(): Promise<IceProbe> {
     const raws: string[] = []
     let done = false
 
+    const timer = window.setTimeout(() => finish(), 4000)
     const finish = (): void => {
       if (done) return
       done = true
+      clearTimeout(timer)
       try { pc.close() } catch { /* ignore */ }
 
       const candidates = raws.map(classifyCandidate)
@@ -94,7 +96,6 @@ function probeIce(): Promise<IceProbe> {
       return
     }
 
-    window.setTimeout(finish, 4000)
   })
 }
 
@@ -425,7 +426,7 @@ export function StatusPage() {
                 : { state: "fail", detail: "地址不合法，请回到大厅检查服务设置" }}
             />
             <ProbeRow label="服务接口" result={api} />
-            <ProbeRow label="协同通道" result={collab} />
+            <ProbeRow label="协作通道" result={collab} />
             <ProbeRow label="连接服务" result={signaling} />
           </dl>
           {backend && api.state === "fail" && (
