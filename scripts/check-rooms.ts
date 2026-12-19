@@ -53,7 +53,9 @@ async function checkObserver(writer: Page, observer: Page): Promise<void> {
   await observer.locator('.editor-readonly-banner').waitFor()
   assert.equal(new URL(observer.url()).searchParams.get('observe'), '1')
   assert.equal(await observer.locator(editor).getAttribute('contenteditable'), 'false')
-  assert.equal(await observer.locator('.toolbar button:enabled').count(), 0)
+  // 页面底色只保存在本机，观察者仍可调整；所有写入文档的控件必须禁用。
+  const enabled = observer.locator('.toolbar :is(button, select):enabled')
+  assert.deepEqual(await enabled.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['页面底色'])
   // 要从另一端核对，单看观察者自身的身份牌发现不了光标扩展覆盖用户状态的问题。
   await writer.locator('.peer-item:not(.is-self) .readonly-chip').filter({ hasText: '观察者' }).waitFor()
 }
@@ -93,12 +95,21 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   assert.equal(await probe.getAttribute('href'), 'https://localhost:1/api/health')
   await b.locator('.server-check [role="status"]').filter({ hasText: '当前页面无法访问服务' }).waitFor()
   await b.getByRole('region', { name: '服务地址' }).getByRole('button', { name: '设置', exact: true }).click()
-  await b.getByRole('dialog').getByLabel('服务地址').fill(new URL(url).origin)
-  await button(b, '保存并重连').click()
+  // 同源地址会自动清掉 server。用同一服务的另一回环地址，覆盖跨源保存与恢复同源。
+  const alternate = new URL(url)
+  alternate.hostname = '127.0.0.1'
+  const settings = b.getByRole('dialog', { name: '服务地址', exact: true })
+  await settings.getByLabel('服务地址').fill(alternate.origin)
+  await settings.getByRole('button', { name: '保存并重新加载' }).click()
+  await b.getByRole('dialog', { name: '保存服务地址并重新加载？' })
+    .getByRole('button', { name: '保存并重新加载' }).click()
+  await b.waitForURL(href => href.searchParams.get('server') === alternate.origin)
   await checkObserver(a, b)
-  assert.equal(new URL(b.url()).searchParams.get('server'), new URL(url).origin)
+  assert.equal(new URL(b.url()).searchParams.get('server'), alternate.origin)
   await b.getByRole('region', { name: '服务地址' }).getByRole('button', { name: '设置', exact: true }).click()
   await button(b, '恢复同源').click()
+  await b.getByRole('dialog', { name: '恢复同源并重新加载？' })
+    .getByRole('button', { name: '恢复并重新加载' }).click()
   await b.waitForURL(href => !href.searchParams.has('server'))
   await checkObserver(a, b)
   console.log('通过：检测失效服务地址、修改邀请中的后端、恢复同源并保留身份')
@@ -264,7 +275,8 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   console.log('通过：口令房离线续写，重连后重新认证并合并')
 
   await button(a, 'P2P 直连').click()
-  await button(a, '重新输入口令').waitFor()
+  // P2P 尚未发现对端时，状态栏会等待 8 秒才允许重填，需额外留出渲染时间。
+  await button(a, '重新输入口令').waitFor({ timeout: 15000 })
   assert.equal(await a.locator('.sync-chip.is-synced').count(), 0)
   await button(a, '重新输入口令').click()
   await enterPassword(a, password)
