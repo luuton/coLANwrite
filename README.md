@@ -32,10 +32,10 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 
 ## 核心功能
 
-- **文档协作**：6 位短码入房、房间口令、邀请与只读观察者、二维码；标题、列表、任务项、表格、代码块、链接、远程光标、历史回放，支持 `.docx` 导入导出与 Markdown/HTML/PDF 导出。
-- **电子表格房间**：独立 `kind='sheet'` 房间，支持多工作表、单元格编辑与行列增删，`.xlsx` 导入导出在浏览器本地完成（仅值，不计算公式/宏）。详见 [docs/excel-export.md](./docs/excel-export.md)。
+- **文档协作**支持短码入房、口令、只读观察者、远程光标、历史回放和[行内评论与回复](./docs/inline-comments.md)。支持 `.docx` 导入导出与 Markdown/HTML/PDF 导出。
+- **电子表格房间**支持多工作表、行列增删、[同表公式重算与下拉验证](./docs/sheet-calculation.md)。浏览器本地[导入导出 Excel](./docs/excel-export.md)，公式以结果值交换。
 - **在线收集表**：创建者与填写者分离，分片存储、跨片汇总、开放/关闭/归档、单行修改/删除与凭证一次性转移；支持 `.xlsx`/`.csv` 导出（大导出后台生成）。仅服务器模式可用。
-- **选课系统**：学生端查看名额与个人结果，管理后台配置课程、身份规则、允许名单、定时开始/关闭；名额由服务端串行裁决，支持导出与结束归档。仅服务器模式可用。
+- **选课系统**支持[导入班级名单、候补与自动递补](./docs/waitlist.md)。创建者可以设置课程、学号规则和开放时间，导出并归档结果。名额由服务端串行裁决，仅服务器模式可用。
 - **离线与备份**：浏览器本地缓存离线可用，恢复后自动合并；支持 WebDAV 云备份（凭据只存本机浏览器）。
 - **本地 MCP**：通过 stdio 向 Claude Code 等客户端暴露房间、收集表、选课与导出工具。配置见 [docs/mcp.md](./docs/mcp.md) 与 [.mcp.example.json](./.mcp.example.json)。
 
@@ -71,6 +71,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 | `npm test` | 单元测试与服务端集成测试 |
 | `npm run test:rooms` / `npm run test:editor` | 双浏览器房间 / 编辑器回归（默认 Edge，可用 `BROWSER_PATH` 指定） |
 | `npm run test:regression` / `npm run test:collect` | 构建前端后运行综合回归 / 收集表双端保存与重试测试，使用临时数据目录 |
+| `npm run test:waitlist` / `npm run test:sheet` / `npm run test:comments` | 构建前端后分别验证选课候补、表格计算与下拉验证、文档评论协作 |
 
 ## 使用约束与已知边界
 

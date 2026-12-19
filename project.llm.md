@@ -164,7 +164,7 @@ Windows 用户可直接双击 `start.cmd` / `stop.cmd` / `rebuild.cmd`。
 | **API 不能被 Service Worker 缓存** | 已加入 denylist，否则显示过期房间列表 |
 | **单字增量约 20 字节** | 6238 字文档实测；含帧头约 30-40 字节 |
 | **MCP 的 stdout 只能写协议 JSON** | 日志/诊断走 stderr；否则 MCP 客户端会解析失败。stdio 按行分隔 JSON-RPC |
-| **学生标识规则是整串匹配且不回改旧名单** | 修改 `studentIdPattern` 只影响新识别/新选课；旧学生仍可退课。`drop` 不要重新校验新规则 |
+| **学生标识规则是整串匹配且不回改旧名单** | 修改规则会影响识别、选课与候补资格。开放期间移除不合格的候补申请，已选者保留座位且仍可 `drop` |
 | **Excel 导出是真正 OOXML，不靠第三方库** | 生成器在 `shared/xlsx.ts`；保持零依赖、文本用 inlineStr（避免公式注入）、数字列用原生数值单元格 |
 | **HTTPS 页面不能连 ws:// 或 http 后端** | 混合内容拦截，且不报明确错误 |
 | **跨源 WSS 可用** | 实测 HTTPS 静态站可直连另一主机的 wss |
@@ -198,9 +198,10 @@ npm run build:client
 | 功能 | 主要位置 | 文档 |
 | --- | --- | --- |
 | 文档协作与导出 | `editor/extensions.ts`、`ui/ExportPanel.tsx`、`ui/docxImport.ts`、`ui/markdownImport.ts`、`ui/HistoryPanel.tsx`、`collab/historyRestore.ts` | README / [project.md](./project.md) |
-| 电子表格房间 | `shared/sheet.ts`、`ui/Sheet/*`、`api/rooms.ts`（`kind='sheet'`） | [docs/excel-export.md](./docs/excel-export.md) |
+| 行内评论 | `editor/inlineComments.ts`、`editor/CommentPanel.tsx`，Yjs 相对位置与评论线程 | [docs/inline-comments.md](./docs/inline-comments.md) |
+| 电子表格房间 | `shared/sheet.ts`、`ui/Sheet/*`、`api/rooms.ts`（`kind='sheet'`） | [公式与下拉规则](./docs/sheet-calculation.md)、[docs/excel-export.md](./docs/excel-export.md) |
 | 在线收集表 | `shared/collect.ts`、`ui/Collect/*`、`api/forms.ts`、`server/forms.ts`、`forms-store.ts`、`collect-rows.ts`；v2 ownerHash/分片/生命周期/单行改删/压实/一次性凭证转移 | [docs/decisions.md](./docs/decisions.md) |
-| 选课配额 | `shared/enroll.ts`、`ui/Enroll/*`、`api/enroll.ts`、`server/enroll.ts`、`enroll-store.ts`、`enroll-identity.ts`（HMAC 身份 token 密钥环）、`enroll-ws.ts`；生命周期/定时/允许名单/空位提醒 Phase 0 | [docs/decisions.md](./docs/decisions.md) |
+| 选课配额 | `shared/enroll.ts`、`ui/Enroll/*`、`api/enroll.ts`、`server/enroll.ts`、`enroll-store.ts`、`enroll-identity.ts`（HMAC 身份 token 密钥环）、`enroll-ws.ts`；生命周期、定时、名单导入与候补递补 | [候补说明](./docs/waitlist.md)、[docs/decisions.md](./docs/decisions.md) |
 | 后台导出任务 | `shared/exportJobs.ts`、`server/export-jobs.ts`、`api/exportJobs.ts`、`ui/export/useExportJobs.ts` + `ExportJobPanel.tsx`；`DATA_DIR/export-jobs/`，24h 保留、重启恢复；大规模阈值选课 ≥2000 / 收集表 ≥5000；批量 ZIP 与跨资源服务端归档仍不在任务范围 | [docs/excel-export.md](./docs/excel-export.md) |
 | Excel / CSV 导出 | `shared/xlsx.ts`、`shared/csv.ts`、`server/excel-export.ts`、`server/csv-export.ts`、`feature-api.ts` 的 `export.xlsx` / `export.csv`；Web 端大规模导出走后台任务，MCP 仍直连流式导出 | [docs/excel-export.md](./docs/excel-export.md) |
 | 本地 MCP | `packages/mcp/src/*`（stdio JSON-RPC、36 个工具、resources/prompts、进度通知、导出摘要） | [docs/mcp.md](./docs/mcp.md)（MCP 仍直连流式导出，不用 export-jobs） |
