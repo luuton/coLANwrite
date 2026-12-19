@@ -1,5 +1,5 @@
 /**
- * 学生端「空位提醒」Phase 0（纯函数，不实现候补队列）。
+ * 学生端空位提醒。候补者等待自己的递补结果，不提示其抢名额。
  *
  * 比较相邻两份权威公开快照：只有「此前满员（remaining === 0）→ 现在 remaining > 0」且
  * 系统处于 open 的课程才产生提醒。初次加载（没有 prev）、新课程、名额不变/减少、
@@ -17,6 +17,7 @@ export interface EnrollSeatAlertCourse {
 
 export interface EnrollSeatAlertViewer {
   enrolled: readonly { courseId: string }[]
+  waiting?: readonly { courseId: string }[]
 }
 
 /** 空位提醒所需的最小公开快照摘要 */
@@ -39,7 +40,7 @@ export function formatEnrollSeatAlertMessage(title: string, remaining: number): 
 }
 
 function enrolledCourseIds(state: EnrollSeatAlertSnapshot | null | undefined): Set<string> {
-  return new Set((state?.viewer?.enrolled ?? []).map((entry) => entry.courseId))
+  return new Set([...(state?.viewer?.enrolled ?? []), ...(state?.viewer?.waiting ?? [])].map(entry => entry.courseId))
 }
 
 /**

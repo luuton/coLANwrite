@@ -8,7 +8,7 @@ import {
 } from '@colanwrite/shared/enroll'
 import { getOwnedFeatureToken } from '@colanwrite/shared/ownedFeatures'
 import {
-  dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent,
+  cancelWaitlist, dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent, joinWaitlist,
 } from '../../api/enroll.ts'
 import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
@@ -25,6 +25,9 @@ import { useEnrollEvents, type EnrollLiveStatus } from './useEnrollEvents.ts'
 
 const IDENTITY_PREFIX = 'colanwrite:enrollIdentity:'
 const STUDENT_PREFIX = 'colanwrite:enrollStudentId:'
+
+const adjudicate = { enroll: enrollCourse, drop: dropCourse, join: joinWaitlist, cancel: cancelWaitlist }
+const pendingLabels = { enroll: '选课中…', drop: '退课中…', join: '正在加入…', cancel: '正在退出…' }
 
 interface StoredIdentity {
   token: string
@@ -206,6 +209,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     identityTokenRef.current = null
     setIdentityToken(null)
     setIdentityInfo(null)
+    setState(prev => prev ? { ...prev, viewer: null } : null)
     if (edit) setEditingIdentity(true)
   }, [systemId])
 
@@ -257,6 +261,18 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       return
     }
     if (!previous) return
+    if (state.viewer && previous.viewer?.studentId === state.viewer.studentId) {
+      const promoted = previous.viewer.waiting?.filter(item =>
+        state.viewer?.enrolled.some(entry => entry.courseId === item.courseId))
+      if (promoted?.length) {
+        const titles = promoted.map(item => state.courses.find(course => course.id === item.courseId)?.title)
+        setNotice({ kind: 'ok', text: `候补成功，已自动选上「${titles.join('」「')}」。` })
+      } else if (previous.viewer.waiting?.some(item =>
+        !state.viewer?.waiting?.some(entry => entry.courseId === item.courseId)
+        && pendingRef.current[item.courseId]?.kind !== 'cancel')) {
+        setNotice({ kind: 'info', text: '候补申请已移除，请查看课程状态或联系老师。' })
+      }
+    }
     const added = detectEnrollSeatAlerts(previous, state)
     setSeatAlerts((current) => {
       const kept = pruneEnrollSeatAlerts(current, state)
@@ -270,7 +286,22 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     saveStudentId(systemId, studentIdInput)
   }, [systemId, studentIdInput])
 
-  const live = useEnrollEvents(systemId, applyIncoming)
+  // 广播不带个人信息。本人排队或已选的课程发生变化后，再鉴权拉取排名与座位。
+  // 同一时间窗只发一次请求，持续有人选课时也能定期更新。
+  const viewerTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(viewerTimer.current), [])
+  const live = useEnrollEvents(systemId, incoming => {
+    applyIncoming(incoming)
+    if (!identityTokenRef.current || !state?.viewer || viewerTimer.current !== undefined) return
+    const mine = [...state.viewer.enrolled, ...(state.viewer.waiting ?? [])]
+    if (!mine.some(({ courseId }) =>
+      state.courses.find(c => c.id === courseId)?.version !== incoming.courses.find(c => c.id === courseId)?.version
+    ) && incoming.system.phase === state.system.phase && !state.viewer.waiting?.length) return
+    viewerTimer.current = window.setTimeout(() => {
+      viewerTimer.current = undefined
+      if (identityTokenRef.current) void refresh()
+    }, 200)
+  })
 
   const manualRefresh = useCallback(async (): Promise<void> => {
     setRefreshing(true)
@@ -358,7 +389,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       setEditingIdentity(true)
       return
     }
-    if (pendingRef.current[courseId]) return
+    if (Object.hasOwn(pendingRef.current, courseId)) return
     const nonce = createEnrollNonce()
     const action: PendingEnrollAction = { kind, studentId: identityInfo.studentId, nonce }
     pendingRef.current = { ...pendingRef.current, [courseId]: action }
@@ -366,19 +397,21 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       const input = { courseId, identityToken: token, nonce }
-      const result = kind === 'enroll'
-        ? await enrollCourse(systemId, input)
-        : await dropCourse(systemId, input)
+      const result = await adjudicate[kind](systemId, input)
       if (result.ok) {
         setState((prev) => (prev ? applyEnrollSuccess(prev, result, kind) : prev))
         setNotice({
           kind: 'ok',
-          text: kind === 'enroll'
-            ? `选课成功：座位号 ${result.seat ?? '-'}。`
-            : '退课成功：名额已释放。',
+          text: {
+            enroll: `选课成功，座位号 ${result.seat ?? '-'}。`,
+            drop: '退课成功。',
+            join: '已加入候补，有空位时将按顺序自动选课。',
+            cancel: '已退出候补。',
+          }[kind],
         })
+        await refresh()
       } else if (result.reason === 'FULL') {
-        setNotice({ kind: 'error', text: '名额已满，请刷新后重试。' })
+        setNotice({ kind: 'info', text: '名额已满，可在课程卡片中加入候补。' })
         void refresh()
       } else if (result.reason === 'DUPLICATE') {
         setNotice({ kind: 'error', text: '你已在这门课的名单中，无需重复提交。' })
@@ -394,6 +427,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         void refresh()
       } else {
         setNotice({ kind: 'error', text: enrollReasonText(result.reason) })
+        void refresh()
       }
     } catch (error) {
       if (error instanceof EnrollApiError && error.status === 401) {
@@ -415,10 +449,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   }
 
   const handleDropClick = async (courseId: string, title: string): Promise<void> => {
-    if (pendingRef.current[courseId]) return
+    if (Object.hasOwn(pendingRef.current, courseId)) return
     const ok = await dialog.confirm({
       title: `退掉「${title}」？`,
-      description: '退课后名额会立即释放，其他同学可以选上。',
+      description: '退课后如有候补同学，系统会按顺序自动递补。重新选课可能需要排队。',
       confirmText: '退课',
       cancelText: '再想想',
       danger: true,
@@ -668,9 +702,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
             ) : (
               <section className="enroll-courses" aria-label="课程列表">
                 {displayState.courses.map((course) => {
-                  const pendingAction = pending[course.id]
+                  const pendingAction = Object.hasOwn(pending, course.id) ? pending[course.id] : undefined
                   const enrollment = viewer?.enrolled.find((item) => item.courseId === course.id)
                   const enrolled = !!enrollment
+                  const waiting = viewer?.waiting?.find(item => item.courseId === course.id)
                   const percent = course.capacity > 0
                     ? Math.min(100, Math.round((course.used / course.capacity) * 100))
                     : 0
@@ -682,6 +717,11 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                           <h2>{course.title}</h2>
                         </div>
                         <div className="enroll-card-badges">
+                          {waiting && !enrolled && (
+                            <span className="enroll-enrolled-badge" role="status">
+                              {phase === 'closed' ? '未递补' : `候补第 ${waiting.position} 位`}
+                            </span>
+                          )}
                           {enrolled && (
                             <span className="enroll-enrolled-badge">
                               已选 · 座位 {enrollment!.seat}
@@ -699,6 +739,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                         <span className={`enroll-metric is-remaining${course.remaining === 0 ? ' is-zero' : ''}`}>
                           剩余 <strong>{course.remaining}</strong>
                         </span>
+                        {!!course.waitingCount && <span>候补 <strong>{course.waitingCount}</strong></span>}
                       </div>
                       <div
                         className="enroll-progress"
@@ -723,7 +764,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                             className={pendingAction.kind === 'drop' ? 'btn-secondary' : 'btn-primary'}
                             disabled
                           >
-                            {pendingAction.kind === 'enroll' ? '选课中…' : '退课中…'}
+                            {pendingLabels[pendingAction.kind]}
                           </button>
                         ) : phase === 'pending' ? (
                           <button type="button" className="btn-primary" disabled>
@@ -742,6 +783,20 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                           >
                             退课
                           </button>
+                        ) : waiting ? (
+                          <button type="button" className="btn-secondary" disabled={!canAct}
+                            onClick={async () => {
+                              if (await dialog.confirm({
+                                title: '退出候补？', description: '退出后将失去当前排名，再次加入会排在队尾。',
+                                confirmText: '退出候补', cancelText: '保留排名', danger: true,
+                              })) await handleEnrollAction('cancel', course.id)
+                            }}>退出候补</button>
+                        ) : course.remaining === 0 && canAct && course.waitingCount !== undefined ? (
+                          <>
+                            <button type="button" className="btn-primary"
+                              onClick={() => void handleEnrollAction('join', course.id)}>加入候补</button>
+                            <span className="enroll-hint">有空位时按排队顺序自动选课</span>
+                          </>
                         ) : (
                           <button
                             type="button"

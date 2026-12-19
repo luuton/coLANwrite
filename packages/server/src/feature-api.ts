@@ -717,9 +717,24 @@ export async function handleEnrollApi(
       return true
     }
 
-    if (req.method === 'POST' && (tail === 'enroll' || tail === 'drop')) {
+    if (req.method === 'POST' && tail === 'waitlist/remove') {
+      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
+      const body = await readJsonObject(req, pathname)
+      if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
+      await service.removeWaitlistedStudent(systemId, body)
+      audit.info('enroll-waitlist-removed', {
+        system: systemId, courseId: body['courseId'], actor: 'owner', ip: requestIp(req),
+      })
+      json(res, 200, { state: service.adminSnapshot(systemId) })
+      return true
+    }
+
+    if (req.method === 'POST' &&
+        (tail === 'enroll' || tail === 'drop' || tail === 'waitlist' || tail === 'waitlist/cancel')) {
       if (!service.hasSystem(systemId)) { json(res, 404, { error: '选课系统不存在' }); return true }
-      if (!allowFeatureRequest(req, res, guards, tail === 'enroll' ? 'enroll' : 'drop', systemId)) return true
+      const rateAction = tail === 'enroll' || tail === 'waitlist' ? 'enroll' : 'drop'
+      if (!allowFeatureRequest(req, res, guards, rateAction, systemId)) return true
       const body = await readJsonObject(req, pathname)
       if (!body) {
         json(res, 400, { ok: false, reason: 'INVALID', courseId: '', studentId: '', error: '提交内容有误，请重试' })
@@ -738,10 +753,16 @@ export async function handleEnrollApi(
         return true
       }
       const request = { courseId: body['courseId'], studentId: identity.studentId, nonce: body['nonce'] }
-      const result = tail === 'enroll' ? await service.enroll(systemId, request) : await service.drop(systemId, request)
+      const action = {
+        enroll: 'enroll', drop: 'drop', waitlist: 'joinWaitlist', 'waitlist/cancel': 'cancelWaitlist',
+      } as const
+      const result = await service[action[tail]](systemId, request)
       json(res, enrollStatus(result), result)
       if (result.ok) {
-        audit.info(tail === 'enroll' ? 'enroll' : 'enroll-drop', {
+        const event = {
+          enroll: 'enroll', drop: 'enroll-drop', waitlist: 'enroll-waitlist-joined', 'waitlist/cancel': 'enroll-waitlist-cancelled',
+        }
+        audit.info(event[tail], {
           system: systemId, courseId: result.courseId, ip: requestIp(req),
         })
       }

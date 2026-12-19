@@ -19,6 +19,7 @@
     "discover": "node --experimental-strip-types scripts/discover.ts",
     "test:rooms": "node --experimental-strip-types scripts/check-rooms.ts",
     "test:collect": "node --experimental-strip-types scripts/check-collect.ts",
+    "test:waitlist": "node --experimental-strip-types scripts/check-waitlist.ts",
     "test:editor": "node --experimental-strip-types scripts/check-editor.ts",
     "test:regression": "node --experimental-strip-types scripts/check-regression.ts",
     "build": "npm run build:client",

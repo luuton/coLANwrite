@@ -34,6 +34,8 @@ try {
     page.on('pageerror', error => errors.push(error.message))
   }
   await owner.goto(`http://127.0.0.1:${address.port}/collect`)
+  await owner.getByRole('link', { name: '＋ 新建收集表' }).click()
+  await owner.waitForURL('**/collect/new')
   await owner.locator('.collect-builder-title input').fill('报名测试')
   await owner.getByRole('button', { name: '创建收集表', exact: true }).click()
   await owner.locator('.collect-live.is-ok').waitFor()

@@ -15,7 +15,7 @@ import {
 import {
   addEnrollCourse, closeEnrollSystem, deleteEnrollSystem, EnrollApiError,
   exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollClose, scheduleEnrollStart,
-  setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse,
+  setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse, removeWaitlistedStudent,
 } from '../../api/enroll.ts'
 import { fetchEnrollAudit } from '../../api/audit.ts'
 import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
@@ -38,6 +38,7 @@ import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
 import { hasActiveExportJob } from '../export/exportJobDisplay.ts'
 import { useExportJobs } from '../export/useExportJobs.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
+import { RosterImport } from './RosterImport.tsx'
 import { useEnrollEvents } from './useEnrollEvents.ts'
 import {
   filterOwnedFeatures, getSelectedOwnedFeatures, toggleOwnedFeatureSelection,
@@ -552,6 +553,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const currentHint = state?.system.studentIdHint ?? ''
   const currentAllowlistText = (state?.allowedStudentIds ?? []).join('\n')
   useEffect(() => {
+    if (!currentPattern) return
     setPatternInput(currentPattern)
     setStudentIdHintInput(currentHint)
   }, [currentPattern, currentHint])
@@ -564,8 +566,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const trimmedHintInput = normalizeStudentIdHint(studentIdHintInput)
   const allowlistParsed = parseAllowlistText(allowlistInput)
   const currentAllowlistKey = allowlistParsed.ok ? allowlistParsed.ids.join('\n') : ''
-  const allowlistInvalidId = allowlistParsed.ok && patternValidation.ok
-    ? allowlistParsed.ids.find((id) => !testStudentIdPattern(patternValidation.value, id)) ?? null
+  const idRule = patternValidation.ok ? new RegExp(`^(?:${patternValidation.value})$`) : null
+  const allowlistInvalidId = allowlistParsed.ok && idRule
+    ? allowlistParsed.ids.find((id) => !idRule.test(id)) ?? null
     : null
   const allowlistError = !allowlistParsed.ok
     ? allowlistParsed.error
@@ -653,6 +656,25 @@ function AdminConsole({ systemId }: { systemId: string }) {
       if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
       else setCourseError(errorText(error))
     } finally {
+      setCourseBusy(null)
+    }
+  }
+
+  const handleRemoveWaiting = async (course: EnrollCourseState, studentId: string) => {
+    if (!ownerToken || courseBusy || archiveBusy || importBusy || state?.system.phase !== 'open') return
+    if (!await dialog.confirm({
+      title: '移除候补学生？',
+      description: `将学号 ${studentId} 从「${course.title}」的候补队列中移除。若其重新申请，将排在队尾。`,
+      confirmText: '确认移除', cancelText: '取消', danger: true,
+    })) return
+    setCourseBusy(course.id)
+    try {
+      await removeWaitlistedStudent(systemId, ownerToken, course.id, studentId)
+      setNotice({ kind: 'ok', text: '已移除候补申请。' })
+    } catch (error) {
+      setNotice({ kind: 'error', text: errorText(error) })
+    } finally {
+      await refresh()
       setCourseBusy(null)
     }
   }
@@ -1016,11 +1038,19 @@ function AdminConsole({ systemId }: { systemId: string }) {
       return
     }
     if (!allowlistParsed.ok) { setRuleError(allowlistParsed.error); return }
-    const invalidAllowlistId = allowlistParsed.ids.find((id) => !testStudentIdPattern(validated.value, id))
-    if (invalidAllowlistId !== undefined) {
-      setRuleError(`允许名单中的学号「${invalidAllowlistId}」不符合当前校验规则`)
+    if (allowlistInvalidId !== null || !idRule) {
+      setRuleError(`允许名单中的学号「${allowlistInvalidId}」不符合当前校验规则`)
       return
     }
+    const allowed = new Set(allowlistParsed.ids)
+    const removals = state?.system.phase === 'open' ? state.courses.reduce((count, course) =>
+      count + (course.waitlist ?? []).filter(id =>
+        (allowed.size > 0 && !allowed.has(id)) || !idRule.test(id)).length, 0) : 0
+    if (removals && !await dialog.confirm({
+      title: '更新候补资格？',
+      description: `保存后将移除 ${removals} 条不符合新规则的候补申请，已选名单会保留。`,
+      confirmText: '更新规则', cancelText: '取消', danger: true,
+    })) return
     setRuleBusy(true)
     setRuleError(null)
     setNotice(null)
@@ -1468,7 +1498,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <h2>学生标识校验规则（可视化配置）</h2>
               <p className="enroll-hint">
                 学生验证身份时，学号 / 学生标识必须完整匹配下面的规则。
-                已有名单不会因规则变更而丢失；保存后学生端会立即生效。
+                修改规则会保留已选学生，但可能移除不符合条件的候补申请。允许名单只校验报名资格，不能证明填写者本人身份。
               </p>
             </div>
             <span className="enroll-rule-badge">当前规则 <code>{state.system.studentIdPattern}</code></span>
@@ -1524,6 +1554,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 aria-invalid={trimmedHintInput === null ? 'true' : 'false'}
               />
             </label>
+            <RosterImport key={patternInput} disabled={ruleBusy || archiveBusy || deleteBusy || !patternValidation.ok}
+              pattern={patternInput} onApply={text => { setAllowlistInput(text); setRuleError(null) }} />
             <label htmlFor="admin-student-id-allowlist" className="enroll-rule-allowlist-field">
               <span>允许名单（可选，每行或逗号分隔，最多 {MAX_ENROLL_ALLOWLIST} 个；留空表示不启用）</span>
               <textarea
@@ -1800,6 +1832,24 @@ function AdminConsole({ systemId }: { systemId: string }) {
                       </ol>
                     )}
                   </div>
+
+                  {!!course.waitlist?.length && (
+                    <div className="enroll-roster enroll-waitlist">
+                      <h3>{state.system.phase === 'closed' ? '结束时未递补' : '候补顺序'} · {course.waitlist.length} 人</h3>
+                      {state.system.phase === 'open' && <p className="enroll-hint">退课或扩容时，系统按以下顺序自动递补。</p>}
+                      <ol className="enroll-roster-list">
+                        {course.waitlist.map((id, index) => (
+                          <li key={id}>
+                            <span className="enroll-seat">{index + 1}</span>
+                            <span className="enroll-student">{id}</span>
+                            {state.system.phase === 'open' && <button className="btn-ghost" type="button"
+                              disabled={controlsDisabled || !!courseBusy || deleteBusy || ruleBusy || !!phaseBusy}
+                              aria-label={`移除候补 ${id}`} onClick={() => void handleRemoveWaiting(course, id)}>移除</button>}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
 
                   {editing && (
                     <form className="enroll-admin-edit-form" onSubmit={(event) => void handleSaveEdit(event, course)} noValidate>
