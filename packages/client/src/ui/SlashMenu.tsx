@@ -81,13 +81,15 @@ function runSlashItem(editor: Editor, item: SlashItem, range: SlashRange): boole
 export function SlashMenu({ editor, editable }: SlashMenuProps) {
   const [menu, setMenu] = useState<OpenSlashMenu | null>(null)
   const menuElRef = useRef<HTMLDivElement | null>(null)
-  const dismissedRef = useRef<number | null>(null)
+  const dismissedRef = useRef<{ from: number; query: string } | null>(null)
   const queryRef = useRef<string | null>(null)
 
-  const dismiss = useCallback((): void => {
-    if (editor && !editor.isDestroyed) {
+  const dismiss = useCallback((rememberTrigger = true): void => {
+    if (rememberTrigger && editor && !editor.isDestroyed) {
       const current = findSlashTrigger(editor.state)
-      if (current) dismissedRef.current = current.from
+      dismissedRef.current = current ? { from: current.from, query: current.query } : null
+    } else if (!rememberTrigger) {
+      dismissedRef.current = null
     }
     setMenu(null)
   }, [editor])
@@ -125,10 +127,11 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
         setMenu(null)
         return
       }
-      if (dismissedRef.current === trigger.from) {
+      if (dismissedRef.current && dismissedRef.current.from === trigger.from && dismissedRef.current.query === trigger.query) {
         setMenu(null)
         return
       }
+      dismissedRef.current = null
       const items = filterSlashItems(trigger.query)
       const queryChanged = queryRef.current !== trigger.query
       queryRef.current = trigger.query
@@ -208,16 +211,16 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
     const dom = editor.view.dom
     const onPointerDown = (event: MouseEvent): void => {
       if (event.target instanceof Node && menuElRef.current?.contains(event.target)) return
-      dismiss()
+      dismiss(false)
     }
     const onScroll = (event: Event): void => {
       // 菜单自身滚动列表不算外部滚动
       if (event.target instanceof Node && menuElRef.current?.contains(event.target)) return
-      dismiss()
+      dismiss(false)
     }
-    const onResize = (): void => dismiss()
-    const onWindowBlur = (): void => dismiss()
-    const onEditorBlur = (): void => dismiss()
+    const onResize = (): void => dismiss(false)
+    const onWindowBlur = (): void => dismiss(false)
+    const onEditorBlur = (): void => dismiss(false)
     window.addEventListener('mousedown', onPointerDown, true)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', onResize)

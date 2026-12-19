@@ -102,13 +102,29 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
     if (blocked || !editor.isEditable) return
     if (color) {
       setDefaultColor(color)
-      editor.chain().focus().setHighlight({ color }).run()
+      const chain = editor.chain().focus()
+      if (editor.state.selection.empty && editor.isActive('highlight')) chain.extendMarkRange('highlight')
+      chain.setHighlight({ color }).run()
       setPickerOpen(false)
       return
     }
     // 无参数时按开关处理：已高亮则取消（含光标落在高亮里的情况），否则用当前颜色标记
     if (editor.isActive('highlight')) clearHighlight()
     else editor.chain().focus().setHighlight({ color: activeColor }).run()
+  }
+
+  const applyTextColor = (color: string): void => {
+    if (blocked || !editor.isEditable) return
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && editor.isActive('textStyle')) chain.extendMarkRange('textStyle')
+    chain.setColor(color).run()
+  }
+
+  const clearTextColor = (): void => {
+    if (blocked || !editor.isEditable) return
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && editor.isActive('textStyle')) chain.extendMarkRange('textStyle')
+    chain.unsetColor().run()
   }
 
   const openLink = async () => {
@@ -168,14 +184,8 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
               disabled={blocked || !editor.isEditable}
               swatchSuffix="文字"
               clearLabel="清除文字颜色"
-              onPick={(color) => {
-                if (blocked || !editor.isEditable) return
-                editor.chain().focus().setColor(color).run()
-              }}
-              onClear={() => {
-                if (blocked || !editor.isEditable) return
-                editor.chain().focus().unsetColor().run()
-              }}
+              onPick={applyTextColor}
+              onClear={clearTextColor}
             />
           )
         }
@@ -327,7 +337,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
         </div>
       )}
       {paper && onPaperChange && (
-        <PageThemeMenu paper={paper as PageThemeId} disabled={blocked} onPick={onPaperChange} />
+        <PageThemeMenu paper={paper as PageThemeId} disabled={editor.isDestroyed} onPick={onPaperChange} />
       )}
     </div>
   )

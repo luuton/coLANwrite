@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
+import { canPersistOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import {
   OWNER_TRANSFER_CODE_LENGTH, OWNER_TRANSFER_TTL_MS,
   formatOwnerTransferCode, normalizeOwnerTransferCode, ownerTransferErrorText,
@@ -8,6 +8,8 @@ import {
 import {
   createOwnerTransfer, redeemOwnerTransfer,
 } from '../api/ownerTransfer.ts'
+import { copyText } from './clipboard.ts'
+import { assignWithBackend } from './navigation.ts'
 
 function formatExpiryTime(ts: number): string {
   const date = new Date(ts)
@@ -24,46 +26,20 @@ function statusOf(error: unknown): number | null {
   return null
 }
 
-function rememberAndRedirect(result: OwnerTransferRedeemResponse): void {
-  rememberOwnedFeature(result.kind, {
+function rememberAndRedirect(result: OwnerTransferRedeemResponse): boolean {
+  const saved = rememberOwnedFeature(result.kind, {
     id: result.id,
     token: result.ownerToken,
     title: result.title,
     createdAt: result.createdAt,
   })
+  if (!saved) return false
   if (result.kind === 'enroll') {
-    window.location.assign(`/enroll/admin?system=${encodeURIComponent(result.id)}`)
+    assignWithBackend(`/enroll/admin?system=${encodeURIComponent(result.id)}`)
   } else {
-    window.location.assign(`/collect?form=${encodeURIComponent(result.id)}`)
+    assignWithBackend(`/collect?form=${encodeURIComponent(result.id)}`)
   }
-}
-
-/** 复制到剪贴板：优先 Clipboard API，失败时回退到临时 textarea + execCommand */
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard &&
-        typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch { /* 继续尝试旧式回退 */ }
-  try {
-    if (typeof document === 'undefined') return false
-    const textarea = document.createElement('textarea')
-    textarea.value = text
-    textarea.setAttribute('readonly', '')
-    textarea.style.position = 'fixed'
-    textarea.style.top = '-1000px'
-    textarea.style.opacity = '0'
-    document.body.appendChild(textarea)
-    textarea.select()
-    textarea.setSelectionRange(0, text.length)
-    const ok = typeof document.execCommand === 'function' && document.execCommand('copy')
-    document.body.removeChild(textarea)
-    return ok
-  } catch {
-    return false
-  }
+  return true
 }
 
 export interface OwnerTransferRedeemFormProps {
@@ -93,11 +69,18 @@ export function OwnerTransferRedeemForm({ idPrefix, disabled = false, note }: Ow
       setError(`请输入有效的 ${OWNER_TRANSFER_CODE_LENGTH} 位转移码（字母与数字，可含空格或短横线）`)
       return
     }
+    if (!canPersistOwnedFeatures()) {
+      setError('无法保存管理权限：浏览器本地存储不可用或空间不足。请先允许站点存储并清理空间，再兑换转移码。')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       const result = await redeemOwnerTransfer(normalized)
-      rememberAndRedirect(result)
+      if (!rememberAndRedirect(result)) {
+        setError('管理权限已兑换但无法保存到本机存储，请恢复浏览器存储后重新兑换新的转移码。')
+        setBusy(false)
+      }
     } catch (err) {
       setError(ownerTransferErrorText(err))
       setBusy(false)
@@ -169,7 +152,7 @@ function TransferCodeCard({ code, expiresAt, onClose }: TransferCodeCardProps) {
   }, [])
 
   const handleCopy = async (): Promise<void> => {
-    const ok = await copyToClipboard(displayCode)
+    const ok = await copyText(displayCode)
     if (timerRef.current !== undefined) window.clearTimeout(timerRef.current)
     if (ok) {
       setCopied(true)

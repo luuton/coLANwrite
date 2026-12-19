@@ -13,6 +13,8 @@ import { createExportJobClient } from '../../api/exportJobs.ts'
 import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
+import { copyText } from '../clipboard.ts'
+import { appShareUrl } from '../navigation.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
 import { useExportJobs } from '../export/useExportJobs.ts'
@@ -63,6 +65,25 @@ function formatTimestamp(ts: number): string {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
+function toDeadlineInput(ts: number | null | undefined): string {
+  if (!ts || !Number.isFinite(ts)) return ''
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function exportErrorText(err: unknown): string {
+  if (err instanceof DOMException && err.name === 'AbortError') return '请求超时，请检查网络连接后重试'
+  if (err instanceof Error) {
+    const message = err.message
+    if (err.name === 'AbortError' || /aborted|timed? ?out/i.test(message)) return '请求超时，请检查网络连接后重试'
+    if (/Failed to fetch|NetworkError|Load failed/i.test(message)) return '网络连接失败，请检查服务地址与网络后重试'
+    return message
+  }
+  return String(err)
+}
+
 function summaryStatText(column: CollectColumnSummary): string {
   if (column.type === 'number') {
     if (!column.count) return '暂无数字'
@@ -99,6 +120,9 @@ export function CollectWorkspace({
   const [adding, setAdding] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const [deadlineBusy, setDeadlineBusy] = useState(false)
+  const [deadlineInput, setDeadlineInput] = useState(() => toDeadlineInput(initialForm.deadlineAt))
+  useEffect(() => { setDeadlineInput(toDeadlineInput(form.deadlineAt ?? null)) }, [form.deadlineAt])
   const [deleting, setDeleting] = useState(false)
   const [editingColumns, setEditingColumns] = useState(false)
   const [columnDrafts, setColumnDrafts] = useState<ColumnEditDraft[]>([])
@@ -136,13 +160,17 @@ export function CollectWorkspace({
     })
   }, [form.id, form.title])
   const {
-    jobs: exportJobList, hasActiveJob, downloadingId, startJob, downloadJob,
+    jobs: exportJobList, hasActiveJob, downloadingId, listLoading: exportListLoading,
+    listError: exportListError, refreshJobs: refreshExportJobs, startJob, downloadJob,
   } = useExportJobs({
     client: exportJobClient,
     onDownloaded: handleJobDownloaded,
     onAuthError: (message) => { setActionMessage({ kind: 'error', text: `后台导出任务需要创建者管理权限：${message}` }) },
     onJobError: (_job, message) => { setActionMessage({ kind: 'error', text: `后台导出任务失败：${message}` }) },
   })
+  // 导出、生命周期、列设置与删除互斥，避免并发请求导致 404 或状态相互覆盖。
+  const otherActionBusy = exporting || hasActiveJob || deleting || lifecycleBusy || deadlineBusy || columnsBusy || editingColumns
+  const exportActionRef = useRef(false)
 
   const loadSummary = useCallback(async (): Promise<void> => {
     const requestId = ++summaryRequestRef.current
@@ -154,7 +182,7 @@ export function CollectWorkspace({
       setSummary(next)
     } catch (err) {
       if (requestId !== summaryRequestRef.current) return
-      setSummaryError(err instanceof Error ? err.message : String(err))
+      setSummaryError(exportErrorText(err))
     } finally {
       if (requestId === summaryRequestRef.current) setSummaryLoading(false)
     }
@@ -280,7 +308,7 @@ export function CollectWorkspace({
     gridTemplateColumns: `56px repeat(${form.columns.length}, minmax(144px, 1fr)) 96px 104px 62px`,
   }), [form.columns.length])
   const tableMinWidth = 56 + form.columns.length * 144 + 96 + 104 + 62
-  const shareUrl = `${window.location.origin}/collect?form=${form.id}`
+  const shareUrl = appShareUrl(`/collect?form=${encodeURIComponent(form.id)}`)
 
   const handleScroll = (event: UIEvent<HTMLDivElement>): void => {
     const element = event.currentTarget
@@ -323,87 +351,79 @@ export function CollectWorkspace({
   }
 
   const handleCopyLink = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(shareUrl)
+    const ok = await copyText(shareUrl)
+    if (ok) {
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2000)
-    } catch {
-      setActionMessage({ kind: 'error', text: `复制失败，请手动复制填写地址：${shareUrl}` })
+      return
     }
+    setActionMessage({ kind: 'error', text: `复制失败，请手动复制填写地址：${shareUrl}` })
   }
 
-  const startBackgroundExport = async (format: 'xlsx' | 'csv'): Promise<void> => {
+  const runExport = async (format: 'xlsx' | 'csv'): Promise<void> => {
+    if (otherActionBusy || exportActionRef.current) return
+    exportActionRef.current = true
     setExporting(true)
     setActionMessage(null)
     try {
-      await startJob(format)
+      // 导出方式（直接导出 / 后台任务）必须基于最新汇总判断，不能用尚未加载或 800ms 防抖前的旧值。
+      let checked: CollectSummary
+      try {
+        checked = await getFormSummary(form.id, ownerToken)
+        setSummary(checked)
+        setSummaryError(null)
+      } catch (err) {
+        const message = exportErrorText(err)
+        setSummaryError(message)
+        setActionMessage({ kind: 'error', text: `无法获取导出规模：${message}；请稍后重试。` })
+        return
+      }
+      const label = format === 'xlsx' ? 'Excel' : 'CSV'
+      if (checked.totalRows >= 5000) {
+        const ok = await dialog.confirm({
+          title: '创建后台导出任务？',
+          description: `当前有效数据约 ${checked.totalRows} 行。将创建 ${label} 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间该表的其他导出会被暂时拒绝。`,
+          confirmText: '创建后台任务',
+        })
+        if (!ok) return
+        try {
+          await startJob(format)
+          setActionMessage({
+            kind: 'ok',
+            text: format === 'csv'
+              ? '已创建 CSV 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。'
+              : '已创建 Excel 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。',
+          })
+        } catch (err) {
+          setActionMessage({ kind: 'error', text: `创建后台导出任务失败：${exportErrorText(err)}` })
+        }
+        return
+      }
+      const blob = format === 'xlsx'
+        ? await exportFormExcel(form.id, ownerToken)
+        : await exportFormCsv(form.id, ownerToken)
+      const fileName = buildFileName({ code: form.id, title: form.title, extension: format })
+      downloadBlob(fileName, blob)
       setActionMessage({
         kind: 'ok',
         text: format === 'csv'
-          ? '已创建 CSV 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。'
-          : '已创建 Excel 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。',
+          ? `已导出 ${fileName}（单表扁平 CSV，含全部有效数据；不含统计汇总工作表）。`
+          : `已导出 ${fileName}，包含全部有效数据、统计汇总与选项计数。`,
       })
     } catch (err) {
-      setActionMessage({ kind: 'error', text: `创建后台导出任务失败：${err instanceof Error ? err.message : String(err)}` })
+      const label = format === 'xlsx' ? 'Excel' : 'CSV'
+      setActionMessage({ kind: 'error', text: `导出 ${label} 失败：${exportErrorText(err)}` })
     } finally {
+      exportActionRef.current = false
       setExporting(false)
     }
   }
 
-  const handleExportExcel = async (): Promise<void> => {
-    if (exporting || hasActiveJob) return
-    if (summary && summary.totalRows >= 5000) {
-      const ok = await dialog.confirm({
-        title: '创建后台导出任务？',
-        description: `当前有效数据约 ${summary.totalRows} 行。将创建 Excel 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间该表的其他导出会被暂时拒绝。`,
-        confirmText: '创建后台任务',
-      })
-      if (!ok) return
-      await startBackgroundExport('xlsx')
-      return
-    }
-    setExporting(true)
-    setActionMessage(null)
-    try {
-      const blob = await exportFormExcel(form.id, ownerToken)
-      const fileName = buildFileName({ code: form.id, title: form.title, extension: 'xlsx' })
-      downloadBlob(fileName, blob)
-      setActionMessage({ kind: 'ok', text: `已导出 ${fileName}，包含全部有效数据、统计汇总与选项计数。` })
-    } catch (err) {
-      setActionMessage({ kind: 'error', text: `导出 Excel 失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally {
-      setExporting(false)
-    }
-  }
-
-  const handleExportCsv = async (): Promise<void> => {
-    if (exporting || hasActiveJob) return
-    if (summary && summary.totalRows >= 5000) {
-      const ok = await dialog.confirm({
-        title: '创建后台导出任务？',
-        description: `当前有效数据约 ${summary.totalRows} 行。将创建 CSV 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间该表的其他导出会被暂时拒绝。`,
-        confirmText: '创建后台任务',
-      })
-      if (!ok) return
-      await startBackgroundExport('csv')
-      return
-    }
-    setExporting(true)
-    setActionMessage(null)
-    try {
-      const blob = await exportFormCsv(form.id, ownerToken)
-      const fileName = buildFileName({ code: form.id, title: form.title, extension: 'csv' })
-      downloadBlob(fileName, blob)
-      setActionMessage({ kind: 'ok', text: `已导出 ${fileName}（单表扁平 CSV，含全部有效数据；不含统计汇总工作表）。` })
-    } catch (err) {
-      setActionMessage({ kind: 'error', text: `导出 CSV 失败：${err instanceof Error ? err.message : String(err)}` })
-    } finally {
-      setExporting(false)
-    }
-  }
+  const handleExportExcel = (): Promise<void> => runExport('xlsx')
+  const handleExportCsv = (): Promise<void> => runExport('csv')
 
   const handleLifecycleChange = async (next: CollectFormStatus): Promise<void> => {
-    if (lifecycleBusy) return
+    if (otherActionBusy) return
     const confirmOptions = next === 'closed'
       ? {
           title: '关闭收集表？',
@@ -443,6 +463,37 @@ export function CollectWorkspace({
     }
   }
 
+  const handleSaveDeadline = async (override?: number | null): Promise<void> => {
+    if (otherActionBusy) return
+    let nextDeadline: number | null = null
+    if (override !== undefined) {
+      nextDeadline = override
+    } else if (deadlineInput) {
+      const parsed = new Date(deadlineInput).getTime()
+      if (!Number.isFinite(parsed)) {
+        setActionMessage({ kind: 'error', text: '截止时间格式无效，请重新选择日期时间。' })
+        return
+      }
+      nextDeadline = parsed
+    }
+    setDeadlineBusy(true)
+    setActionMessage(null)
+    try {
+      const updated = await updateFormSettings(form.id, ownerToken, { deadlineAt: nextDeadline })
+      setForm(updated)
+      setActionMessage({
+        kind: 'ok',
+        text: nextDeadline === null
+          ? '已清除截止时间，收集表不再自动截止。'
+          : `已设置截止时间：${new Date(nextDeadline).toLocaleString()}。`,
+      })
+    } catch (err) {
+      setActionMessage({ kind: 'error', text: `更新截止时间失败：${exportErrorText(err)}` })
+    } finally {
+      setDeadlineBusy(false)
+    }
+  }
+
   const openColumnEditor = (): void => {
     setColumnDrafts(form.columns.map((column) => ({
       key: column.id,
@@ -457,7 +508,7 @@ export function CollectWorkspace({
   }
 
   const handleDeleteForm = async (): Promise<void> => {
-    if (deleting || hasActiveJob) return
+    if (otherActionBusy) return
     const ok = await dialog.confirm({
       title: `删除收集表「${form.title}」？`,
       description: '删除后全部填写记录、分片与填写链接都会失效，且不可恢复；本机的管理记录也会一并移除。',
@@ -470,11 +521,16 @@ export function CollectWorkspace({
     try {
       await deleteForm(form.id, ownerToken)
     } catch (err) {
-      setActionMessage({ kind: 'error', text: err instanceof Error ? err.message : '删除失败，请稍后重试' })
+      setActionMessage({ kind: 'error', text: `删除失败：${exportErrorText(err)}` })
       setDeleting(false)
       return
     }
     forgetOwnedFeature('collect', form.id)
+    onExit()
+  }
+
+  const handleExitClick = (): void => {
+    if (deleting) return
     onExit()
   }
 
@@ -510,7 +566,7 @@ export function CollectWorkspace({
 
   const handleSaveColumns = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (columnsBusy) return
+    if (columnsBusy || deleting || lifecycleBusy || exporting || hasActiveJob) return
     const columns = []
     for (let i = 0; i < columnDrafts.length; i++) {
       const draft = columnDrafts[i]!
@@ -557,7 +613,7 @@ export function CollectWorkspace({
   return (
     <div className="collect-workspace">
       <header className="collect-topbar">
-        <button type="button" className="btn-ghost collect-back" onClick={onExit}>← 收集表列表</button>
+        <button type="button" className="btn-ghost collect-back" onClick={handleExitClick} disabled={deleting}>← 收集表列表</button>
         <div className="collect-title-group">
           <h1>{form.title}</h1>
           <span className="collect-code" title="收集表短码，可用于邀请他人填写">短码 {form.id}</span>
@@ -595,7 +651,7 @@ export function CollectWorkspace({
       </div>
       {session.error && <p className="collect-alert is-error" role="alert">{session.error}</p>}
       {actionMessage && (
-        <p className={`collect-alert is-${actionMessage.kind}`} role="status">{actionMessage.text}</p>
+        <p className={`collect-alert is-${actionMessage.kind}`} role={actionMessage.kind === 'error' ? 'alert' : 'status'}>{actionMessage.text}</p>
       )}
 
       <div className="collect-actions">
@@ -611,10 +667,10 @@ export function CollectWorkspace({
             <section className="collect-action-group" aria-labelledby="collect-export-heading">
               <h2 id="collect-export-heading">导出</h2>
               <div className="collect-action-buttons">
-                <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={exporting || hasActiveJob}>
+                <button type="button" className="btn btn-secondary" onClick={() => void handleExportExcel()} disabled={otherActionBusy}>
                   {exporting ? '正在导出…' : '导出 Excel'}
                 </button>
-                <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={exporting || hasActiveJob}>
+                <button type="button" className="btn btn-secondary" onClick={() => void handleExportCsv()} disabled={otherActionBusy}>
                   导出 CSV
                 </button>
               </div>
@@ -630,7 +686,7 @@ export function CollectWorkspace({
                     type="button"
                     className="btn btn-ghost"
                     onClick={() => void handleLifecycleChange('closed')}
-                    disabled={lifecycleBusy}
+                    disabled={otherActionBusy}
                   >
                     关闭收集
                   </button>
@@ -640,7 +696,7 @@ export function CollectWorkspace({
                     type="button"
                     className="btn btn-ghost"
                     onClick={() => void handleLifecycleChange('open')}
-                    disabled={lifecycleBusy}
+                    disabled={otherActionBusy}
                   >
                     重新开放
                   </button>
@@ -650,7 +706,7 @@ export function CollectWorkspace({
                     type="button"
                     className="btn btn-ghost"
                     onClick={() => void handleLifecycleChange('archived')}
-                    disabled={lifecycleBusy}
+                    disabled={otherActionBusy}
                   >
                     归档
                   </button>
@@ -659,10 +715,39 @@ export function CollectWorkspace({
                   type="button"
                   className="btn btn-ghost"
                   onClick={() => (editingColumns ? closeColumnEditor() : openColumnEditor())}
-                  disabled={columnsBusy}
+                  disabled={columnsBusy || deleting || lifecycleBusy || exporting || hasActiveJob}
                 >
                   {editingColumns ? '收起列设置' : '编辑列'}
                 </button>
+                <label className="collect-name-field">
+                  <span>截止时间</span>
+                  <input
+                    className="input"
+                    type="datetime-local"
+                    value={deadlineInput}
+                    onChange={(event) => setDeadlineInput(event.target.value)}
+                    disabled={otherActionBusy}
+                    aria-label="收集表截止时间"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => void handleSaveDeadline()}
+                  disabled={otherActionBusy}
+                >
+                  {deadlineBusy ? '正在保存…' : '保存截止时间'}
+                </button>
+                {deadlineAt !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void handleSaveDeadline(null)}
+                    disabled={otherActionBusy}
+                  >
+                    清除截止时间
+                  </button>
+                )}
               </div>
               <p className="collect-actions-hint">
                 关闭或归档后填写者不能再提交；已收集数据仍可查看和导出。归档不可恢复。
@@ -675,7 +760,7 @@ export function CollectWorkspace({
                 type="button"
                 className="btn btn-danger"
                 onClick={() => void handleDeleteForm()}
-                disabled={deleting || exporting || hasActiveJob || columnsBusy || lifecycleBusy}
+                disabled={otherActionBusy}
                 title="永久删除收集表及其全部填写数据（不可恢复）"
               >
                 {deleting ? '正在删除…' : '删除收集表'}
@@ -688,6 +773,10 @@ export function CollectWorkspace({
       <ExportJobPanel
         jobs={exportJobList}
         downloadingId={downloadingId}
+        listLoading={exportListLoading}
+        listError={exportListError}
+        onRefresh={() => { void refreshExportJobs() }}
+        retryHint="展开上方「导出与管理设置」后可重新导出"
         onDownload={(job) => { void downloadJob(job) }}
       />
 
@@ -792,7 +881,7 @@ export function CollectWorkspace({
             {summaryLoading ? '刷新中…' : '刷新汇总'}
           </button>
         </div>
-        {summaryError && <p className="collect-alert is-error">汇总刷新失败：{summaryError}</p>}
+        {summaryError && <p className="collect-alert is-error" role="alert">汇总刷新失败：{summaryError}</p>}
         {summary && (
           <div className="collect-summary-grid">
             {summary.columns.map((column) => {

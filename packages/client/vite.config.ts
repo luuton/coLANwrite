@@ -23,7 +23,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 提示式更新：新版本等待用户确认后再刷新，避免编辑房间时被自动重载打断
+      registerType: 'prompt',
       // 让 SW 在开发时也能启用，方便验证离线行为
       devOptions: { enabled: false },
       includeAssets: ['icons/icon.svg'],

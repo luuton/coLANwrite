@@ -187,6 +187,7 @@ async function main(url: string): Promise<void> {
   await page.locator('.template-card', { hasText: '收集表' }).click()
   await page.getByRole('button', { name: '下一步：配置收集表', exact: true }).click()
   await page.locator('.collect-builder').waitFor()
+  assert.equal(new URL(page.url()).pathname, '/collect/new', '新建收集表应位于 /collect/new')
   assert.ok((await page.locator('.collect-builder').innerText()).includes('新建收集表'))
   await page.getByPlaceholder('例如：周五社团活动报名').fill('回归收集表')
   const colInputs = page.getByLabel(/^第 \d+ 列标题$/)
@@ -194,6 +195,13 @@ async function main(url: string): Promise<void> {
   for (let i = 0; i < colCount; i += 1) await colInputs.nth(i).fill(`列${i + 1}`)
   await page.getByRole('button', { name: '创建收集表', exact: true }).click()
   await page.locator('.collect-workspace').waitFor({ timeout: 20000 })
+  await page.waitForURL(/\/collect\?form=/, { timeout: 10000 })
+  assert.equal(new URL(page.url()).pathname, '/collect')
+  assert.equal(new URL(page.url()).searchParams.get('new'), null)
+  assert.equal(new URL(page.url()).searchParams.get('title'), null)
+  await page.getByRole('button', { name: '← 收集表列表' }).click()
+  await page.waitForURL((current) => new URL(current).pathname === '/collect' && !new URL(current).searchParams.has('form'), { timeout: 10000 })
+  await page.locator('.collect-landing').waitFor()
   log(`⑩ 收集表创建成功（默认 ${colCount} 列）`)
 
   // ---------- 10b. 大厅房间列表：显示本机创建的收集表，点击直达管理页 ----------

@@ -23,6 +23,7 @@ export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, 
       <button
         type="button"
         className={mode === 'ws' ? 'mode-btn is-active' : 'mode-btn'}
+        aria-pressed={mode === 'ws'}
         onClick={() => { if (!serverDisabled) onChange('ws') }}
         disabled={serverDisabled}
         title={serverDisabled ? (serverDisabledReason ?? '当前服务不支持服务器模式') : '通过服务器协作，适合较大规模'}
@@ -32,6 +33,7 @@ export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, 
       <button
         type="button"
         className={mode === 'p2p' ? 'mode-btn is-active' : 'mode-btn'}
+        aria-pressed={mode === 'p2p'}
         onClick={() => onChange('p2p')}
         title="设备之间直接连接，服务可停止"
       >

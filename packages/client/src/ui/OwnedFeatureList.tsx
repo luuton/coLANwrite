@@ -33,6 +33,7 @@ export function OwnedFeatureList({
 }: OwnedFeatureListProps) {
   const allSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id))
   const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
+  const hiddenSelectedCount = [...selectedIds].filter((id) => items.every((item) => item.id !== id)).length
   const normalizedQuery = query.trim()
 
   if (itemCount === 0) return <p className="collect-muted">{emptyMessage}</p>
@@ -52,7 +53,9 @@ export function OwnedFeatureList({
         </label>
         <span className="enroll-owned-count">
           已选 {selectedCount} / {items.length}
-          {normalizedQuery ? `（共 ${itemCount} 个）` : ''}
+          {normalizedQuery
+            ? `（共 ${itemCount} 个${hiddenSelectedCount > 0 ? `，另有 ${hiddenSelectedCount} 个已选被筛选隐藏` : ''}）`
+            : ''}
         </span>
         {actions}
       </div>

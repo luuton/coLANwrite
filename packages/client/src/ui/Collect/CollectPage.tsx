@@ -4,7 +4,7 @@ import {
   COLLECT_MAX_TITLE_LENGTH, type CollectForm, type CollectPublicForm,
 } from '@colanwrite/shared/collect'
 import {
-  forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature,
+  canPersistOwnedFeatures, forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature,
   type OwnedFeature,
 } from '@colanwrite/shared/ownedFeatures'
 import {
@@ -20,6 +20,7 @@ import {
   type BulkExportFormat, type BulkExportProgress,
 } from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
+import { withBackendQuery } from '../navigation.ts'
 import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
 import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
 import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
@@ -70,14 +71,20 @@ function isOwnerAuthError(err: unknown): boolean {
 }
 
 /** 更新地址栏但不触发路由重载；保留服务地址等查询参数，清掉新建预填参数 */
-function writeFormToUrl(code: string | null): void {
+function writeFormToUrl(
+  code: string | null,
+  historyMode: 'push' | 'replace' = 'replace',
+  state: Record<string, unknown> | null = null,
+): void {
   const url = new URL(window.location.href)
   url.searchParams.delete('new')
   url.searchParams.delete('title')
   if (code) url.searchParams.set('form', code)
   else url.searchParams.delete('form')
   const search = url.searchParams.toString()
-  window.history.replaceState(null, '', search ? `/collect?${search}` : '/collect')
+  const target = search ? `/collect?${search}` : '/collect'
+  if (historyMode === 'push') window.history.pushState(state, '', target)
+  else window.history.replaceState(state, '', target)
 }
 
 interface CollectLandingProps {
@@ -86,7 +93,8 @@ interface CollectLandingProps {
 }
 
 function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
-  const isCreatePage = location.pathname === '/collect/new'
+  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/'
+  const isCreatePage = normalizedPath === '/collect/new'
     || new URLSearchParams(location.search).get('new') === '1'
   const dialog = useDialog()
   const [joinCode, setJoinCode] = useState('')
@@ -129,16 +137,24 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
   const handleCreate = async (input: CollectFormCreateInput): Promise<void> => {
     if (creating || exportBusy) return
+    if (!canPersistOwnedFeatures()) {
+      setCreateError('无法保存管理权限：浏览器本地存储不可用或空间不足。请先允许站点存储并清理空间，再创建收集表。')
+      return
+    }
     setCreating(true)
     setCreateError(null)
     try {
       const created = await createForm(input)
-      rememberOwnedFeature('collect', {
+      const saved = rememberOwnedFeature('collect', {
         id: created.form.id,
         token: created.ownerToken,
         title: created.form.title,
         createdAt: created.form.createdAt,
       })
+      if (!saved) {
+        setCreateError('收集表已创建但无法保存管理权限到本机存储；请恢复浏览器存储后重新创建。')
+        return
+      }
       onOpen(created.form.id)
     } catch (err) {
       clientLog.warn('collect-form-create-failed', err instanceof Error ? err.message : String(err))
@@ -154,14 +170,14 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     const csv = format === 'csv'
     const ok = await dialog.confirm({
       title: csv
-        ? (single ? `导出收集表「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个收集表的 CSV？`)
-        : (single ? `导出收集表「${single.title}」？` : `导出选中的 ${items.length} 个收集表？`),
+        ? (single ? `导出收集表「${single.title}」并打包为 CSV ZIP？` : `导出选中的 ${items.length} 个收集表的 CSV ZIP？`)
+        : (single ? `导出收集表「${single.title}」并打包为 ZIP？` : `导出选中的 ${items.length} 个收集表？`),
       description: csv
         ? (single
-          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细：每条有效响应一行，不含统计汇总与选项统计工作表。'
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），并在浏览器本地打包为含单个文件的 ZIP。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。')
         : (single
-          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计）。'
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计），并在浏览器本地打包为含单个文件的 ZIP。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .xlsx（包含填写数据、统计汇总与选项统计），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。'),
       confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
       cancelText: '取消',
@@ -172,24 +188,23 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     setExportNotice(null)
     setExportProgress(null)
     try {
-      if (csv) {
-        // 单资源导出对 ≥5000 行有效数据会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
-        const large = await findLargeBulkExports('collect', items, async (item) => {
-          const summary = await getFormSummary(item.id, item.token)
-          return summary.totalRows
-        }, setExportProgress)
-        if (large.length > 0) {
-          const largeText = large
-            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
-            .join('；')
-          const proceed = await dialog.confirm({
-            title: '导出较大的收集表？',
-            description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
-            confirmText: '继续导出',
-            cancelText: '取消',
-          })
-          if (!proceed) return
-        }
+      // 单资源导出对 ≥5000 行有效数据会先确认；批量 XLSX 与 CSV 都逐项预检，不能绕过该提示。
+      const large = await findLargeBulkExports('collect', items, async (item) => {
+        const summary = await getFormSummary(item.id, item.token)
+        return summary.totalRows
+      }, setExportProgress)
+      if (large.length > 0) {
+        const largeText = large
+          .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
+          .join('；')
+        const formatLabel = csv ? 'CSV' : 'XLSX'
+        const proceed = await dialog.confirm({
+          title: '导出较大的收集表？',
+          description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 ${formatLabel}，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
+          confirmText: '继续导出',
+          cancelText: '取消',
+        })
+        if (!proceed) return
       }
       setExportPhase('exporting')
       setExportProgress(null)
@@ -267,12 +282,25 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
         links={[{ href: '/', label: '返回大厅' }]}
       />
 
-      <a className="btn btn-primary collect-create-link" href="/collect/new">＋ 新建收集表</a>
+      <a
+        className="btn btn-primary collect-create-link"
+        href={withBackendQuery('/collect/new')}
+        aria-disabled={exportBusy || undefined}
+        onClick={(event) => {
+          if (exportBusy) {
+            event.preventDefault()
+            setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
+          }
+        }}
+      >
+        ＋ 新建收集表
+      </a>
 
       <ManagementPermissionHelp
         featureName="收集表"
         sourceLocation="原设备的收集表工作区"
         destinationLocation="新设备的收集表管理页"
+        hint="管理凭证丢失不影响已分享的填写链接；填写者仍可继续提交。"
       />
 
       <div className="collect-landing-grid is-list">
@@ -299,6 +327,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
           <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
           <OwnerTransferRedeemForm
             idPrefix="collect-landing"
+            disabled={exportBusy}
             note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
           />
 
@@ -426,7 +455,10 @@ export function CollectPage() {
   const openForm = useCallback((raw: string): void => {
     const code = normalizeShortCode(raw)
     if (!code) return
-    writeFormToUrl(code)
+    const pathname = location.pathname.replace(/\/+$/, '') || '/'
+    const fromCreate = pathname === '/collect/new' || new URLSearchParams(location.search).get('new') === '1'
+    if (fromCreate) writeFormToUrl(code, 'replace', null)
+    else writeFormToUrl(code, 'push', { collectBackTo: 'list' })
     setActiveCode(code)
     setOwnerToken(null)
     setOwnerForm(null)
@@ -437,13 +469,32 @@ export function CollectPage() {
   }, [])
 
   const backToList = useCallback((): void => {
-    writeFormToUrl(null)
+    if (window.history.state && (window.history.state as { collectBackTo?: string }).collectBackTo === 'list') {
+      window.history.back()
+      return
+    }
+    writeFormToUrl(null, 'replace', null)
     setActiveCode(null)
     setOwnerToken(null)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
     window.scrollTo(0, 0)
+  }, [])
+
+  // 浏览器前进/后退同步列表与表单视图，避免 replaceState 覆盖历史记录。
+  useEffect(() => {
+    const onPopState = (): void => {
+      const raw = new URLSearchParams(location.search).get('form')
+      const next = raw ? normalizeShortCode(raw) : null
+      setActiveCode(next)
+      setOwnerToken(null)
+      setOwnerForm(null)
+      setPublicForm(null)
+      setLoadError(null)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   const retryLoad = useCallback((): void => {

@@ -5,7 +5,7 @@ import {
   rememberRoomProtection, wasRoomProtected,
 } from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
-import { normalizeShortCode, randomShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, randomShortCode, validatePassword } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
@@ -15,9 +15,10 @@ import { SiteFooter } from './SiteFooter.tsx'
 import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
 import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
-import { forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
+import { canPersistOwnedFeatures, forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { createEnrollSystem } from '../api/enroll.ts'
-import { deleteForm } from '../api/forms.ts'
+import { deleteForm, FormApiError } from '../api/forms.ts'
+import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
 interface OwnedCollectRow {
   id: string
@@ -64,6 +65,8 @@ export function Lobby({
   /** 本机创建的收集表：也列在房间列表里，点开直接进管理页 */
   const [ownedCollects, setOwnedCollects] = useState<OwnedCollectRow[]>([])
   const [deletingCollect, setDeletingCollect] = useState<string | null>(null)
+  /** 房间列表自身的操作反馈：与上方加入/新建错误分开，避免显示在看不见的位置或互相覆盖 */
+  const [listError, setListError] = useState<string | null>(null)
 
   const refreshOwned = useCallback(() => {
     setOwnedCodes(loadOwnedRooms().map((r) => r.code))
@@ -85,13 +88,13 @@ export function Lobby({
   }, [refreshOwnedCollects])
 
   const openOwnedCollect = useCallback((row: OwnedCollectRow): void => {
-    window.location.assign(`/collect?form=${encodeURIComponent(row.id)}`)
+    assignWithBackend(`/collect?form=${encodeURIComponent(row.id)}`)
   }, [])
 
   const handleDeleteCollect = useCallback(async (row: OwnedCollectRow): Promise<void> => {
     const token = getOwnedFeatureToken('collect', row.id)
     if (!token) {
-      setError('当前浏览器没有该收集表的管理权限，无法删除')
+      setListError('当前浏览器没有该收集表的管理权限，无法删除')
       return
     }
     const ok = await dialog.confirm({
@@ -102,13 +105,20 @@ export function Lobby({
     })
     if (!ok) return
     setDeletingCollect(row.id)
-    setError(null)
+    setListError(null)
     try {
       await deleteForm(row.id, token)
       forgetOwnedFeature('collect', row.id)
       refreshOwnedCollects()
     } catch (e) {
-      setError('删除失败：' + (e instanceof Error ? e.message : String(e)))
+      if (e instanceof FormApiError && e.status === 404) {
+        // 其他设备/后台已删除：清理失效的本机记录，避免列表永久残留。
+        forgetOwnedFeature('collect', row.id)
+        refreshOwnedCollects()
+        setListError('该收集表已不存在，已从本机列表移除。')
+      } else {
+        setListError('删除失败：' + (e instanceof Error ? e.message : String(e)))
+      }
     } finally {
       setDeletingCollect(null)
     }
@@ -133,7 +143,7 @@ export function Lobby({
 
   const handleRename = useCallback(async (code: string, current: string) => {
     const token = getOwnerToken(code)
-    if (!token) { setError('当前浏览器没有该房间的管理权限，无法修改'); return }
+    if (!token) { setListError('当前浏览器没有该房间的管理权限，无法修改'); return }
     const next = await dialog.prompt({
       title: '修改房间标题',
       defaultValue: current,
@@ -142,20 +152,21 @@ export function Lobby({
     })
     if (next === null) return
     const t = next.trim()
-    if (!t) { setError('标题不能为空'); return }
+    if (!t) { setListError('标题不能为空'); return }
+    setListError(null)
     try {
       await renameRoom(code, t, token)
       await refresh()
     } catch (e) {
-      setError('修改失败：' + (e instanceof Error ? e.message : String(e)))
+      setListError('修改失败：' + (e instanceof Error ? e.message : String(e)))
     }
-  }, [refresh])
+  }, [dialog, refresh])
 
 
   const handleClose = useCallback(async (code: string) => {
     const token = getOwnerToken(code)
     if (!token) {
-      setError('当前浏览器没有该房间的管理权限，无法关闭')
+      setListError('当前浏览器没有该房间的管理权限，无法关闭')
       return
     }
     const ok = await dialog.confirm({
@@ -167,49 +178,51 @@ export function Lobby({
     if (!ok) return
 
     setClosing(code)
-    setError(null)
+    setListError(null)
     try {
       await closeRoom(code, token)
       forgetOwnedRoom(code)
       refreshOwned()
       await refresh()
     } catch (e) {
-      setError(`关闭失败：${e instanceof Error ? e.message : String(e)}`)
+      setListError(`关闭失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setClosing(null)
     }
-  }, [refresh, refreshOwned])
+  }, [dialog, refresh, refreshOwned])
 
   const createWithTemplate = useCallback(async (template: TemplateId): Promise<void> => {
+    const secretText = password.trim()
+    if (secretText) {
+      const invalid = validatePassword(secretText)
+      if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
+    }
+    const secret = secretText || undefined
     setCreating(true)
     setError(null)
     try {
       if (mode === 'p2p') {
         // P2P 房间不需要服务端分配短码；本地生成后由信令发现对端
         const code = randomShortCode()
-        if (password.trim()) rememberRoomProtection(code, true)
-        onEnterRoom(code, password.trim() || undefined, observeOnly, template)
+        if (secret) rememberRoomProtection(code, true)
+        // 新建房间始终以编辑者身份进入；观察者开关只作用于加入已有房间。
+        onEnterRoom(code, secret, false, template)
         return
       }
-      const room = await createRoom(`${userName} 的房间`, password.trim() || undefined)
+      const room = await createRoom(`${userName} 的房间`, secret)
       // 记住归属凭证，之后才能关闭这个房间
       if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-      onEnterRoom(room.code, password.trim() || undefined, observeOnly, template)
+      onEnterRoom(room.code, secret, false, template)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
     } finally {
       setCreating(false)
     }
-  }, [mode, observeOnly, onEnterRoom, password, userName])
+  }, [mode, onEnterRoom, password, userName])
 
   const handleCreate = async (): Promise<void> => {
     if (nameInvalid) {
       setError('名字不能为空，请先填写名字')
-      return
-    }
-    // 观察者身份创建的房间里写不进内容，直接跳过模板选择
-    if (observeOnly) {
-      await createWithTemplate('blank')
       return
     }
     // dialog.custom 只能回传「是否确认」，选中的模板/应用先记在闭包里
@@ -219,6 +232,7 @@ export function Lobby({
       render: ({ close }) => (
         <TemplatePicker
           initial={chosen.id}
+          allowServerApps={mode !== 'p2p'}
           onChange={(choice) => { chosen.id = choice }}
           onCancel={() => close(false)}
           onConfirm={() => close(true)}
@@ -227,24 +241,30 @@ export function Lobby({
     })
     if (!ok) return
     if (chosen.id === 'tool:collect') {
-      setCreating(true)
       const title = `${userName.trim().slice(0, 40) || '我的'} 的收集表`
-      window.location.assign(`/collect/new?title=${encodeURIComponent(title)}`)
+      assignWithBackend(`/collect/new?title=${encodeURIComponent(title)}`)
       return
     }
     if (chosen.id === 'tool:enroll') {
+      if (!canPersistOwnedFeatures()) {
+        setError('无法保存管理权限：浏览器本地存储不可用或空间不足，请先允许站点存储并清理空间。')
+        return
+      }
       setCreating(true)
       setError(null)
       try {
         const title = `${userName.trim().slice(0, 40) || '我的'} 的选课系统`
         const created = await createEnrollSystem(title)
-        rememberOwnedFeature('enroll', {
+        if (!rememberOwnedFeature('enroll', {
           id: created.system.id,
           token: created.ownerToken,
           title: created.system.title,
           createdAt: created.system.createdAt,
-        })
-        window.location.assign(`/enroll/admin?system=${encodeURIComponent(created.system.id)}`)
+        })) {
+          setError('选课系统已创建但无法保存管理权限到本机存储，请恢复浏览器存储后重试。')
+          return
+        }
+        assignWithBackend(`/enroll/admin?system=${encodeURIComponent(created.system.id)}`)
       } catch (e) {
         setError(`创建选课系统失败：${e instanceof Error ? e.message : String(e)}`)
       } finally {
@@ -253,20 +273,25 @@ export function Lobby({
       return
     }
     if (chosen.id === 'tool:sheet') {
+      const secretText = password.trim()
+      if (secretText) {
+        const invalid = validatePassword(secretText)
+        if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
+      }
+      const secret = secretText || undefined
       setCreating(true)
       setError(null)
       try {
         const title = `${userName.trim().slice(0, 40) || '我的'} 的电子表格`
-        const secret = password.trim() || undefined
         if (mode === 'p2p') {
           const code = randomShortCode()
-          rememberRoomProtection(code, !!secret)
-          onEnterRoom(code, secret, observeOnly, undefined, 'sheet')
+          if (secret) rememberRoomProtection(code, true)
+          onEnterRoom(code, secret, false, undefined, 'sheet')
           return
         }
         const room = await createRoom(title, secret, 'sheet')
         if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
-        onEnterRoom(room.code, secret, observeOnly, undefined, 'sheet')
+        onEnterRoom(room.code, secret, false, undefined, 'sheet')
       } catch (e) {
         setError(`创建电子表格失败：${e instanceof Error ? e.message : String(e)}`)
       } finally {
@@ -302,7 +327,8 @@ export function Lobby({
         if (!invite) setError('该房间需要口令，请输入后点「加入」')
         return
       }
-      onEnterRoom(normalized, secret.trim() || undefined, observeOnly, undefined, invite?.kind ?? 'doc')
+      // 公开 P2P 房间不能携带残留口令，否则 y-webrtc 会用不同密钥发现房间，表现成一直连接中。
+      onEnterRoom(normalized, protectedP2p ? (secret.trim() || undefined) : undefined, observeOnly, undefined, invite?.kind ?? 'doc')
       return
     }
 
@@ -316,11 +342,11 @@ export function Lobby({
       setRoomNeedsPassword(false)
       const encoded = encodeURIComponent(resolved.code)
       if (resolved.kind === 'collect') {
-        window.location.assign(`/collect?form=${encoded}`)
+        assignWithBackend(`/collect?form=${encoded}`)
       } else if (getOwnedFeatureToken('enroll', resolved.code)) {
-        window.location.assign(`/enroll/admin?system=${encoded}`)
+        assignWithBackend(`/enroll/admin?system=${encoded}`)
       } else {
-        window.location.assign(`/enroll?system=${encoded}`)
+        assignWithBackend(`/enroll?system=${encoded}`)
       }
       return
     }
@@ -374,7 +400,7 @@ export function Lobby({
       type="password"
       value={password}
       onChange={(e) => { setPassword(e.target.value); setError(null) }}
-      onKeyDown={(e) => { if (e.key === 'Enter') handleJoin(code) }}
+      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleJoin(code) }}
       placeholder={roomNeedsPassword ? '此房间需要口令' : '房间口令（可留空）'}
       aria-label="房间口令"
       autoComplete="off"
@@ -386,7 +412,7 @@ export function Lobby({
     return (
       <div className="lobby">
         <header className="lobby-header">
-          <a className="lobby-brand" href="/" title="返回主页">
+          <a className="lobby-brand" href={withBackendQuery('/')} title="返回主页">
             <BrandMark size={30} />
             <h1>coLANwrite</h1>
           </a>
@@ -416,7 +442,7 @@ export function Lobby({
   return (
     <div className="lobby">
       <header className="lobby-header">
-        <a className="lobby-brand" href="/" title="返回主页">
+        <a className="lobby-brand" href={withBackendQuery('/')} title="返回主页">
           <BrandMark size={38} />
           <h1>coLANwrite</h1>
         </a>
@@ -430,7 +456,7 @@ export function Lobby({
           <li>开源</li>
         </ul>
         <p className="lobby-guide">
-          <a href="/guide">第一次使用？查看使用指南 →</a>
+          <a href={withBackendQuery('/guide')}>第一次使用？查看使用指南 →</a>
         </p>
       </header>
 
@@ -481,7 +507,7 @@ export function Lobby({
             className="room-input"
             value={code}
             onChange={(e) => { setCode(e.target.value); setError(null); setRoomNeedsPassword(false) }}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleJoin(code) }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleJoin(code) }}
             disabled={checking || creating}
             placeholder="6 位短码"
             maxLength={8}
@@ -539,13 +565,17 @@ export function Lobby({
             </button>
           )}
         </header>
-        {mode === 'p2p' ? (
-          <p className="lobby-hint">P2P 直连不使用房间列表，请直接新建或输入短码。</p>
-        ) : loading ? (
+        {mode === 'p2p' && (
+          <p className="lobby-hint">P2P 直连不显示服务器房间列表；本机创建的收集表仍可在下方打开。</p>
+        )}
+        {listError && <p className="field-error" role="alert">{listError}</p>}
+        {mode !== 'p2p' && loading ? (
           <p className="lobby-hint">正在加载…</p>
         ) : ownedCollects.length === 0 && rooms.length === 0 ? (
           <p className="lobby-hint">
-            {serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无房间，创建一个吧。'}
+            {mode === 'p2p'
+              ? '暂无本机创建的收集表；可切换到服务器模式后创建。'
+              : serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无房间，创建一个吧。'}
           </p>
         ) : (
           <ul className="room-list">
@@ -576,7 +606,7 @@ export function Lobby({
                 </button>
               </li>
             ))}
-            {rooms.map((r) => (
+            {mode !== 'p2p' && rooms.map((r) => (
               <li key={r.code} className="room-row">
                 <button type="button" className="room-item" onClick={() => handleJoin(r.code)}
                   disabled={checking || creating}>

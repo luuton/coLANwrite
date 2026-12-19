@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { clientLog } from "../log.ts"
+import { withBackendQuery } from "./navigation.ts"
 
 interface Props { children: ReactNode }
 interface State { error: Error | null }
@@ -29,10 +30,10 @@ export class ErrorBoundary extends Component<Props, State> {
             <button type="button" className="btn-primary" onClick={() => location.reload()}>
               重新加载
             </button>
-            <a className="btn-secondary" href="/">返回首页</a>
+            <a className="btn-secondary" href={withBackendQuery("/")}>返回首页</a>
           </div>
           <p className="crash-note">
-            更多日志可在 <a href="/status">连接诊断</a> 页面查看。
+            更多日志可在 <a href={withBackendQuery("/status")}>连接诊断</a> 页面查看。
           </p>
         </div>
       </div>

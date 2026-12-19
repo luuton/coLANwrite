@@ -19,11 +19,20 @@ export function useUserName(): {
 } {
   const [name, setNameState] = useState<string>(() => {
     try {
-      return localStorage.getItem(NAME_KEY) || randomName()
+      const stored = localStorage.getItem(NAME_KEY)
+      return stored === null ? randomName() : stored
     } catch {
       return randomName()
     }
   })
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key === NAME_KEY && event.newValue !== null) setNameState(event.newValue.slice(0, 16))
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   useEffect(() => {
     try { localStorage.setItem(NAME_KEY, name) } catch { /* 隐私模式下忽略 */ }

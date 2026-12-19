@@ -7,6 +7,7 @@ import {
   parseAnchorHash,
   type OutlineItem,
 } from './outline.ts'
+import { copyText } from './clipboard.ts'
 
 interface OutlinePanelProps {
   editor: Editor | null
@@ -38,36 +39,6 @@ function sameOutline(a: OutlineItem[], b: OutlineItem[]): boolean {
     if (x.level !== y.level || x.text !== y.text || x.pos !== y.pos) return false
   }
   return true
-}
-
-/**
- * 复制文本。
- *
- * 先用异步剪贴板 API；未信任证书的 https（非安全上下文）下 navigator.clipboard 不可用，
- * 退化为隐藏 textarea + execCommand，这条路在非安全上下文仍然有效。
- */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    // 授权被拒或非安全上下文，继续尝试旧接口
-  }
-  try {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.cssText = 'position:fixed;top:-1000px;left:-1000px;opacity:0'
-    document.body.appendChild(area)
-    area.select()
-    const ok = document.execCommand('copy')
-    area.remove()
-    return ok
-  } catch {
-    return false
-  }
 }
 
 /**
