@@ -4083,25 +4083,9 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 }
 
 @media (max-width: 640px) {
-  .lobby-card input,
-  .enroll-identity input,
-  .collect-join-row input,
-  .admin-search input,
-  .room-input,
-  input.input,
-  .dialog-input,
-  .name-input,
-  .name-input-lg,
-  .find-input,
-  .collect-cell-input,
-  .collect-builder-col .input,
-  .collect-name-field .input,
-  .sheet-cell-input,
-  .sheet-tab-input,
-  .backend-input,
-  .password-input,
-  .create-secret input,
-  input[type='datetime-local'].collect-cell-input {
+  input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range']),
+  select,
+  textarea {
     font-size: 1rem;
   }
 
@@ -4166,7 +4150,7 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 }
 
 .slash-menu-item.is-active {
-  background: var(--primary-soft, var(--primary-soft));
+  background: var(--primary-soft);
   color: var(--primary);
 }
 
@@ -4322,6 +4306,11 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 }
 
 @media (pointer: coarse) {
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger,
   .admin-op,
   .collect-delete-btn,
   .find-btn,
@@ -4329,8 +4318,13 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   .export-import,
   .sheet-btn,
   .sheet-tab,
+  .slash-menu-item,
   .outline-jump,
   .outline-anchor,
+  .management-page-nav a,
+  .management-page-nav .collect-back-link,
+  .collect-back-link,
+  .enroll-sections a,
   .history-actions .btn-ghost,
   .collect-summary-refresh {
     min-height: 44px;

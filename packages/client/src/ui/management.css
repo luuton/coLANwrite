@@ -586,7 +586,7 @@
   .management-page-nav a, .management-page-nav .collect-back-link { font-size: .8125rem; gap: 5px; padding: 8px; }
   .management-page-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: 6px 0 1px; gap: 12px; }
   .management-page-heading .app-glyph { width: 44px; height: 44px; }
-  .management-page-heading .btn { grid-column: 1 / -1; min-height: 42px; justify-content: center; }
+  .management-page-heading .btn { grid-column: 1 / -1; min-height: 44px; justify-content: center; }
   .management-page-heading p { font-size: .8125rem; }
   .management-grid, .management-tools, .collect-builder { gap: 14px; }
   .management-tools, .enroll-page .enroll-admin-add-form { grid-template-columns: minmax(0, 1fr); }
@@ -611,7 +611,7 @@
   .collect-builder-type { grid-column: 2; width: 100%; }
   .collect-builder-options { grid-column: 1 / -1; }
   .collect-builder-actions { gap: 8px; }
-  .collect-builder-actions > .btn { width: 100%; min-height: 42px; }
+  .collect-builder-actions > .btn { width: 100%; min-height: 44px; }
   .collect-builder-hint { text-align: center; }
   .collect-workspace .collect-topbar { gap: 15px; }
   .collect-name-field { flex: 1; flex-wrap: wrap; }
