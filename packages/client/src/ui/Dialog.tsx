@@ -304,7 +304,6 @@ function DialogView({ state, onClose }: DialogViewProps) {
 
         {state.kind === 'custom' ? null : (
           <form
-            className="dialog-form"
             onSubmit={(e) => {
               e.preventDefault()
               handleConfirm()

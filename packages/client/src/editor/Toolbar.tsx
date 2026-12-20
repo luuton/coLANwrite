@@ -1,6 +1,6 @@
 import { ToolGlyph, WorkspaceIcon } from '../ui/WorkspaceIcon.tsx'
 import { Icon } from '../ui/LobbyIcons.tsx'
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
@@ -296,7 +296,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
                     key={c.value}
                     type="button"
                     className={markColor === c.value ? 'swatch is-active' : 'swatch'}
-                    style={{ background: c.value }}
+                    style={{ '--swatch-color': c.value } as CSSProperties}
                     title={c.name}
                     aria-label={c.name + '高亮'}
                     onMouseDown={(e) => e.preventDefault()}
@@ -576,7 +576,7 @@ function ColorMenu({
               key={color.value}
               type="button"
               className={activeColor === color.value ? 'swatch is-active' : 'swatch'}
-              style={{ background: color.value }}
+              style={{ '--swatch-color': color.value } as CSSProperties}
               title={color.name}
               aria-label={color.name + swatchSuffix}
               onMouseDown={(e) => e.preventDefault()}
@@ -664,7 +664,7 @@ function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
               key={theme.id}
               type="button"
               className={paper === theme.id ? 'swatch is-active' : 'swatch'}
-              style={{ background: theme.value }}
+              style={{ '--swatch-color': theme.value } as CSSProperties}
               title={theme.name}
               aria-label={theme.name + '页面底色'}
               onMouseDown={(e) => e.preventDefault()}

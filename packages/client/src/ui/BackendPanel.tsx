@@ -171,7 +171,7 @@ function BackendForm({ initial, isSecurePage, onSave, onReset }: BackendFormProp
   }
 
   return (
-    <div className="backend-form">
+    <div>
       <input
         className="dialog-input"
         value={input}

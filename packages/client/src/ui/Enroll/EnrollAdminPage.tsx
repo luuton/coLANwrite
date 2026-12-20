@@ -391,7 +391,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
           )}
         </section>
         <aside className="management-tools">
-          <section className="lobby-card collect-join-card">
+          <section className="lobby-card">
             <h2><Icon name="hash" />按短码打开</h2>
             <form className="collect-join-row" onSubmit={handleOpen}>
               <input
@@ -408,7 +408,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             {error && <p className="field-error" role="alert">{error}</p>}
             <p className="collect-muted">仅可打开在当前浏览器拥有管理权限的选课系统。</p>
           </section>
-          <section className="lobby-card transfer-code">
+          <section className="lobby-card">
             <h2><Icon name="peers" />使用转移码导入管理权限</h2>
             <OwnerTransferRedeemForm
               idPrefix="enroll-landing"
@@ -1707,7 +1707,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             </p>
           )}
           {importFailures.length > 0 && (
-            <ul role="alert" style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px', fontSize: '0.8125rem', color: 'var(--danger)' }}>
+            <ul role="alert" className="enroll-import-errors">
               {importFailures.map((failure) => (
                 <li key={`${failure.row}-${failure.id}`}>
                   第 {failure.row} 行「{failure.id}」{failure.title}：{failure.message}
@@ -1716,7 +1716,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             </ul>
           )}
           {importPreview && (
-            <div role="region" aria-label="导入预览" style={{ display: 'grid', gap: '8px' }}>
+            <div role="region" aria-label="导入预览" className="enroll-import-preview">
               <p className="collect-muted" role="status">
                 文件「{importPreview.fileName}」：读取到 {importPreview.result.rawRowCount} 行数据，
                 校验通过 {importPreview.result.courses.length} 门
@@ -1727,7 +1727,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   <p className="field-error" role="alert">
                     存在错误时不会开始导入，请修改文件后重新选择。
                   </p>
-                  <ul role="alert" style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px', fontSize: '0.8125rem', color: 'var(--danger)' }}>
+                  <ul role="alert" className="enroll-import-errors">
                     {importPreview.result.errors.map((error, index) => (
                       <li key={`${error.row}-${index}`}>
                         {error.row > 0 ? `第 ${error.row} 行：` : ''}{error.message}
@@ -1743,8 +1743,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
                       ? '校验通过的课程（需先修正错误并重新选择文件才会导入）：'
                       : '待导入课程预览：'}
                   </p>
-                  <div style={{ maxHeight: '200px', overflow: 'auto', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '8px 10px', fontSize: '0.8125rem' }}>
-                    <ul style={{ margin: 0, paddingLeft: '1.25rem', display: 'grid', gap: '2px' }}>
+                  <div className="enroll-import-courses">
+                    <ul className="enroll-import-list">
                       {importPreview.result.courses.map((course, index) => (
                         <li key={course.id}>
                           第 {importPreview.result.courseRows[index] ?? '—'} 行：

@@ -367,7 +367,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
           )}
         </section>
         <aside className="management-tools">
-          <section className="lobby-card collect-join-card">
+          <section className="lobby-card">
             <h2><Icon name="hash" />打开收集表</h2>
             <form className="collect-join-row" onSubmit={handleJoin}>
               <input
@@ -387,7 +387,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
               创建者可进入管理页面，其他人将进入填写页。
             </p>
           </section>
-          <section className="lobby-card transfer-code">
+          <section className="lobby-card">
             <h2><Icon name="peers" />使用转移码导入管理权限</h2>
             <OwnerTransferRedeemForm
               idPrefix="collect-landing"

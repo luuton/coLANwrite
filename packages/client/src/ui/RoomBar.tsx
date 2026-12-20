@@ -37,7 +37,7 @@ export function RoomBar({ room, mode, backend, readOnly = false, requiresPasswor
 
   if (room) {
     return (
-      <div className="room-bar is-joined">
+      <div className="room-bar">
         <span className="room-label">
           <AppIcon kind={roomKind} size={26} />
           <span>{roomKind === 'sheet' ? '电子表格' : '协作文档'}</span>

@@ -737,7 +737,6 @@ export function CollectWorkspace({
         <form
           className="collect-column-editor"
           onSubmit={(event) => void handleSaveColumns(event)}
-          style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}
         >
           <div className="collect-summary-head">
             <strong>编辑列</strong>
@@ -747,7 +746,6 @@ export function CollectWorkspace({
             <div
               key={draft.key}
               className="collect-column-row"
-              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
             >
               <input
                 className="input"

@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from 'react'
 import { AuditApiError, type AuditEntry, type AuditKind, type AuditQueryResult } from '../api/audit.ts'
 import {
@@ -33,11 +32,6 @@ export interface AuditPanelProps {
 }
 
 const KIND_OPTIONS: readonly AuditKind[] = ['room', 'collect', 'enroll', 'system']
-const LEVEL_STYLES: Record<string, CSSProperties> = {
-  info: { background: '#eef6ff', color: '#1d4ed8' },
-  warn: { background: '#fff7e6', color: '#92400e' },
-  error: { background: '#feecec', color: '#b91c1c' },
-}
 
 /**
  * 操作审计只读列表：首次加载 + 手动刷新，不使用轮询/WebSocket。
@@ -112,12 +106,12 @@ export function AuditPanel({
   const hasFilter = kind !== 'all' || query.trim() !== ''
 
   return (
-    <section className={className} aria-label={title}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div style={{ minWidth: 0 }}>
-          <h2 style={{ margin: 0 }}>{title}</h2>
+    <section className={`${className} audit-panel`} aria-label={title}>
+      <div className="audit-head">
+        <div className="audit-heading">
+          <h2 className="audit-title">{title}</h2>
           {description && (
-            <p className="collect-muted" style={{ margin: '4px 0 0', overflowWrap: 'anywhere' }}>
+            <p className="collect-muted audit-desc">
               {description}
             </p>
           )}
@@ -134,24 +128,20 @@ export function AuditPanel({
       </div>
 
       {showNote && (
-        <p className="collect-muted" style={{ margin: '6px 0 0', overflowWrap: 'anywhere' }}>
+        <p className="collect-muted audit-note">
           仅显示脱敏后的关键字段，不包含学号、名单、口令或凭证；本区块不会自动刷新。
         </p>
       )}
 
-      <div
-        className="admin-search"
-        style={{ flexWrap: 'wrap', margin: '10px 0', alignItems: 'center' }}
-      >
+      <div className="admin-search audit-filters">
         {kindFilter && (
           <>
             <label htmlFor={`${idPrefix}-kind`}>事件类型</label>
             <select
               id={`${idPrefix}-kind`}
-              className="input"
+              className="input audit-kind"
               value={kind}
               onChange={(event) => setKind(event.target.value as AuditKind | 'all')}
-              style={{ flex: '0 1 150px', minWidth: 110 }}
             >
               <option value="all">全部</option>
               {KIND_OPTIONS.map((value) => (
@@ -163,14 +153,13 @@ export function AuditPanel({
         <label htmlFor={`${idPrefix}-query`}>关键字</label>
         <input
           id={`${idPrefix}-query`}
-          className="input room-input"
+          className="input room-input audit-query"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="按事件、关键字或短码筛选"
           aria-label={`筛选${title}`}
           autoComplete="off"
           spellCheck={false}
-          style={{ flex: '1 1 200px', minWidth: 0 }}
         />
         {hasFilter && (
           <button
@@ -184,7 +173,7 @@ export function AuditPanel({
       </div>
 
       {(error || authError) && (
-        <p className="field-error" role="alert" style={{ overflowWrap: 'anywhere' }}>
+        <p className="field-error audit-error" role="alert">
           {authError ? `操作审计权限校验失败：${error ?? '请重新输入凭证'}` : `加载操作审计失败：${error ?? '请稍后重试'}`}
         </p>
       )}
@@ -200,54 +189,23 @@ export function AuditPanel({
       )}
 
       {filtered.length > 0 && (
-        <ul
-          style={{
-            listStyle: 'none',
-            margin: 0,
-            padding: 0,
-            display: 'grid',
-            gap: 0,
-            border: '1px solid var(--border, #d9dee7)',
-            borderRadius: 'var(--radius-sm, 6px)',
-            overflow: 'hidden',
-            minWidth: 0,
-          }}
-        >
+        <ul className="audit-list">
           {filtered.map((entry) => (
-            <li
-              key={entry.seq}
-              style={{
-                display: 'grid',
-                gap: '4px',
-                padding: '9px 10px',
-                borderTop: '1px solid var(--border, #d9dee7)',
-                minWidth: 0,
-              }}
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                <time dateTime={entry.ts} className="mono" style={{ fontSize: '0.75rem' }}>
+            <li key={entry.seq} className="audit-entry">
+              <div className="audit-entry-head">
+                <time dateTime={entry.ts} className="mono audit-time">
                   {formatAuditTime(entry.ts)}
                 </time>
-                <span
-                  className="chip"
-                  style={{ ...(LEVEL_STYLES[entry.level] ?? {}), whiteSpace: 'nowrap' }}
-                >
+                <span className={`chip audit-level audit-level-${entry.level}`}>
                   {AUDIT_LEVEL_LABELS[entry.level] ?? entry.level}
                 </span>
-                <span className="chip chip-closed" style={{ whiteSpace: 'nowrap' }}>
+                <span className="chip chip-closed audit-kind-chip">
                   {AUDIT_KIND_LABELS[entry.kind] ?? entry.kind}
                 </span>
-                <code style={{ fontSize: '0.75rem', overflowWrap: 'anywhere' }}>{entry.event}</code>
-                <span className="mono" style={{ fontSize: '0.6875rem', opacity: 0.7 }}>#{entry.seq}</span>
+                <code className="audit-event">{entry.event}</code>
+                <span className="mono audit-seq">#{entry.seq}</span>
               </div>
-              <div
-                style={{
-                  fontSize: '0.75rem',
-                  overflowWrap: 'anywhere',
-                  wordBreak: 'break-word',
-                  minWidth: 0,
-                }}
-              >
+              <div className="audit-fields">
                 {formatAuditFieldsSummary(entry)}
               </div>
             </li>
@@ -256,7 +214,7 @@ export function AuditPanel({
       )}
 
       {!error && !loading && (
-        <p className="collect-muted" style={{ margin: '8px 0 0', overflowWrap: 'anywhere' }}>
+        <p className="collect-muted audit-count">
           显示 {filtered.length} 条（已加载最近 {entries.length} 条
           {total > entries.length ? `，服务端共 ${total} 条` : ''}）。
         </p>
