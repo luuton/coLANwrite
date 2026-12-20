@@ -1,55 +1,24 @@
 import { createRequire } from 'node:module'
-import { createHash, randomUUID } from 'node:crypto'
-import {
-  closeSync, existsSync, fsyncSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync,
-} from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   COLLECT_ROW_AUTHOR, COLLECT_ROW_CREATED_AT, COLLECT_ROW_DELETED, COLLECT_ROW_ID,
   type CollectRowData,
 } from '@colanwrite/shared/collect'
 import { DATA_DIR } from './data-dir.ts'
-import { replaceFileSync } from './enroll-store.ts'
-import { CollectPersistenceError } from './forms-store.ts'
 import { logger } from './logger.ts'
 
 const log = logger.child('collect-rows')
 const require = createRequire(import.meta.url)
-// 与 Hocuspocus 共用 CJS Yjs 实例
+// 与 Hocuspocus 共用 CJS Yjs 实例；仅用于统计/汇总读取，不写回文档
 const Y = require('yjs') as typeof import('yjs')
 
 const DISK_SNAPSHOT_CACHE_MAX = 64
 /** 按文档名缓存最近一次解析成功的磁盘行快照；键为版本（mtimeMs:size），避免统计时重复解析 .ydoc */
 const diskSnapshotCache = new Map<string, { version: string; rows: CollectRowData[] }>()
-const activeSnapshotCache = new WeakMap<object, CollectRowsSnapshot>()
-let activeRevision = 0
-
-/** 先刷盘再同目录原子替换。失败时保留上一版，并沿用 Windows 短暂占用重试。 */
-export function storeCollectDocument(docName: string, doc: InstanceType<typeof Y.Doc>): void {
-  const file = join(DATA_DIR, `${encodeURIComponent(docName)}.ydoc`)
-  const temp = `${file}.${randomUUID()}.tmp`
-  let ownsTemp = false
-  try {
-    const bytes = Y.encodeStateAsUpdate(doc)
-    const fd = openSync(temp, 'wx', 0o600)
-    ownsTemp = true
-    try {
-      writeFileSync(fd, bytes)
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-    replaceFileSync(temp, file)
-    ownsTemp = false
-    diskSnapshotCache.delete(docName)
-  } catch (cause) {
-    throw new CollectPersistenceError('收集表分片写入失败', { cause })
-  } finally {
-    if (ownsTemp) {
-      try { unlinkSync(temp) } catch { /* 保留原始错误 */ }
-    }
-  }
-}
+/** 按活跃 Y.Doc 对象缓存最近一次状态向量对应的行；状态向量不变时跳过重新遍历 Y.Array */
+const activeSnapshotCache = new WeakMap<object, { version: string; rows: CollectRowData[] }>()
 
 interface YMapLike {
   get(key: string): unknown
@@ -129,29 +98,30 @@ function fingerprintRows(rows: readonly CollectRowData[]): string {
 }
 
 /**
- * 纯删除（例如清空可选列）不会递增 Yjs 状态向量。按 update 失效，
- * 并给新快照附加进程内序号，让上层汇总也能识别这种变更。
+ * 活跃文档版本：基于 Yjs 状态向量（文档每次变更都会改变），避免服务层重复解析行。
+ * 若传入对象不是标准 Y.Doc（如测试替身），回退到行内容指纹。
  */
 function readActiveSnapshot(
   activeDoc: { getArray(name: string): unknown },
 ): CollectRowsSnapshot {
-  if (!(activeDoc instanceof Y.Doc)) {
+  try {
+    const stateVector = Y.encodeStateVector(activeDoc as InstanceType<typeof Y.Doc>)
+    const version = `sv:${Buffer.from(stateVector).toString('base64url')}`
+    const cached = activeSnapshotCache.get(activeDoc as object)
+    if (cached && cached.version === version) return { rows: cached.rows, version }
+    const rows = readCollectRowsFromDoc(activeDoc)
+    activeSnapshotCache.set(activeDoc as object, { rows, version })
+    return { rows, version }
+  } catch (error) {
+    log.warn('state-vector-failed', { error })
     const rows = readCollectRowsFromDoc(activeDoc)
     return { rows, version: `rows:${fingerprintRows(rows)}` }
   }
-  const cached = activeSnapshotCache.get(activeDoc)
-  if (cached) return cached
-  const stateVector = Y.encodeStateVector(activeDoc)
-  const version = `sv:${Buffer.from(stateVector).toString('base64url')}:${++activeRevision}`
-  const snapshot = { rows: readCollectRowsFromDoc(activeDoc), version }
-  activeSnapshotCache.set(activeDoc, snapshot)
-  activeDoc.once('update', () => activeSnapshotCache.delete(activeDoc))
-  return snapshot
 }
 
 /**
  * 读取分片行快照并附带便宜可比较的版本号，供 CollectService 按版本缓存行与汇总统计：
- * - 活跃文档：状态向量和快照序号，未变化时可跳过重新汇总。
+ * - 活跃文档：状态向量 base64url；未变化时可跳过重新汇总。
  * - 磁盘 .ydoc：文件 stat 的 `mtimeMs:size`；按版本缓存解析后的行，stat 不变不重复读盘/解析。
  * - 文件不存在：rows 为空、版本 'missing'。
  * - 读取/解析异常：记录告警并返回安全空快照；版本带 `error:` 前缀，服务层据此不缓存失败结果。
@@ -167,8 +137,6 @@ export function readCollectRowsSnapshot(
     stat = statSync(file, { throwIfNoEntry: false })
   } catch (error) {
     log.warn('stat-failed', { doc: docName, error })
-    diskSnapshotCache.delete(docName)
-    return { rows: [], version: 'error:stat' }
   }
   if (!stat) {
     diskSnapshotCache.delete(docName)

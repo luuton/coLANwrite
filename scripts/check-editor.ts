@@ -1,4 +1,4 @@
-/** 构建前端后运行 npm run test:editor，使用临时测试证书。 */
+/** 构建前端并信任 localhost 证书后，运行 npm run test:editor。 */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -253,18 +253,6 @@ async function checkLinks(a: Page, b: Page): Promise<void> {
   console.log('通过：拒绝 javascript: 地址、修改和移除链接、无选区插入网址并继续输入纯文本')
 }
 
-async function checkReadOnlyToolbar(page: Page): Promise<void> {
-  // 页面底色是本机偏好，回放和观察时仍可调整。所有文档编辑按钮都必须禁用。
-  const enabled = await page.locator('.toolbar button:enabled').evaluateAll(buttons =>
-    buttons.map(button => button.getAttribute('aria-label')))
-  assert.deepEqual(enabled, ['页面底色'])
-  const paper = () => page.locator('.editor-pane').evaluate(el => getComputedStyle(el).getPropertyValue('--paper'))
-  const before = await paper()
-  await button(page, '页面底色').click()
-  await page.locator('.page-theme-palette .swatch:not(.is-active)').first().click()
-  assert.notEqual(await paper(), before)
-}
-
 async function checkTasks(a: Page, b: Page): Promise<void> {
   const task = `${editor} ul[data-type="taskList"] > li[data-checked]`
   const nested = `${task} ul[data-type="taskList"] > li[data-checked]`
@@ -300,7 +288,7 @@ async function checkTasks(a: Page, b: Page): Promise<void> {
 
   await button(a, '回放').click()
   await a.locator(`${editor}[contenteditable="false"]`).waitFor()
-  await checkReadOnlyToolbar(a)
+  assert.equal(await a.locator('.toolbar button:enabled').count(), 0)
   assert.ok(await checkbox(a).isDisabled())
   await button(a, '收起').click()
   await a.locator(`${editor}[contenteditable="true"]`).waitFor()
@@ -309,7 +297,7 @@ async function checkTasks(a: Page, b: Page): Promise<void> {
   await b.locator(`${task}[data-checked="false"] > label input`).nth(1).waitFor()
   await checkbox(a).check()
   await checked(b)
-  console.log('通过：回放时仅可调整本机页面底色，任务只读，收起后恢复编辑及同步')
+  console.log('通过：回放时工具栏和任务只读，收起后恢复编辑及同步')
 
   const observer = new URL(a.url())
   observer.searchParams.set('observe', '1')
@@ -318,7 +306,7 @@ async function checkTasks(a: Page, b: Page): Promise<void> {
   await b.locator('.editor-readonly-banner').waitFor()
   assert.equal(await b.locator(editor).getAttribute('contenteditable'), 'false')
   for (const name of ['插入表格', '设置链接', '任务列表']) assert.ok(await button(b, name).isDisabled())
-  await checkReadOnlyToolbar(b)
+  assert.equal(await b.locator('.toolbar button:enabled').count(), 0)
   await checked(b)
   assert.ok(await checkbox(b).isDisabled())
   // 对禁用的原生控件发起点击，并在收到下一次远端编辑后核对两端状态。
@@ -334,7 +322,7 @@ async function checkTasks(a: Page, b: Page): Promise<void> {
   await added.waitFor()
   assert.ok(await added.locator('input[type=checkbox]').isDisabled())
   for (const page of [a, b]) assert.ok(await checkbox(page).isChecked())
-  console.log('通过：观察者只能调整本机页面底色，点击任务不写入，继续接收编辑者更新')
+  console.log('通过：观察者禁用工具栏、点击任务不写入、继续接收编辑者更新')
 }
 
 async function checkLayout(a: Page, b: Page): Promise<void> {
@@ -478,7 +466,7 @@ try {
   const log = console.log
   try {
     console.log = () => {} // 不记录临时管理员令牌
-    stack = await startStack({ port: 0, staticDir: DIST, certDir: join(dataDir, 'certs') })
+    stack = await startStack({ port: 0, staticDir: DIST })
   } finally { console.log = log }
   const address = stack.server.address()
   assert.ok(address && typeof address !== 'string')

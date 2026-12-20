@@ -26,7 +26,7 @@ release/coLANwrite-portable-win-x64/
 release/coLANwrite-portable-win-x64.zip
 ```
 
-实测 zip 约 42 MB，解压后约 120 MB（以实际构建为准）。
+实测 zip 约 42 MB，解压后约 120 MB。
 
 ## 使用
 
@@ -76,9 +76,9 @@ release/coLANwrite-portable-win-x64.zip
 1. 推送 tag：
 
 ```bash
-# 先同步 package.json 的 version（当前为 0.4.0）
-git tag v0.4.0
-git push origin v0.4.0
+# 先同步 package.json 的 version
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 2. 手动运行 workflow，可填写 `release_tag`：
@@ -101,14 +101,19 @@ git push origin v0.4.0
 
 ### 版本约定
 
-- tag 建议与 `package.json` 的 `version` 一致，当前为 `0.4.0` ↔ `v0.4.0`（通用记作 `vX.Y.Z` ↔ `X.Y.Z`）
+- tag 建议与 `package.json` 的 `version` 一致，例如 `v0.2.0` ↔ `0.2.0`
 - Release 说明由 GitHub 自动生成（`--generate-notes`）
 - 同名 Release 重复上传使用 `--clobber` 覆盖附件
 
-## 未包含
+### 未包含
 
 - Windows 代码签名（会触发 SmartScreen）
 - 自动更新
 - 校验和之外的供应链签名
+
+## 不包含
+
+- 自动更新
+- 代码签名
 - 后台服务/开机自启
 - Linux 或 macOS 运行时（需在对应平台单独构建）

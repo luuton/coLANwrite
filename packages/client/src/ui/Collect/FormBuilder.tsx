@@ -1,4 +1,3 @@
-import { Icon } from '../LobbyIcons.tsx'
 import { useRef, useState, type FormEvent } from 'react'
 import {
   COLLECT_MAX_COLUMNS, COLLECT_MAX_LABEL_LENGTH, COLLECT_MAX_OPTIONS,
@@ -103,132 +102,107 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
 
   return (
     <form className="collect-builder" onSubmit={handleSubmit}>
-      <section className="lobby-card builder-settings">
-        <h2><Icon name="edit" />表单设置</h2>
-        <label className="collect-builder-title">
-          <span>标题</span>
-          <input
-            className="input"
-            value={title}
-            onChange={(event) => { setTitle(event.target.value); setLocalError(null) }}
-            maxLength={COLLECT_MAX_TITLE_LENGTH}
-            placeholder="例如：周五社团活动报名"
-            disabled={busy}
-          />
-        </label>
+      <h2>新建收集表</h2>
+      <label className="collect-builder-title">
+        <span>标题</span>
+        <input
+          className="input"
+          value={title}
+          onChange={(event) => { setTitle(event.target.value); setLocalError(null) }}
+          maxLength={COLLECT_MAX_TITLE_LENGTH}
+          placeholder="例如：周五社团活动报名"
+          disabled={busy}
+        />
+      </label>
 
-        <div className="collect-builder-columns-head">
-          <span>填写列 <small>{drafts.length} / {COLLECT_MAX_COLUMNS}</small></span>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={addColumn}
-            disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
-          >
-            ＋ 添加列
-          </button>
-        </div>
+      <div className="collect-builder-columns-head">
+        <span>填写列（最多 {COLLECT_MAX_COLUMNS} 列）</span>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={addColumn}
+          disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
+        >
+          ＋ 添加列
+        </button>
+      </div>
 
-        <div className="collect-builder-columns">
-          {drafts.map((draft, index) => (
-            <div className="collect-builder-col" key={draft.key}>
-              <span className="collect-builder-index">{index + 1}</span>
+      <div className="collect-builder-columns">
+        {drafts.map((draft, index) => (
+          <div className="collect-builder-col" key={draft.key}>
+            <span className="collect-builder-index">{index + 1}</span>
+            <input
+              className="input collect-builder-label"
+              value={draft.label}
+              onChange={(event) => updateDraft(draft.key, { label: event.target.value })}
+              maxLength={COLLECT_MAX_LABEL_LENGTH}
+              placeholder="列标题"
+              aria-label={`第 ${index + 1} 列标题`}
+              disabled={busy}
+            />
+            <select
+              className="input collect-builder-type"
+              value={draft.type}
+              onChange={(event) => {
+                const nextType = event.target.value as CollectColumnType
+                updateDraft(draft.key, {
+                  type: nextType,
+                  optionsText: nextType === 'select' && !draft.optionsText.trim()
+                    ? '选项一\n选项二'
+                    : draft.optionsText,
+                })
+              }}
+              aria-label={`第 ${index + 1} 列类型`}
+              disabled={busy}
+            >
+              {COLUMN_TYPES.map((type) => (
+                <option key={type} value={type}>{collectColumnTypeLabel(type)}</option>
+              ))}
+            </select>
+            <label className="collect-builder-required">
               <input
-                className="input collect-builder-label"
-                value={draft.label}
-                onChange={(event) => updateDraft(draft.key, { label: event.target.value })}
-                maxLength={COLLECT_MAX_LABEL_LENGTH}
-                placeholder="列标题"
-                aria-label={`第 ${index + 1} 列标题`}
+                type="checkbox"
+                checked={draft.required}
+                onChange={(event) => updateDraft(draft.key, { required: event.target.checked })}
                 disabled={busy}
               />
-              <select
-                className="input collect-builder-type"
-                value={draft.type}
-                onChange={(event) => {
-                  const nextType = event.target.value as CollectColumnType
-                  updateDraft(draft.key, {
-                    type: nextType,
-                    optionsText: nextType === 'select' && !draft.optionsText.trim()
-                      ? '选项一\n选项二'
-                      : draft.optionsText,
-                  })
-                }}
-                aria-label={`第 ${index + 1} 列类型`}
+              <span>必填</span>
+            </label>
+            <button
+              type="button"
+              className="collect-delete-btn"
+              onClick={() => removeColumn(draft.key)}
+              disabled={busy || drafts.length <= 1}
+              aria-label={`移除第 ${index + 1} 列`}
+            >
+              移除
+            </button>
+            {draft.type === 'select' && (
+              <textarea
+                className="input collect-builder-options"
+                value={draft.optionsText}
+                onChange={(event) => updateDraft(draft.key, { optionsText: event.target.value })}
+                placeholder={'每行一个选项，也可用逗号分隔\n例如：现场\n线上'}
+                rows={2}
+                aria-label={`第 ${index + 1} 列选项`}
                 disabled={busy}
-              >
-                {COLUMN_TYPES.map((type) => (
-                  <option key={type} value={type}>{collectColumnTypeLabel(type)}</option>
-                ))}
-              </select>
-              <label className="collect-builder-required">
-                <input
-                  type="checkbox"
-                  checked={draft.required}
-                  onChange={(event) => updateDraft(draft.key, { required: event.target.checked })}
-                  disabled={busy}
-                />
-                <span>必填</span>
-              </label>
-              <button
-                type="button"
-                className="collect-delete-btn"
-                onClick={() => removeColumn(draft.key)}
-                disabled={busy || drafts.length <= 1}
-                aria-label={`移除第 ${index + 1} 列`}
-              >
-                移除
-              </button>
-              {draft.type === 'select' && (
-                <textarea
-                  className="input collect-builder-options"
-                  value={draft.optionsText}
-                  onChange={(event) => updateDraft(draft.key, { optionsText: event.target.value })}
-                  placeholder={'每行一个选项，也可用逗号分隔\n例如：现场\n线上'}
-                  rows={2}
-                  aria-label={`第 ${index + 1} 列选项`}
-                  disabled={busy}
-                />
-              )}
-            </div>
-          ))}
-        </div>
-
-        {(localError || error) && (
-          <p className="field-error" role="alert">{localError ?? error}</p>
-        )}
-        <div className="collect-builder-actions">
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? '正在创建…' : '创建收集表'}
-          </button>
-          <span className="collect-builder-hint">
-            新建收集表后，提交结果默认仅你可见。
-          </span>
-        </div>
-      </section>
-      <aside className="builder-preview" aria-label="填写预览">
-        <h2>填写预览 <span>共 {drafts.length} 项</span></h2>
-        <div className="builder-sheet">
-          <h3>{title.trim() || '未命名收集表'}</h3>
-          {drafts.map((draft, index) => (
-            <div key={draft.key}>
-              <strong>
-                {draft.label.trim() || `第 ${index + 1} 列`}
-                {draft.required && <span aria-label="必填"> *</span>}
-              </strong>
-              <div className="builder-placeholder">
-                {draft.type === 'select'
-                  ? <><span>{parseOptions(draft.optionsText).join(' / ') || '请选择'}</span><Icon name="down" size={15} /></>
-                  : draft.type === 'time' ? '-- : --' : `请输入${collectColumnTypeLabel(draft.type)}`}
-              </div>
-            </div>
-          ))}
-          <div>
-            <strong>填写人（可选）</strong>
-            <div className="builder-placeholder">匿名填写者</div>
+              />
+            )}
           </div>
-        </div>
-      </aside>
+        ))}
+      </div>
+
+      {(localError || error) && (
+        <p className="field-error" role="alert">{localError ?? error}</p>
+      )}
+      <div className="collect-builder-actions">
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? '正在创建…' : '创建收集表'}
+        </button>
+        <span className="collect-builder-hint">
+          填写内容默认仅你可见；填写者只会看到表单内容并提交。
+        </span>
+      </div>
     </form>
   )
 }

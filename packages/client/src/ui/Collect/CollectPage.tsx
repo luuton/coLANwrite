@@ -4,7 +4,7 @@ import {
   COLLECT_MAX_TITLE_LENGTH, type CollectForm, type CollectPublicForm,
 } from '@colanwrite/shared/collect'
 import {
-  canPersistOwnedFeatures, forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature,
+  forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature,
   type OwnedFeature,
 } from '@colanwrite/shared/ownedFeatures'
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../api/forms.ts'
 import { useUserName } from '../../hooks/useUserName.ts'
 import { clientLog } from '../../log.ts'
+import { BrandMark } from '../BrandMark.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { downloadBlob } from '../export/download.ts'
 import {
@@ -20,16 +21,7 @@ import {
   type BulkExportFormat, type BulkExportProgress,
 } from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
-import { withBackendQuery } from '../navigation.ts'
-import { AppIcon, Icon } from '../LobbyIcons.tsx'
-import { ManagementNav, ManagementPageHeader } from '../ManagementPageHeader.tsx'
-import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
-import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
-import {
-  filterOwnedFeatures, getSelectedOwnedFeatures, toggleOwnedFeatureSelection,
-  toggleVisibleOwnedFeatureSelection,
-} from '../ownedFeatureList.ts'
 import { CollectFillPage } from './CollectFillPage.tsx'
 import { CollectWorkspace } from './CollectWorkspace.tsx'
 import { FormBuilder } from './FormBuilder.tsx'
@@ -71,21 +63,22 @@ function isOwnerAuthError(err: unknown): boolean {
   return err instanceof FormApiError && (err.status === 401 || err.status === 403)
 }
 
+function formatCreatedAt(ts: number): string {
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 /** 更新地址栏但不触发路由重载；保留服务地址等查询参数，清掉新建预填参数 */
-function writeFormToUrl(
-  code: string | null,
-  historyMode: 'push' | 'replace' = 'replace',
-  state: Record<string, unknown> | null = null,
-): void {
+function writeFormToUrl(code: string | null): void {
   const url = new URL(window.location.href)
   url.searchParams.delete('new')
   url.searchParams.delete('title')
   if (code) url.searchParams.set('form', code)
   else url.searchParams.delete('form')
   const search = url.searchParams.toString()
-  const target = search ? `/collect?${search}` : '/collect'
-  if (historyMode === 'push') window.history.pushState(state, '', target)
-  else window.history.replaceState(state, '', target)
+  window.history.replaceState(null, '', search ? `/collect?${search}` : '/collect')
 }
 
 interface CollectLandingProps {
@@ -94,9 +87,6 @@ interface CollectLandingProps {
 }
 
 function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
-  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/'
-  const isCreatePage = normalizedPath === '/collect/new'
-    || new URLSearchParams(location.search).get('new') === '1'
   const dialog = useDialog()
   const [joinCode, setJoinCode] = useState('')
   const [joinError, setJoinError] = useState<string | null>(null)
@@ -109,19 +99,36 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   const [exportNotice, setExportNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const visibleOwned = filterOwnedFeatures(owned, ownedQuery)
-  const selectedVisible = getSelectedOwnedFeatures(visibleOwned, selected)
+  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
+  const visibleOwned = trimmedOwnedQuery
+    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
+    : owned
+  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
   const exportBusy = exportPhase !== null
+  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const refreshOwned = (): void => {
     const next = loadOwnedFeatures('collect')
     setOwned(next)
     setSelected((prev) => new Set([...prev].filter((id) => next.some((item) => item.id === id))))
   }
   const toggleSelected = (id: string): void => {
-    setSelected((prev) => toggleOwnedFeatureSelection(prev, id))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
   const toggleAll = (): void => {
-    setSelected((prev) => toggleVisibleOwnedFeatureSelection(prev, visibleOwned))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (allSelected) {
+        for (const item of visibleOwned) next.delete(item.id)
+      } else {
+        for (const item of visibleOwned) next.add(item.id)
+      }
+      return next
+    })
   }
 
   const handleJoin = (event: FormEvent<HTMLFormElement>): void => {
@@ -138,24 +145,16 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
   const handleCreate = async (input: CollectFormCreateInput): Promise<void> => {
     if (creating || exportBusy) return
-    if (!canPersistOwnedFeatures()) {
-      setCreateError('无法保存管理权限：浏览器本地存储不可用或空间不足。请先允许站点存储并清理空间，再创建收集表。')
-      return
-    }
     setCreating(true)
     setCreateError(null)
     try {
       const created = await createForm(input)
-      const saved = rememberOwnedFeature('collect', {
+      rememberOwnedFeature('collect', {
         id: created.form.id,
         token: created.ownerToken,
         title: created.form.title,
         createdAt: created.form.createdAt,
       })
-      if (!saved) {
-        setCreateError('收集表已创建但无法保存管理权限到本机存储；请恢复浏览器存储后重新创建。')
-        return
-      }
       onOpen(created.form.id)
     } catch (err) {
       clientLog.warn('collect-form-create-failed', err instanceof Error ? err.message : String(err))
@@ -171,14 +170,14 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     const csv = format === 'csv'
     const ok = await dialog.confirm({
       title: csv
-        ? (single ? `导出收集表「${single.title}」并打包为 CSV ZIP？` : `导出选中的 ${items.length} 个收集表的 CSV ZIP？`)
-        : (single ? `导出收集表「${single.title}」并打包为 ZIP？` : `导出选中的 ${items.length} 个收集表？`),
+        ? (single ? `导出收集表「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个收集表的 CSV？`)
+        : (single ? `导出收集表「${single.title}」？` : `导出选中的 ${items.length} 个收集表？`),
       description: csv
         ? (single
-          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），并在浏览器本地打包为含单个文件的 ZIP。'
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .csv 扁平明细：每条有效响应一行，不含统计汇总与选项统计工作表。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .csv 扁平明细（每条有效响应一行，不含统计汇总与选项统计工作表），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。')
         : (single
-          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计），并在浏览器本地打包为含单个文件的 ZIP。'
+          ? '将使用当前浏览器保存的创建者凭证导出该收集表的 .xlsx（包含填写数据、统计汇总与选项统计）。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个收集表的 .xlsx（包含填写数据、统计汇总与选项统计），再在浏览器本地打包为一个 ZIP。某个收集表失败不会中断其余收集表，但归档可能不完整。'),
       confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
       cancelText: '取消',
@@ -189,23 +188,24 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     setExportNotice(null)
     setExportProgress(null)
     try {
-      // 单资源导出对 ≥5000 行有效数据会先确认；批量 XLSX 与 CSV 都逐项预检，不能绕过该提示。
-      const large = await findLargeBulkExports('collect', items, async (item) => {
-        const summary = await getFormSummary(item.id, item.token)
-        return summary.totalRows
-      }, setExportProgress)
-      if (large.length > 0) {
-        const largeText = large
-          .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
-          .join('；')
-        const formatLabel = csv ? 'CSV' : 'XLSX'
-        const proceed = await dialog.confirm({
-          title: '导出较大的收集表？',
-          description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 ${formatLabel}，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
-          confirmText: '继续导出',
-          cancelText: '取消',
-        })
-        if (!proceed) return
+      if (csv) {
+        // 单资源导出对 ≥5000 行有效数据会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
+        const large = await findLargeBulkExports('collect', items, async (item) => {
+          const summary = await getFormSummary(item.id, item.token)
+          return summary.totalRows
+        }, setExportProgress)
+        if (large.length > 0) {
+          const largeText = large
+            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 行有效数据`)
+            .join('；')
+          const proceed = await dialog.confirm({
+            title: '导出较大的收集表？',
+            description: `以下收集表达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该表的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个收集表吗？`,
+            confirmText: '继续导出',
+            cancelText: '取消',
+          })
+          if (!proceed) return
+        }
       }
       setExportPhase('exporting')
       setExportProgress(null)
@@ -259,62 +259,75 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
   }
 
-  if (isCreatePage) {
-    return (
-      <div className="collect-page collect-landing">
-        <ManagementPageHeader
-          kind="collect"
-          title="新建收集表"
-          description="设置填写列并预览表单，创建后即可分享链接。"
-          links={[{ href: '/collect', label: '返回收集表管理' }]}
-        />
-        <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
-        <SiteFooter />
-      </div>
-    )
-  }
-
   return (
     <div className="collect-page collect-landing">
-      <ManagementPageHeader
-        kind="collect"
-        title="收集表管理"
-        description="创建并分享表单，集中管理和导出收集结果。"
-        links={[{ href: '/', label: '工作台' }]}
-        action={(
-          <a
-            className="btn btn-primary collect-create-link"
-            href={withBackendQuery('/collect/new')}
-            aria-disabled={exportBusy || undefined}
-            onClick={(event) => {
-              if (exportBusy) {
-                event.preventDefault()
-                setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
-              }
-            }}
-          >
-            ＋ 新建收集表
-          </a>
-        )}
-      />
+      <header className="collect-page-head">
+        <a className="collect-back-link" href="/">← 返回大厅</a>
+        <div className="collect-page-title">
+          <BrandMark size={30} />
+          <h1>收集表</h1>
+        </div>
+        <p className="collect-page-lead">
+          默认只有创建者可见全部填写内容与汇总；填写者只填写并提交表单。
+        </p>
+      </header>
 
-      <main className="management-grid">
-        <section className="lobby-card management-list">
+      <p className="collect-mode-note is-private">
+        管理权限只保存在当前浏览器，没有账号体系或后门找回；换浏览器或清除浏览器数据前，
+        请在原设备的收集表工作区生成一次性转移码，并在下方使用转移码导入。填写链接仍可正常使用。
+      </p>
+
+      <div className="collect-landing-grid">
+        <section className="lobby-card collect-join-card">
+          <h2>打开收集表</h2>
+          <form className="collect-join-row" onSubmit={handleJoin}>
+            <input
+              className="input room-input"
+              value={joinCode}
+              onChange={(event) => { setJoinCode(event.target.value); setJoinError(null) }}
+              placeholder="6 位收集表短码"
+              maxLength={8}
+              aria-label="收集表短码"
+              autoComplete="off"
+              disabled={exportBusy}
+            />
+            <button type="submit" className="btn btn-primary" disabled={!joinCode.trim() || exportBusy}>打开</button>
+          </form>
+          {joinError && <p className="field-error" role="alert">{joinError}</p>}
+          <p className="collect-muted">
+            在当前浏览器创建过该表时进入管理页面；否则显示填写表单。
+          </p>
+
+          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
+          <OwnerTransferRedeemForm
+            idPrefix="collect-landing"
+            note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
+          />
+
+          <div className="lobby-divider"><span>我创建的收集表</span></div>
           <div className="collect-list-head">
-            <h2>我创建的收集表 <span>{owned.length}</span></h2>
+            <span>创建记录</span>
             <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={exportBusy}>
-              <Icon name="refresh" size={16} />刷新
+              刷新
             </button>
           </div>
-          <OwnedFeatureList
-            items={visibleOwned}
-            itemCount={owned.length}
-            itemName="收集表"
-            selectedIds={selected}
-            query={ownedQuery}
-            busy={exportBusy}
-            actions={(
-              <>
+          {owned.length > 0 && (
+            <>
+              <div className="enroll-owned-toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    disabled={exportBusy || visibleOwned.length === 0}
+                    aria-label="全选当前列表中的收集表"
+                  />
+                  全选
+                </label>
+                <span className="enroll-owned-count">
+                  已选 {selectedVisible.length} / {visibleOwned.length}
+                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
+                </span>
                 <button
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
@@ -331,78 +344,77 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
                 >
                   {bulkExportLabel('csv', `导出所选 CSV ZIP（${selectedVisible.length}）`)}
                 </button>
-              </>
-            )}
-            toolbarNotice={(
-              <>
-                <p className="collect-export-hint">
-                  单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
+              </div>
+              {exportPhase === 'checking' && (
+                <p className="collect-muted" role="status">
+                  {exportProgress
+                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                    : '正在检查导出规模…'}
                 </p>
-                {exportPhase === 'checking' && (
-                  <p className="collect-muted" role="status">
-                    {exportProgress
-                      ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
-                      : '正在检查导出规模…'}
-                  </p>
+              )}
+              {exportPhase === 'exporting' && exportProgress && (
+                <p className="collect-muted" role="status">
+                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                </p>
+              )}
+              <div className="collect-join-row enroll-owned-search">
+                <input
+                  className="input room-input"
+                  value={ownedQuery}
+                  onChange={(event) => setOwnedQuery(event.target.value)}
+                  placeholder="按短码或标题筛选我创建的收集表"
+                  aria-label="按短码或标题筛选我创建的收集表"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={exportBusy}
+                />
+                {ownedQuery.trim() && (
+                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={exportBusy}>清除</button>
                 )}
-                {exportPhase === 'exporting' && exportProgress && (
-                  <p className="collect-muted" role="status">
-                    正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
-                  </p>
-                )}
-              </>
-            )}
-            onQueryChange={setOwnedQuery}
-            onToggleAll={toggleAll}
-            onToggle={toggleSelected}
-            onOpen={(item) => onOpen(item.id)}
-            emptyMessage="点击“新建收集表”，开始第一次收集。"
-            noMatchesMessage="没有匹配的收集表。"
-            metadataText={() => '创建者'}
-          />
+              </div>
+            </>
+          )}
+          {owned.length === 0 ? (
+            <p className="collect-muted">当前浏览器还没有你创建的收集表；在右侧创建一个即可开始收集。</p>
+          ) : visibleOwned.length === 0 ? (
+            <p className="collect-muted">没有匹配的收集表。</p>
+          ) : (
+            <ul className="collect-form-list">
+              {visibleOwned.map((item) => (
+                <li key={item.id} className="enroll-owned-row">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(item.id)}
+                    onChange={() => toggleSelected(item.id)}
+                    disabled={exportBusy}
+                    aria-label={`选择收集表「${item.title}」`}
+                  />
+                  <button
+                    type="button"
+                    className="collect-form-item"
+                    onClick={() => onOpen(item.id)}
+                    disabled={exportBusy}
+                  >
+                    <span className="collect-form-item-title">{item.title}</span>
+                    <span className="collect-form-item-meta">
+                      短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · 创建者
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {exportNotice && (
             <p className={`enroll-notice is-${exportNotice.kind}`} role={exportNotice.kind === 'error' ? 'alert' : 'status'}>
               {exportNotice.text}
             </p>
           )}
         </section>
-        <aside className="management-tools">
-          <section className="lobby-card collect-join-card">
-            <h2><Icon name="hash" />打开收集表</h2>
-            <form className="collect-join-row" onSubmit={handleJoin}>
-              <input
-                className="input room-input"
-                value={joinCode}
-                onChange={(event) => { setJoinCode(event.target.value); setJoinError(null) }}
-                placeholder="6 位收集表短码"
-                maxLength={8}
-                aria-label="收集表短码"
-                autoComplete="off"
-                disabled={exportBusy}
-              />
-              <button type="submit" className="btn btn-primary" disabled={!joinCode.trim() || exportBusy}>打开</button>
-            </form>
-            {joinError && <p className="field-error" role="alert">{joinError}</p>}
-            <p className="collect-muted">
-              创建者可进入管理页面，其他人将进入填写页。
-            </p>
-          </section>
-          <section className="lobby-card transfer-code">
-            <h2><Icon name="peers" />使用转移码导入管理权限</h2>
-            <OwnerTransferRedeemForm
-              idPrefix="collect-landing"
-              disabled={exportBusy}
-              note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
-            />
-          </section>
-          <ManagementPermissionHelp
-            featureName="收集表"
-            sourceLocation="原设备的收集表工作区"
-            destinationLocation="新设备的收集表管理页"
-            hint="管理凭证丢失不影响已分享的填写链接；填写者仍可继续提交。"
-          />
-        </aside>
-      </main>
+
+        <section className="lobby-card collect-create-card">
+          <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
+        </section>
+      </div>
 
       <SiteFooter />
     </div>
@@ -459,10 +471,7 @@ export function CollectPage() {
   const openForm = useCallback((raw: string): void => {
     const code = normalizeShortCode(raw)
     if (!code) return
-    const pathname = location.pathname.replace(/\/+$/, '') || '/'
-    const fromCreate = pathname === '/collect/new' || new URLSearchParams(location.search).get('new') === '1'
-    if (fromCreate) writeFormToUrl(code, 'replace', null)
-    else writeFormToUrl(code, 'push', { collectBackTo: 'list' })
+    writeFormToUrl(code)
     setActiveCode(code)
     setOwnerToken(null)
     setOwnerForm(null)
@@ -473,32 +482,13 @@ export function CollectPage() {
   }, [])
 
   const backToList = useCallback((): void => {
-    if (window.history.state && (window.history.state as { collectBackTo?: string }).collectBackTo === 'list') {
-      window.history.back()
-      return
-    }
-    writeFormToUrl(null, 'replace', null)
+    writeFormToUrl(null)
     setActiveCode(null)
     setOwnerToken(null)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
     window.scrollTo(0, 0)
-  }, [])
-
-  // 浏览器前进/后退同步列表与表单视图，避免 replaceState 覆盖历史记录。
-  useEffect(() => {
-    const onPopState = (): void => {
-      const raw = new URLSearchParams(location.search).get('form')
-      const next = raw ? normalizeShortCode(raw) : null
-      setActiveCode(next)
-      setOwnerToken(null)
-      setOwnerForm(null)
-      setPublicForm(null)
-      setLoadError(null)
-    }
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
   }, [])
 
   const retryLoad = useCallback((): void => {
@@ -520,9 +510,7 @@ export function CollectPage() {
   if (activeCode && loadError) {
     return (
       <div className="collect-page collect-state-page">
-        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
-          <AppIcon kind="collect" size={54} />
           <h1>无法打开收集表</h1>
           <p className="field-error" role="alert">{loadError.text}</p>
           <p className="collect-muted">收集表短码：{activeCode}</p>
@@ -543,6 +531,13 @@ export function CollectPage() {
   if (ownerForm && ownerToken) {
     return (
       <div className="collect-page collect-page-workspace">
+        <OwnerTransferGenerator
+          kind="collect"
+          id={ownerForm.id}
+          ownerToken={ownerToken}
+          compact
+          buttonLabel="生成转移码"
+        />
         <CollectWorkspace
           key={ownerForm.id}
           form={ownerForm}
@@ -553,13 +548,6 @@ export function CollectPage() {
           mode="ws"
           ownerToken={ownerToken}
           onExit={backToList}
-        />
-        <OwnerTransferGenerator
-          kind="collect"
-          id={ownerForm.id}
-          ownerToken={ownerToken}
-          compact
-          buttonLabel="生成转移码"
         />
       </div>
     )
@@ -579,9 +567,7 @@ export function CollectPage() {
   if (activeCode) {
     return (
       <div className="collect-page collect-state-page">
-        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
-          <AppIcon kind="collect" size={54} />
           <h1>收集表</h1>
           <p className="collect-muted" role="status">正在加载收集表 {activeCode}…</p>
         </section>

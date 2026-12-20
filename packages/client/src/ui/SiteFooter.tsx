@@ -1,5 +1,4 @@
 import { BrandMark } from './BrandMark.tsx'
-import { withBackendQuery } from './navigation.ts'
 
 export const REPO_URL = 'https://github.com/luuton/coLANwrite'
 const LICENSE_URL = REPO_URL + '/blob/master/LICENSE'
@@ -14,9 +13,9 @@ export function SiteFooter() {
           GitHub 开源
         </a>
         <span className="footer-sep" aria-hidden="true">·</span>
-        <a href={withBackendQuery('/guide')}>使用指南</a>
+        <a href="/guide">使用指南</a>
         <span className="footer-sep" aria-hidden="true">·</span>
-        <a href={withBackendQuery('/status')}>连接诊断</a>
+        <a href="/status">连接诊断</a>
         <span className="footer-sep" aria-hidden="true">·</span>
         <a href={LICENSE_URL} target="_blank" rel="noreferrer noopener">MIT 许可证</a>
       </nav>

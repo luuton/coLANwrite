@@ -3,7 +3,6 @@ import { renderSVG } from 'uqr'
 import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { invitationUrl, isShareableAddress, needsLanAddress } from './invitation.ts'
 import { clientLog } from '../log.ts'
-import { copyText } from './clipboard.ts'
 
 interface InvitationProps {
   room: string
@@ -21,21 +20,17 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
   const [hosts, setHosts] = useState<Array<{ address: string; name: string }>>([])
   const [missing, setMissing] = useState<string[]>([])
   const [address, setAddress] = useState('')
-  const [loading, setLoading] = useState(needAddress)
+  const [loading, setLoading] = useState(localPage)
   const [feedback, setFeedback] = useState('')
   const [observeOnly, setObserveOnly] = useState(readOnly)
   const link = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (!needAddress) return
+    if (!localPage) return
     let disposed = false
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 2500)
-    let addressUrl = '/api/lan-addresses'
-    try {
-      addressUrl = new URL('/api/lan-addresses', backend).toString()
-    } catch { /* 非法后端地址时保持同源路径，后续由 resolveBackend 报错 */ }
-    fetch(addressUrl, { signal: controller.signal, cache: 'no-store' })
+    fetch('/api/lan-addresses', { signal: controller.signal, cache: 'no-store' })
       .then(async res => {
         if (!res.ok) return
         const data = await res.json() as {
@@ -60,7 +55,7 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
       })
       .finally(() => { clearTimeout(timer); if (!disposed) setLoading(false) })
     return () => { disposed = true; controller.abort(); clearTimeout(timer) }
-  }, [needAddress, backend])
+  }, [localPage])
 
   const url = invitationUrl(location.href, backend, room, mode, address.trim(), requiresPassword, observeOnly, roomKind)
   const qr = useMemo(() => {
@@ -79,14 +74,14 @@ export function RoomInvitation({ room, mode, backend, requiresPassword, readOnly
 
   const copyLink = async (): Promise<void> => {
     if (!url) return
-    const ok = await copyText(url)
-    if (ok) {
+    try {
+      await navigator.clipboard.writeText(url)
       setFeedback('邀请链接已复制')
-      return
+    } catch (error) {
+      clientLog.debug('clipboard-write-failed', error instanceof Error ? error.message : String(error))
+      link.current?.select()
+      setFeedback('请手动复制选中的链接')
     }
-    link.current?.focus()
-    link.current?.select()
-    setFeedback('复制失败，已选中链接，请手动复制')
   }
 
   return (

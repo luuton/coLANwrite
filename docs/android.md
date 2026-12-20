@@ -5,7 +5,7 @@
 ## 产物
 
 ```text
-android/app/build/outputs/apk/debug/app-debug.apk   约 8 MB（以实际构建输出为准）
+android/app/build/outputs/apk/debug/app-debug.apk   约 7.8 MB
 ```
 
 - 包名：`io.github.luuton.colanwrite`
@@ -22,7 +22,7 @@ android/app/build/outputs/apk/debug/app-debug.apk   约 8 MB（以实际构建�
 - Gradle 9.8.2（wrapper）
 - Node.js 24+（Capacitor 9 CLI）
 
-环境变量（以下为示例本机路径，请按实际安装位置替换）：
+环境变量：
 
 ```powershell
 $env:JAVA_HOME="D:\android-toolchain\jdk-21.0.13.1+2"
@@ -78,19 +78,19 @@ npm run android:build
 - 原生环境跳过 PWA Service Worker 注册
 - Android 网络安全配置允许系统证书与用户安装的 CA
 - 不允许明文 HTTP，后端必须 HTTPS
-- 首次使用需要在 App 内「服务」面板的「服务地址」设置中填写后端地址（保存后自动重新加载）
+- 首次使用需要在 App 内「服务端」面板填写后端地址
 
 ## 已知限制
 
 - 未做代码签名；release 需要 keystore
-- 未做首次启动引导弹窗，目前依赖 App 内「服务」面板的「服务地址」设置
-- 邀请链接：App 内无法自动获取局域网地址，需手填可达地址或改用短码/网页端
+- 未做首次启动引导弹窗，目前依赖「服务端」面板
+- 邀请链接在 App 内仍以 `https://localhost` 生成，跨设备邀请请使用短码或网页端
 - P2P 在 WebView 中可能受 mDNS 混淆影响，跨设备优先服务器模式
-- 截至 2026-12-13，本轮未在真机/模拟器上做安装验证（当时本机无设备；后续如有真机验证再更新此说明）
+- 未在真机/模拟器上做本轮安装验证（本机无设备）
 
 ## 后续
 
 - 原生后端地址引导页
 - 前后台切换自动重连
-- 邀请流程减少手动填写可达地址，或与短码/网页端更好配合
+- 邀请链接改用后端/前端站点地址
 - release keystore 与签名流程

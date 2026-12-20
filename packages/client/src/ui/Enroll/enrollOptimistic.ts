@@ -10,7 +10,7 @@ import type {
  * HTTP 成功响应与 WS 快照按每门课 version 合并，WS 脱敏帧的 viewer=null 不覆盖本地身份信息。
  */
 
-export type PendingEnrollKind = 'enroll' | 'drop' | 'join' | 'cancel'
+export type PendingEnrollKind = 'enroll' | 'drop'
 
 export interface PendingEnrollAction {
   kind: PendingEnrollKind
@@ -27,7 +27,6 @@ function cloneViewer(viewer: EnrollViewer): EnrollViewer {
     ...viewer,
     ...(viewer.displayName ? { displayName: viewer.displayName } : {}),
     enrolled: viewer.enrolled.map((item) => ({ ...item })),
-    ...(viewer.waiting ? { waiting: viewer.waiting.map(item => ({ ...item })) } : {}),
   }
 }
 
@@ -55,7 +54,7 @@ export function applyPendingEnroll(
   courseId: string,
   action: PendingEnrollAction | null,
 ): EnrollPublicState {
-  if (!action || action.kind === 'join' || action.kind === 'cancel') return state
+  if (!action) return state
   if (state.system.phase !== 'open') return state
   const course = state.courses.find((item) => item.id === courseId)
   if (!course) return state
@@ -76,8 +75,7 @@ export function applyPendingEnroll(
     }
     return { ...replaceCourse(state, nextCourse), viewer: nextViewer }
   }
-  // 有候补时退课可能直接递补，不能先显示一个可抢的空位。
-  if (!enrolled || course.waitingCount) return state
+  if (!enrolled) return state
   const used = Math.max(0, course.used - 1)
   const nextCourse: EnrollPublicCourse = {
     ...course,
@@ -100,16 +98,6 @@ export function applyEnrollSuccess(
   if (!result.ok) return state
   const course = state.courses.find((item) => item.id === result.courseId)
   if (!course) return state
-  if (kind === 'join' || kind === 'cancel') {
-    const viewer = state.viewer
-    if (!viewer || viewer.studentId !== result.studentId || (result.version ?? 0) < course.version) return state
-    const waiting = (viewer.waiting ?? []).filter(item => item.courseId !== result.courseId)
-    if (kind === 'join') {
-      if (!result.position) return state
-      waiting.push({ courseId: result.courseId, position: result.position })
-    }
-    return { ...state, viewer: { ...viewer, waiting } }
-  }
   let next: EnrollPublicState = state
   let fallbackSeat = course.used
   if (result.version === undefined || result.version >= course.version) {
@@ -173,15 +161,12 @@ export function mergeEnrollState(
     }
   }
   const courseIds = new Set(courses.map((course) => course.id))
-  const rawViewer = incoming.version < current.version && current.viewer?.studentId === incoming.viewer?.studentId
-    ? current.viewer
-    : incoming.viewer ?? current.viewer
+  const rawViewer = incoming.viewer ?? current.viewer
   let viewer: EnrollViewer | null = rawViewer ? cloneViewer(rawViewer) : null
   if (viewer) {
     viewer = {
       ...viewer,
       enrolled: viewer.enrolled.filter((item) => courseIds.has(item.courseId)),
-      ...(viewer.waiting ? { waiting: viewer.waiting.filter(item => courseIds.has(item.courseId)) } : {}),
     }
   }
   return {

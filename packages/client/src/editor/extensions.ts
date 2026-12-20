@@ -59,7 +59,7 @@ export function createEditorExtensions(): Extensions {
     Color,
     // 只对块级文本节点生效；表格单元格里的段落同样适用
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
-    Placeholder.configure({ placeholder: '开始输入，或键入 / 插入标题、列表和表格…' }),
+    Placeholder.configure({ placeholder: '开始输入，或从工具栏选择格式…' }),
     Highlight.configure({ multicolor: true }),
     // 只允许外链：allowBase64 关掉，避免 <img src="data:..."> 被解析进文档
     Image.configure({ inline: false, allowBase64: false }),

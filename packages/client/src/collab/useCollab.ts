@@ -62,9 +62,6 @@ export interface UseCollabOptions {
  */
 export function useCollab(opts: UseCollabOptions): CollabSession {
   const { mode, room, userName, password, readOnly = false, enabled = true } = opts
-  // 显示名只是 awareness 身份信息，不能作为会话重建依赖。
-  const userNameRef = useRef(userName)
-  userNameRef.current = userName
 
   const [status, setStatus] = useState<CollabStatus>(EMPTY_STATUS)
   const [persistence, setPersistence] = useState<PersistencePhase>('idle')
@@ -147,20 +144,15 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       // 地址非法（例如参数里传了乱七八糟的值），不要静默连到一个错误地址
       log.warn('backend-invalid', location.origin)
       setPersistence('error')
-      doc.off('update', onUpdate)
-      window.clearTimeout(idbTimeout)
-      try { idb?.destroy() } catch { /* 初始化失败时可能已关闭 */ }
-      doc.destroy()
       return
     }
 
-    const initialName = userNameRef.current || '匿名'
-    const color = colorFromString(initialName)
+    const color = colorFromString(userName || '匿名')
     let provider: CollabProvider
     try {
       provider = createProvider(mode, doc, {
         room,
-        user: { name: initialName, color },
+        user: { name: userName || '匿名', color },
         serverUrl: `${resolved.wsOrigin}/collab`,
         signalingUrl: `${resolved.wsOrigin}/signaling?announceFirst=1`,
         password,
@@ -205,21 +197,7 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       doc.destroy()
       sessionRef.current = null
     }
-  }, [enabled, mode, room, password, readOnly])
-
-  // 改名只更新 awareness，不销毁 Y.Doc/provider/编辑器，也不清零历史与流量统计。
-  useEffect(() => {
-    const provider = sessionRef.current?.provider
-    if (!provider) return
-    const name = userName || '匿名'
-    const local = provider.awareness.getLocalState() as { user?: Record<string, unknown> } | null
-    provider.awareness.setLocalStateField('user', {
-      ...(local?.user ?? {}),
-      name,
-      color: colorFromString(name),
-      readOnly: provider.access === 'readonly',
-    })
-  }, [userName])
+  }, [enabled, mode, room, userName, password, readOnly])
 
   const reconnect = useCallback(() => {
     sessionRef.current?.provider.reconnect()

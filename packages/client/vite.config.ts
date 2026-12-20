@@ -23,8 +23,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      // 提示式更新：新版本等待用户确认后再刷新，避免编辑房间时被自动重载打断
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       // 让 SW 在开发时也能启用，方便验证离线行为
       devOptions: { enabled: false },
       includeAssets: ['icons/icon.svg'],
@@ -33,8 +32,8 @@ export default defineConfig({
         name: 'coLANwrite 局域网协作文档',
         short_name: 'coLANwrite',
         description: '局域网内实时协作，不依赖公网，数据留在自己的设备上',
-        theme_color: '#6256e9',
-        background_color: '#f6f7fc',
+        theme_color: '#2563eb',
+        background_color: '#f8fafc',
         display: 'standalone',
         start_url: '/',
         scope: '/',

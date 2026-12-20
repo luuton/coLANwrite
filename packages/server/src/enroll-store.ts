@@ -18,7 +18,6 @@ import {
   ENROLL_NONCE_TTL_MS,
   MAX_COURSES,
   MAX_COURSE_CAPACITY,
-  MAX_COURSE_WAITLIST,
   MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_NONCES,
   MAX_ENROLL_SYSTEMS,
@@ -52,12 +51,11 @@ export interface CourseRecord {
   title: string
   capacity: number
   roster: string[]
-  waitlist: string[]
   version: number
   updatedAt: number
 }
 
-export type NonceKind = 'enroll' | 'drop' | 'waitlist' | 'cancelWaitlist'
+export type NonceKind = 'enroll' | 'drop'
 
 export interface NonceEntry {
   systemId: string
@@ -220,7 +218,7 @@ export function serializeSystem(system: SystemRecord): Record<string, unknown> {
     studentIdPattern: system.studentIdPattern,
     studentIdHint: system.studentIdHint,
     allowedStudentIds: [...system.allowedStudentIds],
-    courses: system.courses.map(cloneCourse),
+    courses: system.courses.map((course) => ({ ...course, roster: [...course.roster] })),
     instanceId: system.instanceId,
   }
 }
@@ -233,7 +231,6 @@ export function serializeNonce(entry: NonceEntry): Record<string, unknown> {
   }
   if (entry.result.reason !== undefined) result.reason = entry.result.reason
   if (entry.result.seat !== undefined) result.seat = entry.result.seat
-  if (entry.result.position !== undefined) result.position = entry.result.position
   if (entry.result.version !== undefined) result.version = entry.result.version
   if (entry.result.used !== undefined) result.used = entry.result.used
   if (entry.result.capacity !== undefined) result.capacity = entry.result.capacity
@@ -248,7 +245,7 @@ export function serializeNonce(entry: NonceEntry): Record<string, unknown> {
 }
 
 export function cloneCourse(course: CourseRecord): CourseRecord {
-  return { ...course, roster: [...course.roster], waitlist: [...course.waitlist] }
+  return { ...course, roster: [...course.roster] }
 }
 
 export function cloneSystemRecord(system: SystemRecord): SystemRecord {
@@ -269,7 +266,6 @@ export function cloneStoredFile(file: StoredFile): StoredFile {
 const FAILURE_REASONS = new Set<EnrollFailureReason>([
   'FULL', 'DUPLICATE', 'NOT_ENROLLED', 'COURSE_NOT_FOUND', 'INVALID', 'NONCE_REUSED', 'SYSTEM_NOT_FOUND',
   'NOT_STARTED', 'CLOSED',
-  'SEATS_AVAILABLE', 'ALREADY_WAITING', 'NOT_WAITING', 'WAITLIST_FULL', 'NOT_ELIGIBLE',
 ])
 
 function parseResponse(value: unknown): EnrollResponse | null {
@@ -287,10 +283,6 @@ function parseResponse(value: unknown): EnrollResponse | null {
   if (value.seat !== undefined) {
     if (value.seat !== null && !isInt(value.seat, 1, MAX_COURSE_CAPACITY)) return null
     result.seat = value.seat
-  }
-  if (value.position !== undefined) {
-    if (value.position !== null && !isInt(value.position, 1, MAX_COURSE_WAITLIST)) return null
-    result.position = value.position
   }
   if (value.version !== undefined) {
     if (!isInt(value.version, 0, Number.MAX_SAFE_INTEGER)) return null
@@ -326,26 +318,11 @@ function parseCourse(value: unknown): CourseRecord {
     seen.add(raw)
     roster.push(raw)
   }
-  // 旧快照和旧 WAL 不含候补字段。共用 seen，防止同一学生同时占座和候补。
-  const waitlist: string[] = []
-  if (value.waitlist !== undefined) {
-    if (!Array.isArray(value.waitlist) || value.waitlist.length > MAX_COURSE_WAITLIST) {
-      throw new Error('课程候补队列格式不正确')
-    }
-    for (const raw of value.waitlist) {
-      if (typeof raw !== 'string' || normalizeStudentIdCandidate(raw) !== raw || seen.has(raw)) {
-        throw new Error('课程候补名单格式不正确')
-      }
-      seen.add(raw)
-      waitlist.push(raw)
-    }
-  }
   return {
     id: value.id,
     title: value.title,
     capacity: value.capacity,
     roster,
-    waitlist,
     version: value.version,
     updatedAt: value.updatedAt,
   }
@@ -363,7 +340,7 @@ export function parseSeedCourses(raw: unknown, now: number): CourseRecord[] {
     if (!title) throw new Error('初始课程标题不合法')
     if (seen.has(item.id)) throw new Error('初始课程 ID 重复')
     seen.add(item.id)
-    courses.push({ id: item.id, title, capacity: item.capacity, roster: [], waitlist: [], version: 0, updatedAt: now })
+    courses.push({ id: item.id, title, capacity: item.capacity, roster: [], version: 0, updatedAt: now })
   }
   return courses
 }
@@ -376,8 +353,7 @@ function parseNonceValue(
 ): NonceEntry | null {
   if (!isValidNonce(nonce) || !isRecord(value)) return null
   if (requireSystemId && value.systemId !== systemId) return null
-  if (value.op !== 'enroll' && value.op !== 'drop' &&
-      value.op !== 'waitlist' && value.op !== 'cancelWaitlist') return null
+  if (value.op !== 'enroll' && value.op !== 'drop') return null
   if (!isValidCourseId(value.courseId) || typeof value.studentId !== 'string') return null
   if (normalizeStudentIdCandidate(value.studentId) !== value.studentId) return null
   const result = parseResponse(value.result)
@@ -489,10 +465,6 @@ export function parseStoredSystem(value: unknown): SystemRecord {
     throw new Error('选课系统实例标识格式不正确')
   }
   const courses = value.courses.map(parseCourse)
-  if (phase !== 'closed' && courses.some(course => course.waitlist.length &&
-    (phase !== 'open' || course.roster.length < course.capacity))) {
-    throw new Error('未开始或仍有余量的课程不能包含候补')
-  }
   if (new Set(courses.map((course) => course.id)).size !== courses.length) throw new Error('课程 ID 重复')
   return {
     id: value.id,

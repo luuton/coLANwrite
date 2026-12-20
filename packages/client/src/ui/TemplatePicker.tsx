@@ -1,7 +1,5 @@
-import { useRef, useState } from 'react'
-import { validatePassword } from '@colanwrite/shared'
+import { useState } from 'react'
 import { TEMPLATES, type TemplateId } from './templates.ts'
-import { AppIcon, Icon } from './LobbyIcons.tsx'
 
 /** 新建房间的选项：文档模板或局域网应用 */
 export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll' | 'tool:sheet'
@@ -14,17 +12,16 @@ export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
 
 interface TemplatePickerProps {
   initial: NewRoomChoice
-  password: string
-  /** 收集表/选课系统依赖服务端，P2P 模式下禁用 */
-  allowServerApps?: boolean
+  onChange: (id: NewRoomChoice) => void
   onCancel: () => void
-  onConfirm: (choice: NewRoomChoice, password: string) => void
+  onConfirm: () => void
 }
 
 interface AppToolOption {
   id: 'tool:collect' | 'tool:enroll' | 'tool:sheet'
   name: string
   summary: string
+  sections: string
 }
 
 const APP_TOOLS: readonly AppToolOption[] = [
@@ -32,16 +29,19 @@ const APP_TOOLS: readonly AppToolOption[] = [
     id: 'tool:collect',
     name: '收集表',
     summary: '默认仅创建者可见全部内容与汇总；填写者只提交表单。',
+    sections: '私密填写 · 实时查看 · 一键导出',
   },
   {
     id: 'tool:enroll',
     name: '选课系统',
     summary: '创建者使用独立管理后台，学生端只显示名额与本人结果。',
+    sections: '独立后台 · 身份验证 · 定时开始 · 导出 Excel',
   },
   {
     id: 'tool:sheet',
     name: '电子表格',
     summary: '新建可多人协作的电子表格，支持导入与导出 Excel。',
+    sections: '多人协作 · 导入 Excel · 导出 Excel',
   },
 ]
 
@@ -49,21 +49,11 @@ const APP_TOOLS: readonly AppToolOption[] = [
  * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
  * 默认停在「空白」，与旧行为一致。
  */
-export function TemplatePicker({ initial, password, allowServerApps = true, onCancel, onConfirm }: TemplatePickerProps) {
+export function TemplatePicker({ initial, onChange, onCancel, onConfirm }: TemplatePickerProps) {
   const [selected, setSelected] = useState<NewRoomChoice>(initial)
-  const [secret, setSecret] = useState(password)
-  const [error, setError] = useState<string | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const supportsPassword = isTemplateChoice(selected) || selected === 'tool:sheet'
-  const confirm = (): void => {
-    const value = supportsPassword ? secret.trim() : ''
-    const message = value && validatePassword(value)
-    if (message) {
-      setError(message)
-      inputRef.current?.focus()
-      return
-    }
-    onConfirm(selected, value)
+  const choose = (choice: NewRoomChoice): void => {
+    setSelected(choice)
+    onChange(choice)
   }
   const confirmLabel = selected === 'tool:collect'
     ? '下一步：配置收集表'
@@ -82,8 +72,6 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
 
   return (
     <div className="template-picker">
-      <button type="button" className="picker-close" aria-label="关闭模板选择" onClick={onCancel}><Icon name="close" /></button>
-      <span className="template-tool-heading">文档模板</span>
       <div className="template-grid" role="radiogroup" aria-label="文档模板">
         {TEMPLATES.map((template) => (
           <button
@@ -92,52 +80,39 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
             role="radio"
             aria-checked={selected === template.id}
             className={selected === template.id ? 'template-card is-selected' : 'template-card'}
-            onClick={() => setSelected(template.id)}
+            onClick={() => choose(template.id)}
           >
-            <span className="template-name"><Icon name={template.id === 'blank' ? 'add' : template.id === 'minutes' ? 'guide' : template.id === 'todo' ? 'collect' : 'pulse'} />{template.name}</span>
+            <span className="template-name">{template.name}</span>
             <span className="template-summary">{template.summary}</span>
+            <span className="template-sections">
+              {template.sections.length > 0 ? template.sections.join(' · ') : '不写入任何内容'}
+            </span>
           </button>
         ))}
       </div>
       <div className="template-tool-section">
         <span className="template-tool-heading">局域网应用</span>
         <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
-          {APP_TOOLS.map((tool) => {
-            const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
-            const disabled = requiresServer && !allowServerApps
-            return (
-              <button
-                key={tool.id}
-                type="button"
-                role="radio"
-                aria-checked={selected === tool.id}
-                aria-disabled={disabled || undefined}
-                disabled={disabled}
-                title={disabled ? '仅服务器模式可用，请先在工作台切换到服务器模式' : undefined}
-                className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
-                onClick={() => setSelected(tool.id)}
-              >
-                <span className="template-name"><AppIcon kind={tool.id === 'tool:collect' ? 'collect' : tool.id === 'tool:enroll' ? 'enroll' : 'sheet'} size={28} />{tool.name}{disabled ? '（仅服务器模式）' : ''}</span>
-                <span className="template-summary">{tool.summary}</span>
-              </button>
-            )
-          })}
+          {APP_TOOLS.map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              role="radio"
+              aria-checked={selected === tool.id}
+              className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
+              onClick={() => choose(tool.id)}
+            >
+              <span className="template-name">{tool.name}</span>
+              <span className="template-summary">{tool.summary}</span>
+              <span className="template-sections">{tool.sections}</span>
+            </button>
+          ))}
         </div>
       </div>
       <p className="dialog-desc">{description}</p>
-      {supportsPassword && (
-        <label className="create-secret">
-          <Icon name="lock" size={16} />新房间口令
-          <input type="password" ref={inputRef} className="dialog-input" value={secret} autoComplete="new-password"
-            aria-invalid={!!error} aria-describedby={error ? 'new-room-password-error' : undefined}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) confirm() }}
-            onChange={event => { setSecret(event.target.value); setError(null) }} placeholder="至少 8 个字符，留空则公开" />
-        </label>
-      )}
-      {supportsPassword && error && <p className="field-error" id="new-room-password-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={onCancel}>取消</button>
-        <button type="button" className="btn-primary" onClick={confirm}>{confirmLabel}</button>
+        <button type="button" className="btn-primary" onClick={onConfirm}>{confirmLabel}</button>
       </div>
     </div>
   )

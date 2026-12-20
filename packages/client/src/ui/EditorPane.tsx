@@ -1,10 +1,7 @@
-import { Icon } from './LobbyIcons.tsx'
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
-import { CommentPanel } from '../editor/CommentPanel.tsx'
-import type { Doc } from 'yjs'
 import { FindBar } from './FindBar.tsx'
 import { SlashMenu } from './SlashMenu.tsx'
 import { IMAGE_BLOCKED_EVENT, type ImageBlockedDetail } from '../editor/image.ts'
@@ -12,8 +9,6 @@ import { loadPageTheme, pageThemeValue, savePageTheme, type PageThemeId } from '
 
 interface EditorPaneProps {
   editor: Editor | null
-  doc: Doc | null
-  author: string
   editable: boolean
   loading: boolean
   /** 正在跟随的协作者名称；null/未传表示未开启跟随视角 */
@@ -25,7 +20,7 @@ interface CharacterCounter {
   characters: () => number
 }
 
-export function EditorPane({ editor, doc, author, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
+export function EditorPane({ editor, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
   // 字数由 CharacterCount 扩展在每次事务后重新计算，这里只读它的结果。
   // storage 的类型没有并入 TipTap 的声明，只能按结构断言。
   const characters = useEditorState({
@@ -107,12 +102,8 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
           disabled={!editor}
           onClick={() => setFindOpen(true)}
         >
-          <Icon name="search" size={15} /> 查找
+          查找
         </button>
-        {editor && doc && (
-          <CommentPanel editor={editor} doc={doc} author={author}
-            editable={editable && !loading} onLocate={onStopFollow} />
-        )}
         {notice
           ? <span className="editor-notice" role="status">{notice}</span>
           : <span className="editor-count" aria-live="polite">{characters} 字</span>}

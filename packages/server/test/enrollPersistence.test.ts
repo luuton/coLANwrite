@@ -121,9 +121,6 @@ test('WAL 增量重放：重启恢复课程/名单/规则/幂等、创建者轮�
   const s2b = new EnrollService({ file, now: () => now, persistence: NO_TIMERS })
   assert.equal(s2b.hasSystem(sysB.id), false, '删除操作可从 WAL 重放')
   assert.deepEqual(s2b.adminSnapshot(sysA.id)!.courses[0]!.roster, ['S002'])
-  // 恢复后的名单也要拦截持有旧身份的新选课，只有创建者扩充允许名单后才能加入。
-  assert.equal((await s2b.enroll(sysA.id, { courseId: 'c1', studentId: 'S003', nonce: nonce() })).reason, 'NOT_ELIGIBLE')
-  await s2b.setStudentIdRule(sysA.id, { allowedStudentIds: ['S001', 'S002', 'S003'] })
   const n3 = nonce()
   assert.equal((await s2b.enroll(sysA.id, { courseId: 'c1', studentId: 'S003', nonce: n3 })).ok, true)
 
@@ -137,8 +134,8 @@ test('WAL 增量重放：重启恢复课程/名单/规则/幂等、创建者轮�
   assertSnapshotChecksum(finalSnapshot)
   assert.deepEqual(finalSnapshot.systems.map((item) => item.id), [sysA.id])
   assert.deepEqual(finalSnapshot.systems[0]!.courses[0].roster, ['S002', 'S003'])
-  // A 的 n1/n2/dropNonce/nFail/名单拒绝/n3 共 6 条；被删除系统 B 的 nonce 必须随删除重放清除
-  assert.equal(finalSnapshot.nonces.length, 6)
+  // A 的 n1/n2/dropNonce/nFail/n3 共 5 条；被删除系统 B 的 nonce 必须随删除重放清除
+  assert.equal(finalSnapshot.nonces.length, 5)
 })
 
 test('校验和损坏/损坏日志拒绝启动且保持原文件不变', async (t) => {
@@ -490,67 +487,6 @@ test('压实失败保留可恢复 WAL；WAL 追加失败回滚内存且恢复后
     assert.deepEqual(snapshot.systems[0]!.courses[0].roster, ['S001'])
     assert.equal(snapshot.nonces.length, 1)
   }
-})
-
-test('候补队列从旧快照升级，WAL 重放保留排名、递补与幂等，写入失败整笔回滚', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'colanwrite-enroll-waitlist-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const file = join(dir, 'enroll.json')
-  const wal = enrollWalPathFor(file)
-  const options = { file, persistence: NO_TIMERS }
-  const initial = new EnrollService(options)
-  const { id } = initial.createSystem({ title: '课程', courses: [{ id: 'c1', title: '课', capacity: 1 }] }, OWNER_HASH)
-  await initial.startSystem(id)
-  initial.close()
-  const legacy = readSnapshot(file)
-  delete legacy.systems[0]!.courses[0].waitlist
-  delete legacy.checksum
-  writeFileSync(file, JSON.stringify(legacy))
-  const first = new EnrollService(options)
-  assert.deepEqual(first.adminSnapshot(id)!.courses[0]!.waitlist, [])
-  const input = (studentId: string) => ({ studentId, courseId: 'c1', nonce: nonce() })
-  await first.enroll(id, input('A'))
-  const b = input('B')
-  await first.joinWaitlist(id, b)
-  await first.joinWaitlist(id, input('C'))
-  // 用未压实的文件构造崩溃后的副本，再关闭原服务，避免同时写同一目录。
-  const rawSnapshot = readFileSync(file)
-  const rawWal = readFileSync(wal)
-  first.close()
-  writeFileSync(file, rawSnapshot)
-  writeFileSync(wal, rawWal)
-  const second = new EnrollService(options)
-  const before = second.adminSnapshot(id)!
-  assert.deepEqual(before.courses[0]!.waitlist, ['B', 'C'])
-  const replay = await second.joinWaitlist(id, b)
-  assert.equal(replay.idempotent, true)
-  assert.equal(replay.position, 1)
-  const events: string[] = []
-  second.subscribe(sid => events.push(sid))
-  const drop = input('A')
-  renameSync(wal, wal + '.backup')
-  mkdirSync(wal)
-  await assert.rejects(second.drop(id, drop), EnrollPersistenceError)
-  await assert.rejects(second.updateCourse(id, 'c1', { capacity: 3 }), EnrollPersistenceError)
-  assert.deepEqual(second.adminSnapshot(id), before)
-  assert.deepEqual(events, [])
-  rmSync(wal, { recursive: true })
-  renameSync(wal + '.backup', wal)
-  const retry = await second.drop(id, drop)
-  assert.equal(retry.ok, true)
-  assert.equal(retry.idempotent, undefined)
-  assert.deepEqual(events, [id])
-  second.close()
-  const final = new EnrollService(options)
-  assert.deepEqual(final.adminSnapshot(id)!.courses[0]!.roster, ['B'])
-  assert.deepEqual(final.adminSnapshot(id)!.courses[0]!.waitlist, ['C'])
-  assert.equal((await final.drop(id, drop)).idempotent, true)
-  final.close()
-  const damaged = readSnapshot(file)
-  delete damaged.checksum
-  damaged.systems[0]!.courses[0].waitlist.push('B')
-  writeFileSync(file, JSON.stringify(damaged))
-  assert.throws(() => new EnrollService(options), EnrollPersistenceError, '拒绝同一学生既占座又候补的损坏文件')
 })
 
 test('定时结束：快照与 WAL 持久化 closeAt，自动关闭可重放；旧数据缺少 closeAt 仍校验通过并视为 null', async (t) => {

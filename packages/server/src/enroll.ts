@@ -3,7 +3,7 @@ import { isValidOwnerToken } from '@colanwrite/shared/roomOwner'
 import { hashPassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import {
   DEFAULT_STUDENT_ID_PATTERN, ENROLL_NONCE_TTL_MS,
-  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_COURSE_WAITLIST, MAX_ENROLL_ALLOWLIST,
+  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_NONCES, MAX_ENROLL_SYSTEMS, MAX_ENROLL_TITLE_LENGTH, MAX_STUDENT_ID_HINT_LENGTH,
   isValidCapacity, isValidCourseId, isValidEnrollCloseAt, isValidEnrollStartAt, isValidNonce,
   normalizeEnrollDisplayName, normalizeEnrollTitle, normalizeStudentIdCandidate,
@@ -160,7 +160,6 @@ function adminCourse(course: CourseRecord): EnrollCourseState {
     remaining: course.capacity - course.roster.length,
     version: course.version,
     roster: [...course.roster],
-    waitlist: [...course.waitlist],
     updatedAt: course.updatedAt,
   }
 }
@@ -231,31 +230,6 @@ function parseAllowlistUpdate(raw: unknown): AllowlistUpdate {
 
 function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((item, index) => item === b[index])
-}
-
-/** 资格可以在发放身份令牌之后改变，选课、加入候补和递补都按当前规则裁决。 */
-function eligibilityFailure(system: SystemRecord, studentId: string): EnrollFailureReason | null {
-  if (!testStudentIdPattern(system.studentIdPattern, studentId)) return 'INVALID'
-  if (system.allowedStudentIds.length && !system.allowedStudentIds.includes(studentId)) return 'NOT_ELIGIBLE'
-  return null
-}
-
-/** 只在引起空位的那次事务内调用，名额和递补共用一次版本递增、持久化与广播。 */
-function promoteWaiting(system: SystemRecord, course: CourseRecord): void {
-  if (system.phase !== 'open') return
-  let consumed = 0
-  while (course.roster.length < course.capacity && consumed < course.waitlist.length) {
-    const next = course.waitlist[consumed++]!
-    if (!eligibilityFailure(system, next)) course.roster.push(next)
-  }
-  if (consumed) course.waitlist.splice(0, consumed)
-}
-
-function markCourseChanged(system: SystemRecord, course: CourseRecord, now: number): void {
-  course.version += 1
-  course.updatedAt = now
-  system.stateVersion += 1
-  system.updatedAt = now
 }
 
 /**
@@ -737,19 +711,6 @@ export class EnrollService {
       system.allowedStudentIds = [...allowed]
       system.stateVersion += 1
       system.updatedAt = this.now()
-      // 已选者仍能退课。移除失去资格的候补，避免恢复资格后仍占用旧排名。
-      if (system.phase === 'open') {
-        const allowedSet = new Set(allowed)
-        // pattern 已经 validateStudentIdPattern 校验过，队列中的学号均已规范化。
-        const rule = new RegExp(`^(?:${pattern})$`)
-        for (const course of system.courses) {
-          const eligible = course.waitlist.filter(id => (!allowedSet.size || allowedSet.has(id)) && rule.test(id))
-          if (eligible.length === course.waitlist.length) continue
-          course.waitlist = eligible
-          course.version += 1
-          course.updatedAt = system.updatedAt
-        }
-      }
       return { value: publicSystem(system), persist: true, broadcast: true }
     })
   }
@@ -927,7 +888,6 @@ export class EnrollService {
       capacity: course.capacity,
       used: course.roster.length,
       remaining: course.capacity - course.roster.length,
-      waitingCount: course.waitlist.length,
       version: course.version,
       updatedAt: course.updatedAt,
     }))
@@ -940,10 +900,6 @@ export class EnrollService {
           enrolled: record.courses.flatMap((course) => {
             const index = course.roster.indexOf(activeViewer.studentId)
             return index >= 0 ? [{ courseId: course.id, seat: index + 1 }] : []
-          }),
-          waiting: record.courses.flatMap((course) => {
-            const index = course.waitlist.indexOf(activeViewer.studentId)
-            return index >= 0 ? [{ courseId: course.id, position: index + 1 }] : []
           }),
         }
       : null
@@ -989,7 +945,6 @@ export class EnrollService {
         title,
         capacity: input.capacity as number,
         roster: [],
-        waitlist: [],
         version: 0,
         updatedAt: now,
       }
@@ -1031,8 +986,10 @@ export class EnrollService {
       const now = this.now()
       if (nextTitle !== undefined) course.title = nextTitle
       if (nextCapacity !== undefined) course.capacity = nextCapacity
-      promoteWaiting(system, course)
-      markCourseChanged(system, course, now)
+      course.version += 1
+      course.updatedAt = now
+      system.stateVersion += 1
+      system.updatedAt = now
       return { value: adminCourse(course), persist: true, broadcast: true }
     })
   }
@@ -1052,23 +1009,6 @@ export class EnrollService {
     })
   }
 
-  /** 创建者按学号移除候补，不使用随并发退课变化的行号，也绝不删除已入选的学生。 */
-  async removeWaitlistedStudent(systemIdRaw: string, input: unknown): Promise<void> {
-    if (!isRecord(input) || !isValidCourseId(input.courseId)) throw new EnrollValidationError('课程 ID 不合法')
-    const studentId = normalizeStudentIdCandidate(input.studentId)
-    if (!studentId) throw new EnrollValidationError('学号格式不正确')
-    await this.mutateSystem<void>(systemIdRaw, system => {
-      if (system.phase !== 'open') throw new EnrollConflictError('仅进行中的选课可以移除候补')
-      const course = system.courses.find(item => item.id === input.courseId)
-      if (!course) throw new EnrollNotFoundError('课程不存在')
-      const index = course.waitlist.indexOf(studentId)
-      if (index === -1) throw new EnrollConflictError('该学生已不在候补队列中，请刷新后重试')
-      course.waitlist.splice(index, 1)
-      markCourseChanged(system, course, this.now())
-      return { value: undefined, persist: true, broadcast: true }
-    })
-  }
-
   private courseFailure(
     system: SystemRecord,
     courseId: string,
@@ -1078,14 +1018,12 @@ export class EnrollService {
     const course = system.courses.find((item) => item.id === courseId)
     if (!course) return { ok: false, reason, courseId, studentId }
     const rosterIndex = course.roster.indexOf(studentId)
-    const waitIndex = course.waitlist.indexOf(studentId)
     return {
       ok: false,
       reason,
       courseId,
       studentId,
       ...(rosterIndex >= 0 ? { seat: rosterIndex + 1 } : {}),
-      ...(waitIndex >= 0 ? { position: waitIndex + 1 } : {}),
       version: course.version,
       used: course.roster.length,
       capacity: course.capacity,
@@ -1135,6 +1073,10 @@ export class EnrollService {
         }
         return { value: { ...cached.result, idempotent: true }, persist: false, broadcast: false }
       }
+      // 新选课按创建者配置的学生标识规则校验；退课不重复校验，规则变更后已选学生仍可退课
+      if (op === 'enroll' && !testStudentIdPattern(system.studentIdPattern, request.studentId)) {
+        return { value: invalidEnrollResponse(request), persist: false, broadcast: false }
+      }
       const course = system.courses.find((item) => item.id === request.courseId)
       const failure = (reason: EnrollFailureReason): MutationOutcome<EnrollResponse> => {
         const result = this.courseFailure(system, request.courseId, request.studentId, reason)
@@ -1146,40 +1088,42 @@ export class EnrollService {
       if (system.phase === 'pending') return failure('NOT_STARTED')
       if (system.phase === 'closed') return failure('CLOSED')
       if (!course) return failure('COURSE_NOT_FOUND')
-      const { studentId } = request
-      if (op === 'enroll' || op === 'waitlist') {
-        const denied = eligibilityFailure(system, studentId)
-        if (denied) return failure(denied)
-        if (course.roster.includes(studentId)) return failure('DUPLICATE')
-        if (course.waitlist.includes(studentId)) return failure('ALREADY_WAITING')
-        if (op === 'enroll') {
-          if (course.roster.length >= course.capacity) return failure('FULL')
-          course.roster.push(studentId)
-        } else {
-          if (course.roster.length < course.capacity) return failure('SEATS_AVAILABLE')
-          if (course.waitlist.length >= MAX_COURSE_WAITLIST) return failure('WAITLIST_FULL')
-          course.waitlist.push(studentId)
+      if (op === 'enroll') {
+        if (course.roster.includes(request.studentId)) return failure('DUPLICATE')
+        if (course.roster.length >= course.capacity) return failure('FULL')
+        const now = this.now()
+        course.roster.push(request.studentId)
+        course.version += 1
+        course.updatedAt = now
+        system.stateVersion += 1
+        system.updatedAt = now
+        const result: EnrollResponse = {
+          ok: true,
+          courseId: course.id,
+          studentId: request.studentId,
+          seat: course.roster.length,
+          version: course.version,
+          used: course.roster.length,
+          capacity: course.capacity,
         }
-      } else if (op === 'drop') {
-        // 新规则不能阻止旧学生退课。整个递补过程与退课在同一系统队列内完成。
-        const index = course.roster.indexOf(studentId)
-        if (index < 0) return failure('NOT_ENROLLED')
-        course.roster.splice(index, 1)
-        promoteWaiting(system, course)
-      } else {
-        const index = course.waitlist.indexOf(studentId)
-        if (index < 0) return failure('NOT_WAITING')
-        course.waitlist.splice(index, 1)
+        this.rememberNonce(key, systemId, {
+          systemId, op, courseId: course.id, studentId: request.studentId, result, ts: now,
+        })
+        return { value: result, persist: true, broadcast: true }
       }
+      const index = course.roster.indexOf(request.studentId)
+      if (index < 0) return failure('NOT_ENROLLED')
       const now = this.now()
-      markCourseChanged(system, course, now)
+      course.roster.splice(index, 1)
+      course.version += 1
+      course.updatedAt = now
+      system.stateVersion += 1
+      system.updatedAt = now
       const result: EnrollResponse = {
         ok: true,
         courseId: course.id,
-        studentId,
-        ...(op === 'enroll' || op === 'drop'
-          ? { seat: op === 'enroll' ? course.roster.length : null }
-          : { position: op === 'waitlist' ? course.waitlist.length : null }),
+        studentId: request.studentId,
+        seat: null,
         version: course.version,
         used: course.roster.length,
         capacity: course.capacity,
@@ -1191,30 +1135,22 @@ export class EnrollService {
     })
   }
 
-  private async submitAction(systemIdRaw: string, op: NonceKind, input: unknown): Promise<EnrollResponse> {
+  async enroll(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
     const parsed = parseEnrollRequest(input)
     if (typeof parsed === 'string') return invalidEnrollResponse(input)
-    const system = this.systemRecord(systemIdRaw)
-    if (!system) {
+    if (!this.systemRecord(systemIdRaw)) {
       return { ok: false, reason: 'SYSTEM_NOT_FOUND', courseId: parsed.courseId, studentId: parsed.studentId }
     }
-    return this.adjudicate(system.id, op, parsed)
+    return this.adjudicate(this.resolve(systemIdRaw)!, 'enroll', parsed)
   }
 
-  enroll(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
-    return this.submitAction(systemIdRaw, 'enroll', input)
-  }
-
-  drop(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
-    return this.submitAction(systemIdRaw, 'drop', input)
-  }
-
-  joinWaitlist(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
-    return this.submitAction(systemIdRaw, 'waitlist', input)
-  }
-
-  cancelWaitlist(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
-    return this.submitAction(systemIdRaw, 'cancelWaitlist', input)
+  async drop(systemIdRaw: string, input: unknown): Promise<EnrollResponse> {
+    const parsed = parseEnrollRequest(input)
+    if (typeof parsed === 'string') return invalidEnrollResponse(input)
+    if (!this.systemRecord(systemIdRaw)) {
+      return { ok: false, reason: 'SYSTEM_NOT_FOUND', courseId: parsed.courseId, studentId: parsed.studentId }
+    }
+    return this.adjudicate(this.resolve(systemIdRaw)!, 'drop', parsed)
   }
 }
 

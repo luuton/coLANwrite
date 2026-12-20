@@ -508,8 +508,8 @@ export function splitBatches(nodes: JSONContent[]): JSONContent[][] {
  * - 非空文档：**插入到当前光标/选区处**（有选区则替换选区，与粘贴一致）；
  * - 分批提交，同一事件循环内完成，Yjs 撤销会把它们合并成一步。
  */
-export function insertImportedNodes(editor: Editor, nodes: JSONContent[]): boolean {
-  if (editor.isDestroyed || !editor.isEditable || nodes.length === 0) return false
+export function insertImportedNodes(editor: Editor, nodes: JSONContent[]): void {
+  if (editor.isDestroyed || nodes.length === 0) return
 
   const batches = splitBatches(nodes)
   const buildFragment = (batch: JSONContent[]): Fragment =>
@@ -531,5 +531,4 @@ export function insertImportedNodes(editor: Editor, nodes: JSONContent[]): boole
   })
 
   editor.commands.focus()
-  return true
 }

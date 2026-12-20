@@ -3,7 +3,7 @@ import { makeNonce } from './protocol.ts'
 /**
  * 选课配额协议的纯数据定义（服务端与客户端共用）。
  *
- * 名额和候补由服务端按选课系统串行裁决，持久化成功后才广播；
+ * 名额是 B 类业务（配额型）：权威状态只在服务端内存里，经单课程串行队列裁决；
  * CRDT 文档不能承担名额计数。这里只放请求/响应结构与输入校验，不包含状态机。
  *
  * 多系统模型：每个选课系统有独立短码、创建者凭证（服务端只存摘要）与课程表。
@@ -14,11 +14,6 @@ export type EnrollFailureReason =
   | 'FULL'
   | 'DUPLICATE'
   | 'NOT_ENROLLED'
-  | 'SEATS_AVAILABLE'
-  | 'ALREADY_WAITING'
-  | 'NOT_WAITING'
-  | 'WAITLIST_FULL'
-  | 'NOT_ELIGIBLE'
   | 'COURSE_NOT_FOUND'
   | 'INVALID'
   | 'NONCE_REUSED'
@@ -44,8 +39,6 @@ export interface EnrollResponse {
   studentId: string
   /** 选课成功时是 1 起的座位序号；退课或失败时为空 */
   seat?: number | null
-  /** 加入候补时的顺序号（从 1 开始），取消后为 null。最新排名以 viewer 为准。 */
-  position?: number | null
   /** 该课程最近一次名额变更后的版本号；成功和业务失败都会带上当前值 */
   version?: number
   used?: number
@@ -67,8 +60,6 @@ export interface EnrollCourseState extends EnrollCourseSeed {
   version: number
   /** 按选课成功顺序排列的学号；仅在管理后台返回 */
   roster: string[]
-  /** 创建者管理接口专用，按进入候补队列的先后排序。 */
-  waitlist?: string[]
   updatedAt: number
 }
 
@@ -108,8 +99,6 @@ export interface EnrollPublicCourse {
   capacity: number
   used: number
   remaining: number
-  /** 仅公开人数。旧服务不返回此字段。 */
-  waitingCount?: number
   version: number
   updatedAt: number
 }
@@ -125,8 +114,6 @@ export interface EnrollViewer {
   displayName?: string
   provider: string
   enrolled: EnrollViewerEnrollment[]
-  /** 只有当前学生可见的个人排名。 */
-  waiting?: Array<{ courseId: string; position: number }>
 }
 
 export interface EnrollPublicIdentityInfo {
@@ -207,7 +194,7 @@ export type EnrollIdentifyResponse =
     error: string
   }
 
-/** 学生端选退课、加入或取消候补的 HTTP 请求体。学号由 identityToken 解析。 */
+/** 学生端选课/退课的 HTTP 请求体；学号由 identityToken 解析，不接受客户端自报 */
 export interface EnrollActionRequest {
   courseId: string
   identityToken: string
@@ -215,7 +202,6 @@ export interface EnrollActionRequest {
 }
 
 export const MAX_COURSE_CAPACITY = 1000
-export const MAX_COURSE_WAITLIST = 2000
 export const MAX_COURSES = 100
 export const MAX_ENROLL_SYSTEMS = 100
 export const MAX_ENROLL_TITLE_LENGTH = 80
@@ -586,11 +572,6 @@ export function enrollReasonText(reason: EnrollFailureReason | undefined): strin
     case 'FULL': return '名额已满'
     case 'DUPLICATE': return '该学生已选过这门课'
     case 'NOT_ENROLLED': return '该学生尚未选这门课'
-    case 'SEATS_AVAILABLE': return '课程还有空位，请直接选课'
-    case 'ALREADY_WAITING': return '已在这门课的候补队列中'
-    case 'NOT_WAITING': return '你已不在这门课的候补队列中，请查看最新选课结果'
-    case 'WAITLIST_FULL': return '候补队列已满'
-    case 'NOT_ELIGIBLE': return '当前身份不在允许名单中，请联系课程管理员'
     case 'COURSE_NOT_FOUND': return '课程不存在'
     case 'NONCE_REUSED': return '操作已失效，请重试'
     case 'SYSTEM_NOT_FOUND': return '选课系统不存在'

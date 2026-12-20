@@ -1,4 +1,3 @@
-import { Icon } from './LobbyIcons.tsx'
 import { useEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import type * as Y from 'yjs'
@@ -200,7 +199,7 @@ export function BackupPanel({ doc, editor, room, isReadOnly = false, replaying =
   return (
     <section className="backup-panel" aria-label="云备份">
       <header className="panel-header">
-        <h2><Icon name="cloud" size={17} /> 云备份</h2>
+        <h2>云备份</h2>
         <button
           type="button"
           className="btn-ghost"

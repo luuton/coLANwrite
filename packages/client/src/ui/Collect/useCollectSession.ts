@@ -9,15 +9,23 @@ import { makeNonce } from '@colanwrite/shared/protocol'
 import {
   COLLECT_ROW_AUTHOR, COLLECT_ROW_CREATED_AT, COLLECT_ROW_DELETED, COLLECT_ROW_ID,
   COLLECT_SINGLE_SHARD_LIMIT, collectShardCapacity, collectShardDocName,
-  type CollectForm,
+  sanitizeCollectCellValue, sortCollectRows,
+  type CollectColumn, type CollectForm,
 } from '@colanwrite/shared/collect'
 import { allocateNextShard, FormApiError, getFormShards } from '../../api/forms.ts'
 import { clientLog } from '../../log.ts'
-import { CollectRowIndex, type CollectRowView } from './collectRowIndex.ts'
-
-export type { CollectRowView } from './collectRowIndex.ts'
 
 const log = clientLog.child('collect-session')
+
+export interface CollectRowView {
+  key: string
+  shardIndex: number
+  rowMap: Y.Map<unknown>
+  id: string
+  createdAt: number
+  author: string
+  cells: Record<string, string | number | null>
+}
 
 export interface ShardStatusView {
   index: number
@@ -40,7 +48,6 @@ interface ShardRuntime {
   rows: Y.Array<Y.Map<unknown>>
   status: CollabStatus
   offStatus: () => void
-  offRows: () => void
   awarenessHandler: () => void
 }
 
@@ -100,9 +107,6 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
   const runtimesRef = useRef(new Map<number, ShardRuntime>())
-  const [rowIndex] = useState(() => new CollectRowIndex())
-  const [rowsRevision, setRowsRevision] = useState(0)
-  const bumpRows = useCallback(() => { setRowsRevision((value) => value + 1) }, [])
   const [revision, setRevision] = useState(0)
   const bump = useCallback(() => { setRevision((value) => value + 1) }, [])
   const [error, setError] = useState<string | null>(null)
@@ -149,6 +153,8 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       log.warn('idb-init-failed', err instanceof Error ? err.message : String(err))
     }
     const rows = doc.getArray<Y.Map<unknown>>('rows')
+    const rowsHandler = () => bump()
+    rows.observeDeep(rowsHandler)
 
     const user = userRef.current
     const displayName = user.name.trim() || '匿名'
@@ -182,7 +188,6 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       rows,
       status: provider.status,
       offStatus: () => {},
-      offRows: rowIndex.watch(rows, bumpRows),
       awarenessHandler,
     }
     runtime.offStatus = provider.on('status', (status) => {
@@ -195,10 +200,9 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
     runtimesRef.current.set(index, runtime)
     bump()
     return runtime
-  }, [bump, bumpRows, rowIndex, setErrorBoth])
+  }, [bump, setErrorBoth])
 
   const destroyRuntime = useCallback((runtime: ShardRuntime) => {
-    runtime.offRows()
     try { runtime.offStatus() } catch { /* ignore */ }
     try { runtime.provider.awareness.off('change', runtime.awarenessHandler) } catch { /* ignore */ }
     try { runtime.provider.destroy() } catch (err) {
@@ -213,8 +217,6 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
     loadingMoreRef.current = false
     lastCountCheckRef.current = 0
     setErrorBoth(null)
-    bumpRows()
-    bump()
     if (!formId || !enabled) return
     if (formRef.current) setShardCountValue(formRef.current.shardCount)
     createRuntime(0)
@@ -224,9 +226,8 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       loadingMoreRef.current = false
       for (const runtime of runtimesRef.current.values()) destroyRuntime(runtime)
       runtimesRef.current.clear()
-      rowIndex.reset()
     }
-  }, [formId, mode, enabled, ownerToken, createRuntime, destroyRuntime, setErrorBoth, setShardCountValue, rowIndex, bump, bumpRows])
+  }, [formId, mode, enabled, ownerToken, createRuntime, destroyRuntime, setErrorBoth, setShardCountValue])
 
   useEffect(() => {
     const displayName = userName.trim() || '匿名'
@@ -243,11 +244,40 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
     [revision],
   )
 
-  const columns = form?.columns
-  const rows = useMemo(
-    () => columns ? rowIndex.read(runtimesRef.current.values(), columns) : [],
-    [rowIndex, rowsRevision, columns],
-  )
+  const rows = useMemo<CollectRowView[]>(() => {
+    if (!form) return []
+    const collected: CollectRowView[] = []
+    for (const index of [...runtimesRef.current.keys()].sort((a, b) => a - b)) {
+      const runtime = runtimesRef.current.get(index)
+      if (!runtime) continue
+      const items = runtime.rows.toArray()
+      for (let i = 0; i < items.length; i++) {
+        const rowMap = items[i]
+        if (!rowMap || typeof rowMap.get !== 'function') continue
+        if (rowMap.get(COLLECT_ROW_DELETED) === true) continue
+        const rawId = rowMap.get(COLLECT_ROW_ID)
+        const id = typeof rawId === 'string' && rawId.length > 0 ? rawId : `row-${index}-${i}`
+        const rawCreatedAt = rowMap.get(COLLECT_ROW_CREATED_AT)
+        const createdAt = typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt) ? rawCreatedAt : 0
+        const rawAuthor = rowMap.get(COLLECT_ROW_AUTHOR)
+        const author = typeof rawAuthor === 'string' ? rawAuthor : ''
+        const cells: Record<string, string | number | null> = {}
+        for (const column of form.columns) {
+          cells[column.id] = sanitizeCollectCellValue(column, rowMap.get(column.id))
+        }
+        collected.push({
+          key: `${index}:${id}`,
+          shardIndex: index,
+          rowMap,
+          id,
+          createdAt,
+          author,
+          cells,
+        })
+      }
+    }
+    return sortCollectRows(collected)
+  }, [revision, form])
 
   const shardStatuses = useMemo<ShardStatusView[]>(
     () => [...runtimesRef.current.values()]
@@ -411,8 +441,9 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       row.set(COLLECT_ROW_AUTHOR, author.trim().slice(0, 16) || '匿名')
       row.set(COLLECT_ROW_DELETED, false)
     })
+    bump()
     return { shardIndex: target }
-  }, [createRuntime, setShardCountValue])
+  }, [bump, createRuntime, setErrorBoth, setShardCountValue])
 
   const deleteRow = useCallback((row: CollectRowView): void => {
     try {

@@ -6,10 +6,6 @@ import { ErrorBoundary } from './ui/ErrorBoundary.tsx'
 import { initPwa } from './pwa/register.ts'
 import { installGlobalErrorHandlers } from './log.ts'
 import './ui/styles.css'
-import './ui/workbench.css'
-import './ui/workspace.css'
-import './ui/management.css'
-import './ui/reference.css'
 
 // 尽早注册，让页面壳在首次访问后即可离线打开
 initPwa()

@@ -1,4 +1,3 @@
-import { WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { sampleHistoryFrames, type HistoryRecorder, type HistoryFrameMeta } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
@@ -143,7 +142,7 @@ export function HistoryPanel({ history, historySize, onReplayModeChange, onResto
   return (
     <section className="history-panel" aria-label="版本历史">
       <header className="panel-header">
-        <h2><WorkspaceIcon name="history" size={17} /> 版本历史</h2>
+        <h2>版本历史</h2>
         <div className="history-header-actions">
           {open && (
             <button type="button" className="btn-ghost" onClick={refresh} disabled={!history} title="按最新历史重新生成时间轴">
