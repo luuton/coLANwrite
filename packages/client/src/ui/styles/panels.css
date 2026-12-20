@@ -31,7 +31,6 @@
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
-.export-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border-strong); }
 .export-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .export-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .export-btn-wide { grid-column: 1 / -1; }
@@ -234,7 +233,6 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.editor-find-open:hover:not(:disabled) { color: var(--primary); border-color: var(--border); background: var(--bg); }
 .editor-find-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .editor-find-open:disabled { opacity: 0.45; cursor: not-allowed; }
 
@@ -346,10 +344,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-}
-
-@media (max-width: 560px) {
-  .template-grid { grid-template-columns: 1fr; }
 }
 
 .template-card {

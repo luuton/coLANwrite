@@ -93,5 +93,32 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // 不递归携带依赖：否则 @tiptap 会把首屏共用的 yjs/lib0/react 也卷进编辑器 vendor，
+          // 反而让入口静态依赖整个编辑器 chunk。这里只圈定编辑器独有的包。
+          includeDependenciesRecursively: false,
+          groups: [
+            // 编辑器内核体积大且只在文档房间按需加载，按包拆成多个异步 vendor，
+            // 避免 DocWorkspace 单个 chunk 超过 500 KB。
+            {
+              name: 'tiptap-vendor',
+              // use-sync-external-store 与 lib0 的这几个模块只被 @tiptap/react / y-tiptap 用到，
+              // 归入同一组，避免它们留在 DocWorkspace 里反向被 vendor 依赖形成循环 chunk。
+              test: /[\\/]node_modules[\\/](@tiptap[\\/]|fast-equals[\\/]|linkifyjs[\\/]|use-sync-external-store[\\/]|lib0[\\/](hash|diff|eventloop))/,
+            },
+            {
+              name: 'prosemirror-vendor',
+              test: /[\\/]node_modules[\\/](prosemirror-[^\\/]+|orderedmap[\\/]|rope-sequence[\\/]|w3c-keyname[\\/])/,
+            },
+            {
+              name: 'highlight-vendor',
+              test: /[\\/]node_modules[\\/](highlight\.js[\\/]|lowlight[\\/])/,
+            },
+          ],
+        },
+      },
+    },
   },
 })

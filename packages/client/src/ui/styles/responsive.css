@@ -19,10 +19,6 @@
   min-width: 0;
 }
 
-.enroll-owned-search {
-  margin-bottom: 6px;
-}
-
 .enroll-countdown {
   margin-top: 4px !important;
   color: var(--warning);

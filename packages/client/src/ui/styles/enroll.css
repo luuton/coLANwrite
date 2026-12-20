@@ -1,27 +1,17 @@
 /* ========== F15 名额选课 ========== */
 .enroll-page {
-  width: 100%;
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 0 0 28px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
 }
 .enroll-main { display: flex; flex-direction: column; gap: 14px; }
 .enroll-intro {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 .enroll-intro-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.enroll-intro-head h1 { margin: 0 0 5px; font-size: 1.35rem; letter-spacing: -0.02em; }
-.enroll-intro-head p { margin: 0; max-width: 68ch; font-size: 0.8125rem; color: var(--text-muted); }
+.enroll-intro-head h1 { margin: 0 0 5px; }
+.enroll-intro-head p { margin: 0; max-width: 68ch; }
 .enroll-identity { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .enroll-identity label { font-size: 0.8125rem; font-weight: 600; color: var(--text); }
 .enroll-identity .room-input { width: 210px; max-width: 100%; }
@@ -78,18 +68,12 @@
   align-items: start;
 }
 .enroll-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.enroll-card.is-pending { border-color: var(--primary); box-shadow: 0 0 0 3px var(--ring); }
 .enroll-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .enroll-card-head h2 { margin: 0 0 2px; font-size: 1.05rem; letter-spacing: -0.01em; }
 .enroll-course-id { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
@@ -146,7 +130,6 @@
   flex-shrink: 0;
 }
 .enroll-student { font-family: var(--font-mono); overflow-wrap: anywhere; }
-.enroll-me { color: var(--primary); font-weight: 600; font-size: 0.75rem; }
 .enroll-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .enroll-card-actions .btn-primary,
 .enroll-card-actions .btn-secondary { min-width: 88px; padding: 7px 14px; }

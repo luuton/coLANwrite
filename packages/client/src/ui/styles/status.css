@@ -1,26 +1,14 @@
 /* ========== 连接诊断（/status） ========== */
 .status-page {
-  width: 100%;
-  max-width: 960px;
   margin: 0 auto;
-  padding: 21px 0 55px;
-}
-
-.status-hero {
-  padding: 34px 0 21px;
-  text-align: center;
 }
 
 .status-hero h1 {
   margin: 0;
-  font-size: clamp(1.375rem, 3.6vw, 1.75rem);
   line-height: 1.3;
-  letter-spacing: -0.03em;
 }
 
 .status-lead {
-  max-width: 560px;
-  margin: 13px auto 0;
   color: var(--text-muted);
   font-size: 0.875rem;
 }
@@ -31,88 +19,49 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 21px;
 }
 
-.status-tips-link { text-decoration: none; }
-
 .status-feedback {
-  margin: 13px 0 0;
   font-size: 0.8125rem;
   color: var(--success);
 }
 
-.status-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin: 0 0 13px;
-  padding: 13px 21px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--text-faint);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-}
-
-.status-summary strong { font-size: 0.9375rem; }
-.status-summary span { font-size: 0.8125rem; color: var(--text-muted); }
-.status-summary.is-ok { border-left-color: var(--success); background: var(--success-soft); }
-.status-summary.is-warn { border-left-color: var(--warning); background: var(--warning-soft); }
-.status-summary.is-fail { border-left-color: var(--danger); background: var(--danger-soft); }
-.status-summary.is-info { border-left-color: var(--primary); background: var(--primary-soft); }
+.status-summary span { color: var(--text-muted); }
 
 .status-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 13px;
 }
 
 .status-card {
-  padding: 13px 21px 21px;
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
 }
 
 .probe-list { margin: 0; }
 
 .probe-row {
   display: grid;
-  grid-template-columns: minmax(96px, 120px) auto minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px 0;
   border-bottom: 1px solid var(--border);
 }
 
 .probe-row:last-child { border-bottom: none; }
 
-.probe-label { font-size: 0.8125rem; color: var(--text); }
-.probe-detail { font-size: 0.8125rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.probe-label { color: var(--text); }
+.probe-detail { color: var(--text-muted); overflow-wrap: anywhere; }
 .probe-ms { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-faint); white-space: nowrap; }
 
 .probe-badge {
-  font-size: 0.75rem;
   padding: 1px 8px;
-  border-radius: 999px;
   background: #f1f5f9;
   color: var(--text-muted);
   white-space: nowrap;
   justify-self: start;
 }
 
-.probe-badge.is-ok { background: #dcfce7; color: #15803d; }
-.probe-badge.is-warn { background: var(--warning-soft); color: #b45309; }
 .probe-badge.is-fail { background: var(--danger-soft); color: var(--danger); }
-.probe-badge.is-info { background: #eef2ff; color: #4338ca; }
 .probe-badge.is-running { background: var(--primary-soft); color: var(--primary); animation: pulse 1.4s ease-in-out infinite; }
 
 .status-meta {
   margin: 8px 0 0;
-  font-size: 0.75rem;
-  color: var(--text-faint);
   overflow-wrap: anywhere;
 }
 
@@ -120,22 +69,19 @@
 
 .status-candidates {
   margin: 8px 0 0;
-  padding: 8px 13px;
   max-height: 180px;
   overflow: auto;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.6;
   color: var(--text-muted);
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .status-tips { margin: 0; padding-left: 21px; }
-.status-tips li { font-size: 0.8125rem; color: var(--text-muted); margin-bottom: 5px; }
+.status-tips li { color: var(--text-muted); }
 
 .status-report {
   margin-top: 21px;
@@ -146,19 +92,10 @@
   box-shadow: var(--shadow-sm);
 }
 
-.status-report summary {
-  cursor: pointer;
-  font-size: 0.8125rem;
-  color: var(--text-muted);
-}
-
 .status-report textarea {
   width: 100%;
   margin-top: 8px;
-  padding: 8px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.6;
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
@@ -167,13 +104,6 @@
 }
 
 @media (max-width: 640px) {
-  .status-page { padding: 13px 0 34px; }
-  .status-hero { padding: 21px 0 13px; }
-  .status-card { padding: 13px; }
-  .probe-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "label badge" "detail detail" "ms ms";
-  }
   .probe-label { grid-area: label; }
   .probe-badge { grid-area: badge; }
   .probe-detail { grid-area: detail; }
@@ -183,15 +113,12 @@
 /* ========== 诊断日志与崩溃兜底 ========== */
 .status-log {
   margin: 8px 0 0;
-  padding: 8px 13px;
   max-height: 240px;
   overflow: auto;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.6;
   color: var(--text-muted);
   white-space: pre-wrap;
   word-break: break-word;
@@ -208,11 +135,7 @@
 .crash-card {
   width: 100%;
   max-width: 560px;
-  padding: 34px;
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
 }
 
 .crash-card h1 {

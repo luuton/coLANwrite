@@ -1,5 +1,5 @@
 /* ========== 后端管理面板 ========== */
-.admin-panel { padding: 21px 0; display: flex; flex-direction: column; gap: 13px; }
+.admin-panel { display: flex; flex-direction: column; }
 
 .admin-header {
   display: flex;
@@ -8,7 +8,7 @@
   gap: 13px;
   flex-wrap: wrap;
 }
-.admin-header h1 { font-size: 1.25rem; margin: 0; color: var(--text); }
+.admin-header h1 { margin: 0; color: var(--text); }
 .admin-actions { display: flex; align-items: center; gap: 13px; }
 .admin-auto { font-size: 0.8125rem; color: var(--text-muted); display: flex; align-items: center; gap: 5px; cursor: pointer; }
 
@@ -24,7 +24,6 @@
   border-radius: var(--radius);
   padding: 13px;
 }
-.admin-stats dt { font-size: 0.75rem; color: var(--text-faint); }
 .admin-stats dd {
   font-family: var(--font-mono);
   font-size: 1.375rem;
@@ -119,10 +118,6 @@
   color: var(--text-muted);
 }
 .room-rename:hover { background: var(--bg); color: var(--text); }
-
-/* 鉴权失败：与离线区分，用醒目颜色 */
-.phase-auth-failed .status-dot { background: var(--danger); }
-.phase-auth-failed .status-text strong { color: var(--danger); }
 
 /* 名字为空时的高亮提示 */
 .name-input[aria-invalid="true"] {
@@ -232,6 +227,5 @@
 @media (max-width: 480px) {
   .app-shell { padding: 0 8px; }
   .lobby { padding: 34px 0; }
-  .editor-scroll { padding: 13px 13px; }
   .header-repo { padding: 3px 8px; }
 }

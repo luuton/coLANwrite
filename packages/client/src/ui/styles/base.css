@@ -128,7 +128,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: transparent;
 }
 
-.brand-mark { display: block; flex-shrink: 0; }
+.brand-mark { display: block; }
 
 .header-repo {
   display: inline-flex;
@@ -163,7 +163,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 @media (max-width: 860px) {
-  .app-main { grid-template-columns: 1fr; }
   .app-sidebar { flex-direction: row; overflow-x: auto; }
   .app-sidebar > * { min-width: 240px; }
 }

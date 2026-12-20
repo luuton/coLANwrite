@@ -1,20 +1,15 @@
 /* ========== F14 收集表：落地页与表单构建 ========== */
 .collect-page {
-  width: 100%;
-  max-width: 1320px;
-  margin: 0 auto;
-  padding: 0 0 28px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 .collect-landing { min-width: 0; }
 .collect-page-head { display: flex; flex-direction: column; gap: 7px; padding: 14px 0 0; }
 .collect-back-link { align-self: flex-start; font-size: 0.8125rem; color: var(--text-muted); text-decoration: none; }
 .collect-back-link:hover { color: var(--primary); }
 .collect-page-title { display: flex; align-items: center; gap: 9px; }
-.collect-page-title h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.02em; }
-.collect-page-lead { margin: 0; max-width: 78ch; font-size: 0.8125rem; color: var(--text-muted); }
+.collect-page-title h1 { margin: 0; }
+.collect-page-lead { margin: 0; max-width: 78ch; }
 .management-permission-help {
   display: flex;
   flex-direction: column;
@@ -33,29 +28,18 @@
 .management-permission-help summary { cursor: pointer; font-weight: 600; }
 .management-permission-help details p { margin-top: 5px; }
 .management-page-header {
-  display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px 18px;
-  padding: 14px 0 12px;
-  border-bottom: 1px solid var(--border);
 }
 .management-page-brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  color: var(--primary-ink);
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
   text-decoration: none;
 }
 .management-page-heading { min-width: 0; }
-.management-page-heading h1 { margin: 0; font-size: 1.3rem; letter-spacing: -0.02em; overflow-wrap: anywhere; }
-.management-page-heading p { margin: 4px 0 0; max-width: 78ch; font-size: 0.8125rem; color: var(--text-muted); line-height: 1.5; }
-.management-page-nav { display: flex; align-items: center; justify-content: flex-end; gap: 14px; flex-wrap: wrap; }
-.management-page-nav a { font-size: 0.8125rem; color: var(--text-muted); text-decoration: none; white-space: nowrap; }
-.management-page-nav a:hover { color: var(--primary); }
+.management-page-heading h1 { margin: 0; }
+.management-page-heading p { margin: 4px 0 0; max-width: 78ch; }
+.management-page-nav { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.management-page-nav a { white-space: nowrap; }
 .collect-create-link { align-self: flex-start; text-decoration: none; }
 .collect-join-row { display: flex; gap: 8px; }
 .collect-join-row .room-input { flex: 1; width: auto; min-width: 0; }
@@ -124,26 +108,20 @@
 .enroll-owned-delete { flex-shrink: 0; align-self: center; padding: 5px 10px; font-size: 0.75rem; white-space: nowrap; }
 .collect-muted { margin: 6px 0 0; font-size: 0.75rem; color: var(--text-muted); line-height: 1.5; }
 
-.collect-builder { display: flex; flex-direction: column; gap: 10px; }
-.collect-builder-title { display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; color: var(--text-muted); }
+.collect-builder { flex-direction: column; }
+.collect-builder-title { display: flex; flex-direction: column; }
 .collect-builder-columns-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 0.75rem;
-  color: var(--text-muted);
 }
 .collect-builder-columns { display: flex; flex-direction: column; gap: 8px; }
 .collect-builder-col {
   display: grid;
   grid-template-columns: 24px minmax(110px, 1fr) 98px auto auto;
-  gap: 6px;
   align-items: center;
-  padding: 7px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg);
   min-width: 0;
 }
 .collect-builder-index {
@@ -153,19 +131,15 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--surface);
-  border: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--text-muted);
 }
 .collect-builder-col .input { padding: 6px 8px; font-size: 0.8125rem; }
 .collect-builder-required { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; cursor: pointer; }
 .collect-builder-required input { accent-color: var(--primary); margin: 0; }
 .collect-builder-options { grid-column: 2 / -1; min-height: 50px; font-size: 0.8125rem; }
-.collect-builder-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.collect-builder-actions { display: flex; align-items: center; flex-wrap: wrap; }
 .collect-builder-actions .btn { padding: 8px 14px; }
-.collect-builder-hint { flex: 1 1 200px; font-size: 0.75rem; color: var(--text-faint); line-height: 1.45; }
+.collect-builder-hint { flex: 1 1 200px; line-height: 1.45; }
 .collect-builder-head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .collect-builder-preview-link {
   display: none;
@@ -240,24 +214,21 @@
   box-shadow: var(--shadow-md);
   padding: 22px;
 }
-.collect-state-card h1 { margin: 0 0 8px; font-size: 1.15rem; }
+.collect-state-card h1 { margin: 0 0 8px; }
 .collect-state-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .collect-state-actions .btn { padding: 8px 14px; }
 
 /* ========== F14 收集表：工作区 ========== */
-.collect-page-workspace { max-width: 1380px; }
-.collect-workspace { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; min-width: 0; }
+.collect-workspace { display: flex; flex-direction: column; min-width: 0; }
 .collect-topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
 .collect-back { flex-shrink: 0; }
 .collect-title-group { display: flex; align-items: baseline; gap: 8px; flex: 1 1 220px; flex-wrap: wrap; min-width: 0; }
-.collect-title-group h1 { margin: 0; font-size: 1.2rem; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.collect-title-group h1 { margin: 0; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .collect-code {
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -381,7 +352,6 @@
   z-index: 3;
   display: grid;
   align-items: stretch;
-  background: #f1f5f9;
   border-bottom: 1px solid var(--border-strong);
 }
 .collect-th {
@@ -412,7 +382,6 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.collect-table-row:hover { background: #f8fafc; }
 .collect-td {
   display: flex;
   align-items: center;
@@ -533,14 +502,9 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 
 @media (max-width: 640px) {
   .enroll-courses { grid-template-columns: 1fr; }
-  .management-page-header { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px 12px; }
-  .management-page-brand { font-size: 0; }
-  .management-page-nav { grid-column: 1 / -1; justify-content: flex-start; gap: 8px 14px; }
-  .management-page-heading h1 { font-size: 1.2rem; }
-  .enroll-intro { padding: 14px; }
-  .enroll-intro-head h1 { font-size: 1.2rem; }
+  .management-page-header { grid-template-columns: auto minmax(0, 1fr); }
+  .management-page-nav { grid-column: 1 / -1; justify-content: flex-start; }
   .enroll-identity .room-input { flex: 1 1 180px; width: auto; }
-  .collect-page-title h1 { font-size: 1.3rem; }
   .collect-builder-col { display: flex; flex-wrap: wrap; align-items: center; }
   .collect-builder-label { flex: 1 1 140px; }
   .collect-builder-type { flex: 0 1 96px; }
@@ -556,9 +520,6 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 /* ========== 新建房间：文档模板与局域网应用 ========== */
 .template-tool-section { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--border); }
 .template-tool-heading { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; color: var(--text-muted); }
-.template-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.template-tool-card { border-style: dashed; }
-.template-tool-card.is-selected { border-style: solid; }
 
 /* ========== 收集表：创建者/填写者隔离视图 ========== */
 .collect-owner-badge,

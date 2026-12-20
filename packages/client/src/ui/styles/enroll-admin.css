@@ -79,7 +79,6 @@
 }
 .enroll-admin-courses {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 14px;
   align-items: start;
 }
@@ -312,9 +311,6 @@
   .enroll-rule-actions { grid-column: 1 / -1; grid-row: auto; }
 }
 @media (max-width: 640px) {
-  .template-tool-grid { grid-template-columns: 1fr; }
-  .enroll-admin-courses { grid-template-columns: 1fr; }
-  .enroll-admin-add-form { grid-template-columns: 1fr; }
   .enroll-admin-edit-form { grid-template-columns: 1fr; }
   .enroll-schedule-form { align-items: stretch; }
   .enroll-schedule-form label { flex: 1 1 100%; }
