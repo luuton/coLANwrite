@@ -266,7 +266,7 @@ function DialogView({ state, onClose }: DialogViewProps) {
         root.removeAttribute('aria-hidden')
       }
       document.body.style.overflow = previousOverflow
-      if (previousFocus?.isConnected) previousFocus.focus()
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
     }
   // 仅随对话框实例挂载/卸载执行；内容变化不应重建焦点。
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -15,7 +15,6 @@
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(20px);
 }
 
 .workspace-shell .app-header { flex: none; padding: 12px 18px; }
@@ -299,8 +298,7 @@
 
 /* 斜杠菜单通过 portal 放在 body 下，尺寸与定位函数的估算一致。 */
 body > .slash-menu {
-  background: var(--glass);
-  backdrop-filter: blur(18px);
+  background: var(--surface);
   box-shadow: var(--shadow-md);
   border-radius: var(--radius);
 }

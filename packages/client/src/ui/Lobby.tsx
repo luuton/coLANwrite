@@ -75,7 +75,7 @@ export function Lobby({
   /** 名字不能为空：作为协作身份会显示在光标与在线列表上 */
   const nameInvalid = userName.trim().length === 0
   /** 本机创建过的房间码，用于决定是否显示关闭按钮 */
-  const [ownedCodes, setOwnedCodes] = useState<string[]>([])
+  const [ownedCodes, setOwnedCodes] = useState(() => new Set<string>())
   /** 本机创建的收集表：也列在房间列表里，点开直接进管理页 */
   const [ownedCollects, setOwnedCollects] = useState<OwnedAppRow[]>([])
   const [deletingCollect, setDeletingCollect] = useState<string | null>(null)
@@ -83,7 +83,7 @@ export function Lobby({
   const [listError, setListError] = useState<string | null>(null)
 
   const refreshOwned = useCallback(() => {
-    setOwnedCodes(loadOwnedRooms().map((r) => r.code))
+    setOwnedCodes(new Set(loadOwnedRooms().map((r) => r.code)))
   }, [])
 
   const refreshOwnedApps = useCallback(() => {
@@ -494,7 +494,7 @@ export function Lobby({
   const matches = (title: string, id: string, type: AppKind) =>
     (kind === 'all' || kind === type) && (!filter || (id + ' ' + title).toLowerCase().includes(filter))
   const visibleRooms = mode === 'p2p' ? [] : rooms.filter(room =>
-    (!onlyMine || ownedCodes.includes(room.code)) && matches(room.title, room.code, room.kind ?? 'doc'))
+    (!onlyMine || ownedCodes.has(room.code)) && matches(room.title, room.code, room.kind ?? 'doc'))
   const visibleCollects = ownedCollects.filter(item => matches(item.title, item.id, 'collect'))
   const visibleEnrolls = ownedEnrolls.filter(item => matches(item.title, item.id, 'enroll'))
   const count = visibleCollects.length + visibleEnrolls.length + visibleRooms.length
@@ -665,7 +665,7 @@ export function Lobby({
                         <Icon name="users" size={16}/>{r.users} 人在线
                       </span>
                     </button>
-                    {ownedCodes.includes(r.code) && <>
+                    {ownedCodes.has(r.code) && <>
                       <button type="button" className="room-rename" onClick={() => void handleRename(r.code, r.title)}>改名</button>
                       <button type="button" className="room-close" disabled={closing === r.code}
                         onClick={() => void handleClose(r.code)}>{closing === r.code ? '…' : '关闭'}</button>

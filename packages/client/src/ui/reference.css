@@ -14,7 +14,6 @@
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(18px);
 }
 
 .guide-home {
@@ -91,7 +90,6 @@
   border: 1px solid #fff;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(18px);
   max-height: calc(100dvh - 40px);
   overflow: auto;
 }
@@ -295,7 +293,7 @@
   margin: -3px 5px 0 0;
 }
 .status-log, .status-report textarea, .status-candidates { padding: 14px; font-size: .8rem; line-height: 1.65; }
-.crash-card { padding: clamp(20px, 5vw, 40px); backdrop-filter: blur(20px); }
+.crash-card { padding: clamp(20px, 5vw, 40px); }
 .crash-brand { margin-bottom: 20px; font-size: 1.12rem; font-weight: 700; letter-spacing: -.03em; }
 .crash-actions { flex-wrap: wrap; }
 
@@ -317,7 +315,7 @@
   .reference-nav { order: 3; flex-basis: 100%; justify-content: stretch; margin: 6px 0 0; }
   .reference-nav a { flex: 1; font-size: .815rem; padding: 8px 3px; white-space: nowrap; gap: 4px; }
   .reference-repo { padding-inline: 2px; }
-  .guide-toc { position: sticky; top: 6px; z-index: 2; }
+  .guide-toc { position: sticky; top: 6px; z-index: 2; background: var(--surface); }
   .guide-toc nav {
     display: flex;
     gap: 10px;

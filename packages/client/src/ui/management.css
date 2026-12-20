@@ -69,7 +69,6 @@
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(18px) saturate(130%);
 }
 .management-page-brand {
   font-size: 1.1rem;
@@ -171,7 +170,6 @@
   transform: translate(-18px, 3px) rotate(-15deg);
 }
 .managed-empty-art::after { transform: translate(18px, 3px) rotate(15deg); }
-.managed-empty-art .app-glyph { filter: drop-shadow(0 8px 11px #35306c18); }
 .managed-empty strong { font-weight: 650; font-size: 1.05rem; }
 .managed-empty p { margin: 0; }
 .management-tools, .enroll-access { display: grid; gap: 16px; min-width: 0; }
@@ -356,9 +354,8 @@
   position: sticky;
   top: 8px;
   padding: 7px;
-  background: var(--glass);
+  background: var(--surface);
   box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(20px);
   border-radius: var(--radius);
   border: 1px solid var(--border);
 }

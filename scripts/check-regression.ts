@@ -96,8 +96,13 @@ async function checkWorkbench(page: Page, room: string): Promise<void> {
 
   await page.getByRole('button', { name: /^电子表格/ }).click()
   const dialog = page.getByRole('dialog', { name: '新建房间或应用' })
-  assert.notEqual(await page.locator('.dialog-backdrop').evaluate(el => getComputedStyle(el).backdropFilter), 'none',
-    '生产构建应保留弹窗背景模糊样式')
+  const backdrop = await page.locator('.dialog-backdrop').evaluate(el => {
+    const style = getComputedStyle(el)
+    return { filter: style.backdropFilter, animation: style.animationName, color: style.backgroundColor }
+  })
+  assert.equal(backdrop.filter, 'none', '弹窗遮罩不应对整个工作区做实时模糊')
+  assert.equal(backdrop.animation, 'none', '开窗动画应仅作用在弹窗本身')
+  assert.notEqual(backdrop.color, 'rgba(0, 0, 0, 0)', '保留遮罩以区分弹窗与背景')
   const selected = dialog.getByRole('radio', { checked: true })
   assert.match(await selected.innerText(), /电子表格/)
   const secret = dialog.getByLabel('新房间口令')

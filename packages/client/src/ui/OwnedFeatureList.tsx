@@ -32,9 +32,9 @@ export function OwnedFeatureList({
   items, itemCount, itemName, selectedIds, query, busy, actions, toolbarNotice, rowAction,
   onQueryChange, onToggleAll, onToggle, onOpen, emptyMessage, noMatchesMessage, metadataText,
 }: OwnedFeatureListProps) {
-  const allSelected = items.length > 0 && items.every((item) => selectedIds.has(item.id))
-  const selectedCount = items.filter((item) => selectedIds.has(item.id)).length
-  const hiddenSelectedCount = [...selectedIds].filter((id) => items.every((item) => item.id !== id)).length
+  const selectedCount = items.reduce((sum, item) => sum + Number(selectedIds.has(item.id)), 0)
+  const allSelected = items.length > 0 && selectedCount === items.length
+  const hiddenSelectedCount = selectedIds.size - selectedCount
   const normalizedQuery = query.trim()
 
   const kind = itemName === '收集表' ? 'collect' : 'enroll'

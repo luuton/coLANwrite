@@ -32,7 +32,6 @@
   overflow-y: auto;
   border-right: 1px solid #e6e7f2;
   background: var(--glass);
-  backdrop-filter: blur(22px);
 }
 .desk-brand {
   display: inline-flex;
@@ -46,7 +45,6 @@
   line-height: 36px;
   padding-left: 7px;
 }
-.desk-brand img { filter: drop-shadow(0 3px 5px #5c51d626); }
 .desk-create {
   display: flex;
   align-items: center;
@@ -158,7 +156,7 @@
 .desk-profile:focus-within, .desk-profile:hover { color: var(--primary); }
 .desk-menu, .desk-mobile-brand, .desk-create-mobile { display: none; }
 .desk-drawer { padding: 0; margin: 0; border: 0; max-height: none; color: var(--text); }
-.desk-drawer::backdrop { background: #191d403d; backdrop-filter: blur(6px); }
+.desk-drawer::backdrop { background: var(--scrim); }
 .desk-drawer > div { width: min(82vw, 294px); min-height: 100dvh; gap: 22px; padding-top: max(20px, env(safe-area-inset-top)); }
 .drawer-heading { justify-content: space-between; }
 .drawer-heading button, .desk-menu {
@@ -198,9 +196,9 @@
   padding: 0 14px;
   gap: 10px;
   box-shadow: 0 2px 6px #37336906;
-  transition: border-color .18s, box-shadow .18s, background .18s;
+  transition: border-color .12s, background-color .12s;
 }
-.join-field { min-width: 0; flex: 1.12 1 0; backdrop-filter: blur(12px); }
+.join-field { min-width: 0; flex: 1.12 1 0; background: #ffffffe0; }
 .join-field:nth-child(2) { flex-grow: .96; }
 .join-field:focus-within, .rooms-query:focus-within, .rooms-filter:focus-within {
   border-color: #9289ff;
@@ -246,9 +244,8 @@
   text-align: left;
   color: var(--text);
   box-shadow: var(--shadow-sm);
-  transition: transform .2s, border-color .2s, box-shadow .2s;
+  transition: transform .12s, border-color .12s;
 }
-.quick-action .app-glyph { filter: drop-shadow(0 5px 5px #2a306513); }
 .quick-action > .ui-icon { position: absolute; right: 13px; top: 14px; color: #9ca0b7; }
 .quick-action span { display: grid; gap: 6px; line-height: 1.4; }
 .quick-action strong { font-size: .98rem; font-weight: 650; }
@@ -398,7 +395,6 @@
   background: var(--glass);
   padding: 26px;
   border-radius: 20px;
-  backdrop-filter: blur(20px);
   box-shadow: var(--shadow-md);
   border-color: white;
 }
