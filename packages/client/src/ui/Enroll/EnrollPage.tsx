@@ -8,27 +8,19 @@ import {
 } from '@colanwrite/shared/enroll'
 import { getOwnedFeatureToken } from '@colanwrite/shared/ownedFeatures'
 import {
-  cancelWaitlist, dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent, joinWaitlist,
+  dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent,
 } from '../../api/enroll.ts'
-import { ManagementNav } from '../ManagementPageHeader.tsx'
-import { AppIcon, Icon } from '../LobbyIcons.tsx'
+import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
-import { withBackendQuery } from '../navigation.ts'
 import {
   applyEnrollSuccess, applyPendingEnroll, mergeEnrollState,
   type PendingEnrollAction, type PendingEnrollKind,
 } from './enrollOptimistic.ts'
-import {
-  detectEnrollSeatAlerts, mergeEnrollSeatAlerts, pruneEnrollSeatAlerts, type EnrollSeatAlert,
-} from './enrollSeatAlerts.ts'
 import { useEnrollEvents, type EnrollLiveStatus } from './useEnrollEvents.ts'
 
 const IDENTITY_PREFIX = 'colanwrite:enrollIdentity:'
 const STUDENT_PREFIX = 'colanwrite:enrollStudentId:'
-
-const adjudicate = { enroll: enrollCourse, drop: dropCourse, join: joinWaitlist, cancel: cancelWaitlist }
-const pendingLabels = { enroll: '选课中…', drop: '退课中…', join: '正在加入…', cancel: '正在退出…' }
 
 interface StoredIdentity {
   token: string
@@ -125,19 +117,25 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
       setError('请输入有效的 6 位选课系统短码')
       return
     }
-    window.location.assign(withBackendQuery(`/enroll?system=${encodeURIComponent(code)}`))
+    window.location.assign(`/enroll?system=${encodeURIComponent(code)}`)
   }
   return (
-    <div className="enroll-page enroll-entry">
-      <ManagementNav links={[{ href: '/enroll/admin', label: '管理后台' }, { href: '/', label: '工作台' }]} />
+    <div className="enroll-page">
+      <header className="enroll-header">
+        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <nav className="enroll-nav" aria-label="页面导航">
+          <a href="/enroll/admin">管理后台</a>
+          <a href="/">返回大厅</a>
+        </nav>
+      </header>
       <main className="enroll-main">
         <section className="enroll-intro">
           <div className="enroll-intro-head">
             <div>
-              <AppIcon kind="enroll" size={68} />
               <h1>课程选课</h1>
               <p>
-                输入老师提供的 6 位短码，查看课程名额和自己的选课状态。
+                输入老师提供的 6 位系统短码进入选课。这里只显示课程名额与你自己的选课状态，
+                不展示他人名单或个人信息。
               </p>
             </div>
           </div>
@@ -154,11 +152,11 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
               spellCheck={false}
               aria-invalid={error ? 'true' : 'false'}
             />
-            <button type="submit" className="btn-primary">进入选课 <Icon name="arrow" size={18} /></button>
+            <button type="submit" className="btn-primary">进入选课</button>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
           <p className="enroll-hint">
-            想创建选课系统？<a href={withBackendQuery('/')}>前往工作台新建</a>
+            想创建选课系统？请由创建者在首页「新建房间」中选择「选课系统」。
           </p>
         </section>
       </main>
@@ -176,9 +174,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   identityTokenRef.current = identityToken
   const pendingRef = useRef<Record<string, PendingEnrollAction>>({})
   const requestIdRef = useRef(0)
-  const viewerTimer = useRef<number | undefined>(undefined)
-  const fetchingViewer = useRef(false)
-  const latestPush = useRef(0)
 
   const [state, setState] = useState<EnrollPublicState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -192,8 +187,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const [identifyError, setIdentifyError] = useState<string | null>(null)
   const [editingIdentity, setEditingIdentity] = useState(false)
   const [clockNow, setClockNow] = useState(() => Date.now())
-  const [seatAlerts, setSeatAlerts] = useState<EnrollSeatAlert[]>([])
-  const previousStateRef = useRef<EnrollPublicState | null>(null)
 
   const applyIncoming = useCallback((incoming: EnrollPublicState) => {
     if (incoming.system.id !== systemId) return
@@ -207,28 +200,16 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     identityTokenRef.current = null
     setIdentityToken(null)
     setIdentityInfo(null)
-    setState(prev => prev ? { ...prev, viewer: null } : null)
     if (edit) setEditingIdentity(true)
   }, [systemId])
 
   const refresh = useCallback(async (tokenOverride?: string | null): Promise<void> => {
     const token = tokenOverride === undefined ? identityTokenRef.current : tokenOverride
     const requestId = ++requestIdRef.current
-    window.clearTimeout(viewerTimer.current)
-    viewerTimer.current = undefined
-    fetchingViewer.current = !!token
     try {
       const next = await fetchPublicEnrollState(systemId, token)
       if (requestId !== requestIdRef.current) return
       applyIncoming(next)
-      // 加入候补后的首次查询尚未返回时，也可能已经收到递补广播。
-      // 公开广播不含个人信息，等旧请求结束后合并补查一次。
-      if (token && next.version < latestPush.current) {
-        viewerTimer.current = window.setTimeout(() => {
-          viewerTimer.current = undefined
-          if (identityTokenRef.current === token) void refresh()
-        }, 200)
-      }
     } catch (error) {
       if (requestId !== requestIdRef.current) return
       if (error instanceof EnrollApiError && error.status === 401 && token) {
@@ -250,83 +231,26 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       }
       setLoadError(errorText(error))
     } finally {
-      if (requestId === requestIdRef.current) {
-        fetchingViewer.current = false
-        setLoading(false)
-      }
+      if (requestId === requestIdRef.current) setLoading(false)
     }
   }, [systemId, applyIncoming, clearIdentityState])
 
   useEffect(() => {
     void refresh()
-    return () => {
-      requestIdRef.current += 1
-      window.clearTimeout(viewerTimer.current)
-    }
+    return () => { requestIdRef.current += 1 }
   }, [refresh])
-
-  // 空位提醒：只比较相邻两份「权威公开 state」（WS 快照与 /public 刷新），
-  // 不读取叠加了 pending 乐观动作的 displayState，避免乐观占位/回滚造成误报。
-  // 初次加载 state=null（previousStateRef 为 null）不提醒；失联/404 清空后重新加载同样不提醒。
-  useEffect(() => {
-    const previous = previousStateRef.current
-    previousStateRef.current = state
-    if (!state) {
-      setSeatAlerts((current) => (current.length === 0 ? current : []))
-      return
-    }
-    if (!previous) return
-    if (state.viewer && previous.viewer?.studentId === state.viewer.studentId) {
-      const promoted = previous.viewer.waiting?.filter(item =>
-        state.viewer?.enrolled.some(entry => entry.courseId === item.courseId))
-      if (promoted?.length) {
-        const titles = promoted.map(item => state.courses.find(course => course.id === item.courseId)?.title)
-        setNotice({ kind: 'ok', text: `候补成功，已自动选上「${titles.join('」「')}」。` })
-      } else if (previous.viewer.waiting?.some(item =>
-        !state.viewer?.waiting?.some(entry => entry.courseId === item.courseId)
-        && pendingRef.current[item.courseId]?.kind !== 'cancel')) {
-        setNotice({ kind: 'info', text: '候补申请已移除，请查看课程状态或联系老师。' })
-      }
-    }
-    const added = detectEnrollSeatAlerts(previous, state)
-    setSeatAlerts((current) => {
-      const kept = pruneEnrollSeatAlerts(current, state)
-      const unchanged = added.length === 0 && kept.length === current.length &&
-        kept.every((alert, index) => alert === current[index])
-      return unchanged ? current : mergeEnrollSeatAlerts(kept, added)
-    })
-  }, [state])
 
   useEffect(() => {
     saveStudentId(systemId, studentIdInput)
   }, [systemId, studentIdInput])
 
-  // 广播不带个人信息。本人排队或已选的课程发生变化后，再鉴权拉取排名与座位。
-  // 同一时间窗只发一次请求，持续有人选课时也能定期更新。
-  const live = useEnrollEvents(systemId, incoming => {
-    if (incoming.system.id !== systemId) return
-    latestPush.current = Math.max(latestPush.current, incoming.version)
-    applyIncoming(incoming)
-    if (!identityTokenRef.current || !state?.viewer || fetchingViewer.current || viewerTimer.current !== undefined) return
-    const mine = [...state.viewer.enrolled, ...(state.viewer.waiting ?? [])]
-    if (!mine.some(({ courseId }) =>
-      state.courses.find(c => c.id === courseId)?.version !== incoming.courses.find(c => c.id === courseId)?.version
-    ) && incoming.system.phase === state.system.phase) return
-    viewerTimer.current = window.setTimeout(() => {
-      viewerTimer.current = undefined
-      if (identityTokenRef.current) void refresh()
-    }, 200)
-  })
+  const live = useEnrollEvents(systemId, applyIncoming)
 
   const manualRefresh = useCallback(async (): Promise<void> => {
     setRefreshing(true)
     await refresh()
     setRefreshing(false)
   }, [refresh])
-
-  const dismissSeatAlerts = useCallback((): void => {
-    setSeatAlerts([])
-  }, [])
 
   const displayState = useMemo(() => {
     if (!state) return null
@@ -404,7 +328,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       setEditingIdentity(true)
       return
     }
-    if (Object.hasOwn(pendingRef.current, courseId)) return
+    if (pendingRef.current[courseId]) return
     const nonce = createEnrollNonce()
     const action: PendingEnrollAction = { kind, studentId: identityInfo.studentId, nonce }
     pendingRef.current = { ...pendingRef.current, [courseId]: action }
@@ -412,21 +336,19 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       const input = { courseId, identityToken: token, nonce }
-      const result = await adjudicate[kind](systemId, input)
+      const result = kind === 'enroll'
+        ? await enrollCourse(systemId, input)
+        : await dropCourse(systemId, input)
       if (result.ok) {
         setState((prev) => (prev ? applyEnrollSuccess(prev, result, kind) : prev))
         setNotice({
           kind: 'ok',
-          text: {
-            enroll: `选课成功，座位号 ${result.seat ?? '-'}。`,
-            drop: '退课成功。',
-            join: '已加入候补，有空位时将按顺序自动选课。',
-            cancel: '已退出候补。',
-          }[kind],
+          text: kind === 'enroll'
+            ? `选课成功：座位号 ${result.seat ?? '-'}。`
+            : '退课成功：名额已释放。',
         })
-        await refresh()
       } else if (result.reason === 'FULL') {
-        setNotice({ kind: 'info', text: '名额已满，可在课程卡片中加入候补。' })
+        setNotice({ kind: 'error', text: '名额已满，请刷新后重试。' })
         void refresh()
       } else if (result.reason === 'DUPLICATE') {
         setNotice({ kind: 'error', text: '你已在这门课的名单中，无需重复提交。' })
@@ -442,7 +364,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         void refresh()
       } else {
         setNotice({ kind: 'error', text: enrollReasonText(result.reason) })
-        void refresh()
       }
     } catch (error) {
       if (error instanceof EnrollApiError && error.status === 401) {
@@ -464,10 +385,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   }
 
   const handleDropClick = async (courseId: string, title: string): Promise<void> => {
-    if (Object.hasOwn(pendingRef.current, courseId)) return
+    if (pendingRef.current[courseId]) return
     const ok = await dialog.confirm({
       title: `退掉「${title}」？`,
-      description: '退课后如有候补同学，系统会按顺序自动递补。重新选课可能需要排队。',
+      description: '退课后名额会立即释放，其他同学可以选上。',
       confirmText: '退课',
       cancelText: '再想想',
       danger: true,
@@ -498,28 +419,33 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
 
   return (
     <div className="enroll-page">
-      <ManagementNav links={[
-        ...(hasAdminAccess ? [{ href: `/enroll/admin?system=${encodeURIComponent(systemId)}`, label: '管理后台' }] : []),
-        { href: '/', label: '工作台' },
-      ]} />
+      <header className="enroll-header">
+        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <nav className="enroll-nav" aria-label="页面导航">
+          {hasAdminAccess && <a href={`/enroll/admin?system=${encodeURIComponent(systemId)}`}>管理后台</a>}
+          <a href="/">返回大厅</a>
+        </nav>
+      </header>
 
       <main className="enroll-main">
         <section className="enroll-intro">
           <div className="enroll-intro-head">
-            <AppIcon kind="enroll" size={50} />
             <div>
               <h1>{displayState ? displayState.system.title : `选课系统 ${systemId}`}</h1>
-              <p>选课系统短码 <strong>{systemId}</strong></p>
+              <p>
+                选课系统短码 {systemId} · 仅显示课程名额与你自己的选课状态，
+                不展示他人名单或个人信息。
+              </p>
             </div>
             <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing}>
-              <Icon name="refresh" size={16} />{refreshing ? '刷新中…' : '刷新名额'}
+              {refreshing ? '刷新中…' : '刷新名额'}
             </button>
           </div>
         </section>
 
         <section className="enroll-identity-card">
           <div className="enroll-identity-head">
-            <h2><Icon name="users" />身份识别</h2>
+            <h2>身份识别</h2>
             <span className={`enroll-live is-${live.status}`}>
               <span className="status-dot" aria-hidden />
               {LIVE_TEXT[live.status]}
@@ -587,33 +513,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
           )}
           {identifyError && <p className="field-error" role="alert">{identifyError}</p>}
         </section>
-
-        {displayState && seatAlerts.length > 0 && (
-          <section
-            className="enroll-notice is-ok enroll-seat-alert"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-            aria-label="空位提醒"
-          >
-            <div className="enroll-seat-alert-body">
-              <strong>空位提醒</strong>
-              <ul>
-                {seatAlerts.map((alert) => (
-                  <li key={alert.courseId}>{alert.message}</li>
-                ))}
-              </ul>
-            </div>
-            <button
-              type="button"
-              className="btn-ghost enroll-seat-alert-dismiss"
-              onClick={dismissSeatAlerts}
-              title="关闭空位提醒"
-            >
-              知道了
-            </button>
-          </section>
-        )}
 
         {notice && (
           <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
@@ -712,10 +611,9 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
             ) : (
               <section className="enroll-courses" aria-label="课程列表">
                 {displayState.courses.map((course) => {
-                  const pendingAction = Object.hasOwn(pending, course.id) ? pending[course.id] : undefined
+                  const pendingAction = pending[course.id]
                   const enrollment = viewer?.enrolled.find((item) => item.courseId === course.id)
                   const enrolled = !!enrollment
-                  const waiting = viewer?.waiting?.find(item => item.courseId === course.id)
                   const percent = course.capacity > 0
                     ? Math.min(100, Math.round((course.used / course.capacity) * 100))
                     : 0
@@ -727,11 +625,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                           <h2>{course.title}</h2>
                         </div>
                         <div className="enroll-card-badges">
-                          {waiting && !enrolled && (
-                            <span className="enroll-enrolled-badge" role="status">
-                              {phase === 'closed' ? '未递补' : `候补第 ${waiting.position} 位`}
-                            </span>
-                          )}
                           {enrolled && (
                             <span className="enroll-enrolled-badge">
                               已选 · 座位 {enrollment!.seat}
@@ -749,7 +642,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                         <span className={`enroll-metric is-remaining${course.remaining === 0 ? ' is-zero' : ''}`}>
                           剩余 <strong>{course.remaining}</strong>
                         </span>
-                        {!!course.waitingCount && <span>候补 <strong>{course.waitingCount}</strong></span>}
                       </div>
                       <div
                         className="enroll-progress"
@@ -774,7 +666,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                             className={pendingAction.kind === 'drop' ? 'btn-secondary' : 'btn-primary'}
                             disabled
                           >
-                            {pendingLabels[pendingAction.kind]}
+                            {pendingAction.kind === 'enroll' ? '选课中…' : '退课中…'}
                           </button>
                         ) : phase === 'pending' ? (
                           <button type="button" className="btn-primary" disabled>
@@ -793,20 +685,6 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                           >
                             退课
                           </button>
-                        ) : waiting ? (
-                          <button type="button" className="btn-secondary" disabled={!canAct}
-                            onClick={async () => {
-                              if (await dialog.confirm({
-                                title: '退出候补？', description: '退出后将失去当前排名，再次加入会排在队尾。',
-                                confirmText: '退出候补', cancelText: '保留排名', danger: true,
-                              })) await handleEnrollAction('cancel', course.id)
-                            }}>退出候补</button>
-                        ) : course.remaining === 0 && canAct && course.waitingCount !== undefined ? (
-                          <>
-                            <button type="button" className="btn-primary"
-                              onClick={() => void handleEnrollAction('join', course.id)}>加入候补</button>
-                            <span className="enroll-hint">有空位时按排队顺序自动选课</span>
-                          </>
                         ) : (
                           <button
                             type="button"

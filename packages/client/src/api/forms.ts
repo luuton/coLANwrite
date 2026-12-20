@@ -208,34 +208,6 @@ export async function submitFormResponse(
   )
 }
 
-function createSubmitToken(): string {
-  try {
-    const cryptoObj = globalThis.crypto
-    if (cryptoObj && typeof cryptoObj.randomUUID === 'function') return cryptoObj.randomUUID()
-    if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-      const bytes = new Uint8Array(16)
-      cryptoObj.getRandomValues(bytes)
-      return 't-' + [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('')
-    }
-  } catch { /* 回退到非加密随机令牌 */ }
-  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
-}
-
-/** 每个填写页面仅保留上一次未确认的提交。服务端按令牌重放，修改答案后必须换令牌。 */
-export function createFormSubmitter() {
-  let pending: { key: string; clientToken: string } | null = null
-  return async (id: string, answers: Record<string, string>, rawAuthor: string): Promise<CollectSubmitResult> => {
-    const author = rawAuthor.trim()
-    const fields = Object.keys(answers).sort().map((key) => [key, answers[key]])
-    const key = JSON.stringify([id, author, fields])
-    if (pending?.key !== key) pending = { key, clientToken: createSubmitToken() }
-    const attempt = pending
-    const result = await submitFormResponse(id, { answers, author, clientToken: attempt.clientToken })
-    if (pending === attempt) pending = null
-    return result
-  }
-}
-
 export interface CollectFormSettingsInput {
   title?: string
   status?: CollectFormStatus

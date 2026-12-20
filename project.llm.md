@@ -1,8 +1,7 @@
 # coLANwrite — LLM 上下文文档
 
-> 面向 AI 编码助手。目标：让你在不读完全部源码的情况下，安全地修改本项目。
-> 人类读者请优先看 [README.md](./README.md) 与 [project.md](./project.md)；完整文档索引见 [docs/README.md](./docs/README.md)。
-> 最后核对：2026-12-19，v0.4.0（本地提交 `2e8ab0d`）；如与源码/测试冲突，以源码和测试为准并同步更新本文件。
+> 本文件面向 AI 编码助手。目标：让你在不读完全部源码的情况下，安全地修改本项目。
+> 人类读者请优先看 [README.md](./README.md) 与 [project.md](./project.md)。
 
 ---
 
@@ -18,7 +17,7 @@
 
 ---
 
-## 2. 动手前必读：六条硬约束
+## 2. 动手前必读：五条硬约束
 
 违反其中任何一条都会引入难以排查的 bug。
 
@@ -50,7 +49,7 @@ Yjs 打印 "Yjs was already imported" 警告，且持久化与同步可能出现
 同理，服务端**不要**从 `@colanwrite/shared` 主入口导入；
 只导入轻量入口 `@colanwrite/shared/protocol`（不含 Yjs 依赖）。
 
-### 2.3 不要把后端地址写死成 `location.host`
+### 2.2b 不要把后端地址写死成 `location.host`
 
 ```ts
 // 错误：静态站部署时会连到 Cloudflare 而不是真正的服务端
@@ -66,14 +65,14 @@ serverUrl: `${resolved.wsOrigin}/collab`
 
 **HTTPS 页面不能连 http 后端**（混合内容拦截），解析函数会自动跳过并回退。
 
-### 2.4 前端只在 `useCollab` 里创建 Y.Doc
+### 2.3 前端只在 `useCollab` 里创建 Y.Doc
 
 `Y.Doc` 是唯一真相源，必须跨渲染复用。
 **不要在 `useEffect` 或组件体内 `new Y.Doc()`**，否则每次渲染都会产生新文档。
 
 正确位置：[packages/client/src/collab/useCollab.ts](./packages/client/src/collab/useCollab.ts)
 
-### 2.5 顺序不可颠倒：IndexedDB → provider → 编辑器
+### 2.4 顺序不可颠倒：IndexedDB → provider → 编辑器
 
 ```
 1. new Y.Doc()
@@ -84,7 +83,7 @@ serverUrl: `${resolved.wsOrigin}/collab`
 
 先挂 IndexedDB 才能让断网时首屏有内容。
 
-### 2.6 TipTap v3 的三处破坏性差异
+### 2.5 TipTap v3 的三处破坏性差异
 
 ```ts
 StarterKit.configure({ undoRedo: false })   // 1. 必须关，否则与 Yjs 撤销栈冲突
@@ -99,33 +98,49 @@ StarterKit.configure({ undoRedo: false })   // 1. 必须关，否则与 Yjs 撤�
 
 ## 3. 目录职责
 
-主要模块如下（完整文件以实际目录为准）：
+```
+packages/shared/        ← 三人共用的契约层
+  src/types.ts            CollabProvider 接口、状态类型（改动需同步给全队）
+  src/createProvider.ts   工厂，根据 mode 返回适配器
+  src/provider/ws.ts      Hocuspocus 适配器
+  src/provider/p2p.ts     y-webrtc 适配器
+  src/provider/base.ts    共用状态机（phase / synced / 事件分发）
+  src/protocol.ts         短码规则等纯函数（服务端也用它，故不可引 Yjs）
+  src/awareness.ts        在线用户读取、颜色生成
+  src/xlsx.ts             零依赖真正 XLSX（STORED ZIP + OOXML）生成与文件名清洗
+  src/enroll.ts           学生标识正则校验/规范化纯函数（服务端与前端共用）
+  src/collect.ts          收集表列校验/行结构/汇总纯函数
 
-```text
-packages/shared/src/        ← 共享契约层（服务端只允许导入轻量入口，如 protocol/exportJobs）
-  types.ts / createProvider.ts / provider/   Provider 抽象与实际适配器
-  backend.ts / protocol.ts / roomAuth.ts / roomOwner.ts / ownerTransfer.ts / awareness.ts
-  xlsx.ts / csv.ts / sheet.ts / collect.ts / enroll.ts / exportJobs.ts / history.ts / ownedFeatures.ts
-packages/server/src/
-  stack.ts / index.ts / cli.ts       单端口 TLS 服务与启动入口
-  collab-factory.ts / signaling.ts   Hocuspocus 挂载与自建 wss 信令
-  http-api.ts / feature-api.ts       房间/管理接口与收集表、选课、导出、后台任务路由
-  forms.ts / forms-store.ts / collect-rows.ts   收集表与分片行
-  enroll.ts / enroll-store.ts / enroll-identity.ts / enroll-ws.ts   选课权威状态与广播
-  excel-export.ts / csv-export.ts / export-jobs.ts
-  audit-store.ts / adminAuth.ts / adminGuard.ts / authThrottle.ts / rateLimit.ts / ownerTransfer.ts
-  room.ts / room-store.ts / data-dir.ts / discovery.ts / tls.ts / logger.ts 等
-packages/mcp/src/
-  index.ts / protocol.ts / tools.ts / config.ts / http.ts / errors.ts / prompts.ts / resources.ts
-packages/client/src/
-  collab/useCollab.ts / collab/historyRestore.ts   会话与历史恢复（useCollab 是唯一创建 Y.Doc 处）
-  editor/                         TipTap 扩展与协作绑定
-  api/                            rooms/forms/enroll/audit/exportJobs/ownerTransfer 客户端
-  ui/                             页面与面板（Sheet/Collect/Enroll/export/Admin/Audit/History 等）
-  storage/webdav.ts / pwa/        WebDAV 备份与 Service Worker
+packages/server/
+  src/stack.ts            单端口 TLS 服务，复用 页面/collab/signaling/api
+  src/collab-factory.ts   Hocuspocus 挂载、持久化、连接数回调
+  src/signaling.ts        自建 wss 信令（官方无 TLS 选项）
+  src/room.ts             短码 ↔ 房间注册表，完整服务用 room-store.ts 保存和恢复登记信息
+  src/http-api.ts         /api/rooms 等
+  src/discovery.ts        UDP 局域网通告，scripts/discover.ts 接收并显示入口
+  src/tls.ts              证书加载与 SAN 校验
+  src/feature-api.ts      /api/forms*、/api/enroll*、identity-config 与 .xlsx 导出路由
+  src/forms.ts            收集表 v2（ownerHash/分片/汇总/exportData）
+  src/enroll.ts           选课多系统权威状态（生命周期/串行队列/身份占位/学生标识正则规则）
+  src/excel-export.ts     选课与收集表工作簿组装
+  src/enroll-ws.ts        /enroll-ws?system= 脱敏广播
 
-scripts/                          启动器与构建/检查脚本（serve-full / serve-p2p / gen-cert / stop / check-*）
-*.cmd / *.sh                      Windows/Linux 一键启停
+packages/mcp/
+  src/index.ts            stdio 入口（stdin 逐行 JSON-RPC，stdout 仅协议，stderr 诊断）
+  src/config.ts           环境变量加载（URL/管理令牌/owner 映射/导出目录/TLS）
+  src/http.ts             node:http/https 客户端（兼容本地自签 CA）
+  src/protocol.ts         initialize/notifications/ping/tools/list/tools/call
+  src/tools.ts            房间/收集表/选课/管理/导出工具定义
+
+packages/client/
+  src/collab/useCollab.ts        会话生命周期（唯一创建 Y.Doc 的地方）
+  src/editor/useCollaborativeEditor.ts  TipTap + Yjs 绑定
+  src/ui/                        页面与面板
+  src/pwa/register.ts            Service Worker 注册与状态
+  src/storage/webdav.ts          用户自有 WebDAV 备份客户端（凭据只存 localStorage）
+
+scripts/                启动器与工具（serve-full / serve-p2p / gen-cert / stop）
+*.cmd                   Windows 一键启停
 ```
 
 ---
@@ -134,13 +149,11 @@ scripts/                          启动器与构建/检查脚本（serve-full /
 
 ```bash
 npm run dev:full      # 方案 B（完整服务），默认 8443
-npm run dev:backend   # 仅后端 API/collab，不托管静态页
 npm run dev:p2p       # 方案 A（仅信令）
 npm run build:client  # 构建前端
 npm test              # 全量单元/集成测试（含 shared/server/mcp/client）
-npm run typecheck     # 两个 tsconfig 都检查
-npm run test:regression  # 浏览器回归脚本（可选）
 npm run mcp           # 启动本地 stdio MCP 服务（通常由 MCP 客户端调用）
+npm run typecheck     # 两个 tsconfig 都检查
 npm run stop          # 清理端口（支持 PORT=8443,8447）
 npm run cert          # 生成覆盖本机全部 IP 的证书
 ```
@@ -164,7 +177,7 @@ Windows 用户可直接双击 `start.cmd` / `stop.cmd` / `rebuild.cmd`。
 | **API 不能被 Service Worker 缓存** | 已加入 denylist，否则显示过期房间列表 |
 | **单字增量约 20 字节** | 6238 字文档实测；含帧头约 30-40 字节 |
 | **MCP 的 stdout 只能写协议 JSON** | 日志/诊断走 stderr；否则 MCP 客户端会解析失败。stdio 按行分隔 JSON-RPC |
-| **学生标识规则是整串匹配且不回改旧名单** | 修改规则会影响识别、选课与候补资格。开放期间移除不合格的候补申请，已选者保留座位且仍可 `drop` |
+| **学生标识规则是整串匹配且不回改旧名单** | 修改 `studentIdPattern` 只影响新识别/新选课；旧学生仍可退课。`drop` 不要重新校验新规则 |
 | **Excel 导出是真正 OOXML，不靠第三方库** | 生成器在 `shared/xlsx.ts`；保持零依赖、文本用 inlineStr（避免公式注入）、数字列用原生数值单元格 |
 | **HTTPS 页面不能连 ws:// 或 http 后端** | 混合内容拦截，且不报明确错误 |
 | **跨源 WSS 可用** | 实测 HTTPS 静态站可直连另一主机的 wss |
@@ -191,23 +204,16 @@ npm run build:client
 
 ---
 
-## 7. 已实现功能现状（勿重复实现）
+## 7. 当前未实现（不要误以为已存在）
 
-详细设计、接口与边界见各模块文档与 [docs/decisions.md](./docs/decisions.md)。
-
-| 功能 | 主要位置 | 文档 |
-| --- | --- | --- |
-| 文档协作与导出 | `editor/extensions.ts`、`ui/ExportPanel.tsx`、`ui/docxImport.ts`、`ui/markdownImport.ts`、`ui/HistoryPanel.tsx`、`collab/historyRestore.ts` | README / [project.md](./project.md) |
-| 行内评论 | `editor/inlineComments.ts`、`editor/CommentPanel.tsx`，Yjs 相对位置与评论线程 | [docs/inline-comments.md](./docs/inline-comments.md) |
-| 电子表格房间 | `shared/sheet.ts`、`ui/Sheet/*`、`api/rooms.ts`（`kind='sheet'`） | [公式与下拉规则](./docs/sheet-calculation.md)、[docs/excel-export.md](./docs/excel-export.md) |
-| 在线收集表 | `shared/collect.ts`、`ui/Collect/*`、`api/forms.ts`、`server/forms.ts`、`forms-store.ts`、`collect-rows.ts`；v2 ownerHash/分片/生命周期/单行改删/压实/一次性凭证转移 | [docs/decisions.md](./docs/decisions.md) |
-| 选课配额 | `shared/enroll.ts`、`ui/Enroll/*`、`api/enroll.ts`、`server/enroll.ts`、`enroll-store.ts`、`enroll-identity.ts`（HMAC 身份 token 密钥环）、`enroll-ws.ts`；生命周期、定时、名单导入与候补递补 | [候补说明](./docs/waitlist.md)、[docs/decisions.md](./docs/decisions.md) |
-| 后台导出任务 | `shared/exportJobs.ts`、`server/export-jobs.ts`、`api/exportJobs.ts`、`ui/export/useExportJobs.ts` + `ExportJobPanel.tsx`；`DATA_DIR/export-jobs/`，24h 保留、重启恢复；大规模阈值选课 ≥2000 / 收集表 ≥5000；批量 ZIP 与跨资源服务端归档仍不在任务范围 | [docs/excel-export.md](./docs/excel-export.md) |
-| Excel / CSV 导出 | `shared/xlsx.ts`、`shared/csv.ts`、`server/excel-export.ts`、`server/csv-export.ts`、`feature-api.ts` 的 `export.xlsx` / `export.csv`；Web 端大规模导出走后台任务，MCP 仍直连流式导出 | [docs/excel-export.md](./docs/excel-export.md) |
-| 本地 MCP | `packages/mcp/src/*`（stdio JSON-RPC、36 个工具、resources/prompts、进度通知、导出摘要） | [docs/mcp.md](./docs/mcp.md)（MCP 仍直连流式导出，不用 export-jobs） |
-| WebDAV 云备份 | `client/src/storage/webdav.ts` + `ui/BackupPanel.tsx`；配置/凭据只存 localStorage，PUT 原始 Yjs 快照 | [docs/decisions.md](./docs/decisions.md) |
-| 后台管理与审计 | `/admin`、`server/adminAuth.ts` / `adminGuard.ts` / `audit-store.ts`、`ui/AdminPanel.tsx` / `AuditPanel.tsx`、`api/audit.ts`；`audit.jsonl` + 创建者单系统审计 | [docs/security-audit.md](./docs/security-audit.md) |
-| 局域网跨设备验收 | 2026-12-18 真机复测通过（UDP 通告/扫码/短码兜底/P2P 退场/只读观察者）；手机端业务页可用，不承诺完整编辑 | [docs/decisions.md](./docs/decisions.md) |
+| 功能 | 状态 |
+| --- | --- |
+| WebDAV 云备份 | 已实现：`storage/webdav.ts` + `ui/BackupPanel.tsx`。配置/凭据只存 localStorage，PUT 原始 Yjs 快照（可选 JSON 副本），GET 后先校验再 `Y.applyUpdate` 合并；错误区分 401/404/409/405/超时/CORS，需目标 WebDAV 开 CORS |
+| 在线收集表（F14） | 已实现且默认私有：`/collect` + `ui/Collect/*`（`CollectWorkspace` 创建者视图、`CollectFillPage` 填写者视图）、`api/forms.ts`、`shared/ownedFeatures.ts`；服务端 `forms.ts`（v2 ownerHash/遗留存档、公开表头、HTTP 响应提交串行分片、Hocuspocus `DirectConnection` 写入、汇总）、`feature-api.ts`、`collab-factory.ts appendCollectRow`、`stack.ts passwordOf/rowWriter`；创建者凭证仅本机 localStorage，服务端只存摘要；`collect-*` 受管命名空间且要求 ownerHash；创建者视图强制服务器协同模式，填写者不连接 Y.Doc；「新建房间」含收集表入口（预填标题）；大厅「加入房间」经统一 `GET /api/join/:code` 解析进入（去除主页工具分块与页面互跳）；服务端后台 `/admin` 列出收集表摘要并可删除（断开分片连接、抑制延迟落盘并清理全部 `.ydoc`，失败回滚）；旧 v1 无凭证数据仅后台可见并可清理 |
+| 选课配额裁决（F15） | 已实现且多系统隔离：`/enroll` 学生端与 `/enroll/admin` 独立管理后台 + `ui/Enroll/*`（`EnrollPage`、`EnrollAdminPage`、`useEnrollEvents`、`enrollOptimistic`）、`api/enroll.ts`、`shared/ownedFeatures.ts`；服务端 `enroll.ts`（v2 `{systems,nonces}`、按系统串行队列、nonce 幂等、公开/管理快照、`EnrollIdentityVerifier`/`LocalPlaceholderIdentityVerifier` 与内存 identityToken）、`feature-api.ts` 多系统路由、`enroll-ws.ts?system=` 按系统广播脱敏快照；课程 CRUD 仅创建者；学生端只显示名额与本人状态，不信任请求体自报学号；旧 v1 迁移隐藏短码 `ARCH24`；「新建房间」含选课系统入口并直达管理后台；「加入房间」统一入口在无本机凭证时进入学生端、有凭证进入管理后台；创建者后台与 `/admin` 可删除整个系统（清理课程/名单/nonce/身份 token、关闭 `/enroll-ws` 连接，持久化失败回滚）；`/enroll/admin` 我创建的选课系统列表支持单条与全选批量删除（404 清理本地记录、失败保留）且悬停/长内容不再产生横向滚动条；生命周期 `phase/startAt/startedAt/closedAt` 持久化（旧 v2 缺字段按 open，新系统默认 pending），创建者接口 `POST .../{start,schedule,close}`，250ms 扫描到点自动开始并广播，未开始/已结束返回 NOT_STARTED/CLOSED、仍可查看课程，结束后学生可识别查看个人选课结果；单实例权威 |
+| 本地 MCP 与 Excel 导出 | 已实现：`packages/mcp`（stdio JSON-RPC、零第三方依赖、房间/收集表/选课/规则配置/导出工具）、`shared/src/xlsx.ts` 与 `server/src/excel-export.ts`（真实 `.xlsx`，创建者导出接口 `GET .../export.xlsx`），文档见 `docs/mcp.md`、`docs/excel-export.md`、`docs/optimization-roadmap.md` |
+| 版本恢复 | 已实现：`collab/historyRestore.ts` 取历史帧 JSON，经 `setContent` 覆盖写回 |
+| 局域网跨设备验收 | 已完成（2026-12-18 用户真机复测通过：UDP 通告/扫码/短码兜底/P2P 退场/只读观察者；手机端完整编辑不承诺，仅业务页） |
 
 ---
 
@@ -226,7 +232,13 @@ npm run build:client
 
 ## 9. 协作约定（多 Agent / 多人并行时）
 
-- [docs/plan/README.md](./docs/plan/README.md) 与三份 `docs/plan/stream-*.md` 是**历史并行工作流记录**，现已合入 dev，不是现行接口契约；不要从其中的旧 REST/Provider 样例出发编码。
-- 现行接口以源码为准：`packages/shared/src/types.ts`、`protocol.ts`、各 `packages/shared/src/*.ts` 共享契约，以及 [docs/decisions.md](./docs/decisions.md) 的 ADR；功能现状与剩余待办见 [docs/optimization-roadmap.md](./docs/optimization-roadmap.md) 与 issue #7。
-- 改 `packages/shared/` 契约时同步检查 client/server/mcp 调用方，并跑全量 `npm run typecheck && npm test`。
-- 完整协作规范（分支、合并窗口、提交格式、CI）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+本项目按三个可并行的工作流切分，各自的计划与进度见：
+
+- [docs/plan/stream-a-core.md](./docs/plan/stream-a-core.md) — 协同核心与编辑器
+- [docs/plan/stream-b-transport.md](./docs/plan/stream-b-transport.md) — 传输与服务端
+- [docs/plan/stream-c-product.md](./docs/plan/stream-c-product.md) — 存储、界面与业务形态
+
+**改 `packages/shared/` 前必须先看这三份文档的「接口约定」一节**，
+那是并行工作的公共契约。接口变更需要同步更新三份文档的进度日志。
+
+完整的协作规范（分支、合并窗口、提交格式）见 [CONTRIBUTING.md](./CONTRIBUTING.md)。

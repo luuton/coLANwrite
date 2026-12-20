@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { normalizeShortCode } from '@colanwrite/shared'
-import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import {
   DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
@@ -15,19 +14,13 @@ import {
 import {
   addEnrollCourse, closeEnrollSystem, deleteEnrollSystem, EnrollApiError,
   exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollClose, scheduleEnrollStart,
-  setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse, removeWaitlistedStudent,
+  setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse,
 } from '../../api/enroll.ts'
 import { fetchEnrollAudit } from '../../api/audit.ts'
-import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
-import { Icon } from '../LobbyIcons.tsx'
-import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
-import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
-import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
+import { BrandMark } from '../BrandMark.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
-import { copyText } from '../clipboard.ts'
-import { appShareUrl, assignWithBackend, withBackendQuery } from '../navigation.ts'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
 import { buildFileName, downloadBlob } from '../export/download.ts'
 import {
@@ -35,16 +28,15 @@ import {
   type BulkExportFormat, type BulkExportProgress,
 } from '../export/bulkExport.ts'
 import { buildEnrollArchive } from '../export/enrollArchive.ts'
-import { ExportJobPanel } from '../export/ExportJobPanel.tsx'
-import { hasActiveExportJob } from '../export/exportJobDisplay.ts'
-import { useExportJobs } from '../export/useExportJobs.ts'
 import { readCourseImportFile, type CourseImportResult } from './courseImport.ts'
-import { RosterImport } from './RosterImport.tsx'
 import { useEnrollEvents } from './useEnrollEvents.ts'
-import {
-  filterOwnedFeatures, getSelectedOwnedFeatures, toggleOwnedFeatureSelection,
-  toggleVisibleOwnedFeatureSelection,
-} from '../ownedFeatureList.ts'
+
+function formatCreatedAt(ts: number): string {
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
 
 function formatDateTime(ts: number | null): string {
   if (ts === null) return '—'
@@ -115,8 +107,11 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [error, setError] = useState<string | null>(
     invalid ? '链接中的选课系统短码格式不正确' : null,
   )
-  const visibleOwned = filterOwnedFeatures(owned, ownedQuery)
-  const selectedVisible = getSelectedOwnedFeatures(visibleOwned, selected)
+  const trimmedOwnedQuery = ownedQuery.trim().toLowerCase()
+  const visibleOwned = trimmedOwnedQuery
+    ? owned.filter((item) => item.id.toLowerCase().includes(trimmedOwnedQuery) || item.title.toLowerCase().includes(trimmedOwnedQuery))
+    : owned
+  const selectedVisible = visibleOwned.filter((item) => selected.has(item.id))
   const exportBusy = exportPhase !== null
   const busy = deleteBusy || exportBusy
   const refreshOwned = (): void => {
@@ -126,7 +121,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   }
   const openSystem = (code: string): void => {
     if (busy) return
-    assignWithBackend(`/enroll/admin?system=${encodeURIComponent(code)}`)
+    window.location.assign(`/enroll/admin?system=${encodeURIComponent(code)}`)
   }
   const handleOpen = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
@@ -136,10 +131,24 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     openSystem(code)
   }
   const toggleSelected = (id: string): void => {
-    setSelected((prev) => toggleOwnedFeatureSelection(prev, id))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
+  const allSelected = visibleOwned.length > 0 && visibleOwned.every((item) => selected.has(item.id))
   const toggleAll = (): void => {
-    setSelected((prev) => toggleVisibleOwnedFeatureSelection(prev, visibleOwned))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (allSelected) {
+        for (const item of visibleOwned) next.delete(item.id)
+      } else {
+        for (const item of visibleOwned) next.add(item.id)
+      }
+      return next
+    })
   }
   const deleteSystems = async (items: OwnedFeature[]): Promise<void> => {
     if (busy || items.length === 0) return
@@ -204,14 +213,14 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     const csv = format === 'csv'
     const ok = await dialog.confirm({
       title: csv
-        ? (single ? `导出选课系统「${single.title}」并打包为 CSV ZIP？` : `导出选中的 ${items.length} 个选课系统的 CSV ZIP？`)
-        : (single ? `导出选课系统「${single.title}」并打包为 ZIP？` : `导出选中的 ${items.length} 个选课系统？`),
+        ? (single ? `导出选课系统「${single.title}」的 CSV？` : `导出选中的 ${items.length} 个选课系统的 CSV？`)
+        : (single ? `导出选课系统「${single.title}」？` : `导出选中的 ${items.length} 个选课系统？`),
       description: csv
         ? (single
-          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .csv 扁平明细（每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表），并在浏览器本地打包为含单个文件的 ZIP。'
+          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .csv 扁平明细：每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个系统的 .csv 扁平明细（每门课每名已选学生一行，不含系统信息、课程汇总等统计工作表），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。')
         : (single
-          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .xlsx（包含课程汇总与完整名单），并在浏览器本地打包为含单个文件的 ZIP。'
+          ? '将使用当前浏览器保存的创建者凭证导出该系统的 .xlsx（包含课程汇总与完整名单）。'
           : '将依次使用当前浏览器保存的创建者凭证导出每个系统的 .xlsx（包含课程汇总与完整名单），再在浏览器本地打包为一个 ZIP。某个系统失败不会中断其余系统，但归档可能不完整。'),
       confirmText: csv ? '生成 CSV ZIP' : '生成 ZIP',
       cancelText: '取消',
@@ -223,23 +232,24 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     setError(null)
     setExportProgress(null)
     try {
-      // 单资源导出对 ≥2000 条已选名单会先确认；批量 XLSX 与 CSV 都逐项预检，不能绕过该提示。
-      const large = await findLargeBulkExports('enroll', items, async (item) => {
-        const snapshot = await fetchAdminEnrollState(item.id, item.token)
-        return snapshot.courses.reduce((sum, course) => sum + course.roster.length, 0)
-      }, setExportProgress)
-      if (large.length > 0) {
-        const largeText = large
-          .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 条已选名单`)
-          .join('；')
-        const formatLabel = csv ? 'CSV' : 'XLSX'
-        const proceed = await dialog.confirm({
-          title: '导出较大的选课结果？',
-          description: `以下选课系统达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 ${formatLabel}，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个系统吗？`,
-          confirmText: '继续导出',
-          cancelText: '取消',
-        })
-        if (!proceed) return
+      if (csv) {
+        // 单资源导出对 ≥2000 条已选名单会先确认；批量 CSV 同样逐项预检，不能绕过该提示。
+        const large = await findLargeBulkExports('enroll', items, async (item) => {
+          const snapshot = await fetchAdminEnrollState(item.id, item.token)
+          return snapshot.courses.reduce((sum, course) => sum + course.roster.length, 0)
+        }, setExportProgress)
+        if (large.length > 0) {
+          const largeText = large
+            .map((entry) => `「${entry.item.title}」（${entry.item.id}）约 ${entry.count} 条已选名单`)
+            .join('；')
+          const proceed = await dialog.confirm({
+            title: '导出较大的选课结果？',
+            description: `以下选课系统达到大规模导出提示：${largeText}。服务端会逐个在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。仍要继续导出选中的 ${items.length} 个系统吗？`,
+            confirmText: '继续导出',
+            cancelText: '取消',
+          })
+          if (!proceed) return
+        }
       }
       setExportPhase('exporting')
       setExportProgress(null)
@@ -294,32 +304,52 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   }
   return (
     <div className="enroll-page enroll-admin-page">
-      <ManagementPageHeader
-        title="选课系统 · 管理后台"
-        description="管理课程与名单，设置选课时间和校验规则。"
-        links={[
-          { href: '/enroll', label: '学生选课页面' },
-          { href: '/', label: '工作台' },
-        ]}
-        action={<a className="btn btn-primary" href={withBackendQuery('/')}>前往工作台新建 <Icon name="arrow" size={17} /></a>}
-      />
-      <main className="enroll-main management-grid">
-        <section className="lobby-card enroll-admin-list-card management-list">
-          <div className="collect-list-head">
-            <h2>我创建的选课系统 <span>{owned.length}</span></h2>
-            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={busy}>
-              <Icon name="refresh" size={16} />刷新
-            </button>
+      <header className="enroll-header">
+        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <nav className="enroll-nav" aria-label="页面导航">
+          <a href="/enroll">学生选课页面</a>
+          <a href="/">返回大厅</a>
+        </nav>
+      </header>
+      <main className="enroll-main">
+        <section className="enroll-intro">
+          <div className="enroll-intro-head">
+            <div>
+              <h1>选课系统 · 管理后台</h1>
+              <p>
+                管理后台仅供创建者进入，可管理课程、查看完整名单并安排选课时间；
+                学生端只显示名额与本人状态。
+              </p>
+            </div>
           </div>
-          <OwnedFeatureList
-            items={visibleOwned}
-            itemCount={owned.length}
-            itemName="选课系统"
-            selectedIds={selected}
-            query={ownedQuery}
-            busy={busy}
-            actions={(
-              <>
+          <p className="enroll-hint">
+            管理权限只保存在当前浏览器，没有账号体系或后门找回；换设备或清除浏览器数据前，
+            请在原设备的选课系统管理后台生成一次性转移码，并在下方使用转移码导入。
+            也可在首页「新建房间」中选择「选课系统」直接创建并进入后台。
+          </p>
+        </section>
+
+        <section className="lobby-card enroll-admin-list-card">
+          <h2>我创建的选课系统</h2>
+          {owned.length === 0 ? (
+            <p className="collect-muted">当前浏览器还没有你创建的选课系统，请先到首页「新建房间」创建一个。</p>
+          ) : (
+            <>
+              <div className="enroll-owned-toolbar">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={toggleAll}
+                    disabled={busy || visibleOwned.length === 0}
+                    aria-label="全选当前列表中的选课系统"
+                  />
+                  全选
+                </label>
+                <span className="enroll-owned-count">
+                  已选 {selectedVisible.length} / {visibleOwned.length}
+                  {trimmedOwnedQuery ? `（共 ${owned.length} 个）` : ''}
+                </span>
                 <button
                   type="button"
                   className="btn btn-primary enroll-owned-bulk-export"
@@ -344,85 +374,105 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                 >
                   {deleteBusy ? '正在删除…' : `删除所选（${selectedVisible.length}）`}
                 </button>
-              </>
-            )}
-            toolbarNotice={(
-              <>
-                <p className="collect-export-hint">
-                  单表文件由服务端生成；所选文件会在当前浏览器打包为 ZIP，失败项会单独提示。
+              </div>
+              {exportPhase === 'checking' && (
+                <p className="collect-muted" role="status">
+                  {exportProgress
+                    ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
+                    : '正在检查导出规模…'}
                 </p>
-                {exportPhase === 'checking' && (
-                  <p className="collect-muted" role="status">
-                    {exportProgress
-                      ? `正在检查导出规模 ${exportProgress.index} / ${exportProgress.total}：${exportProgress.item.title}`
-                      : '正在检查导出规模…'}
-                  </p>
+              )}
+              {exportPhase === 'exporting' && exportProgress && (
+                <p className="collect-muted" role="status">
+                  正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
+                </p>
+              )}
+              <div className="collect-join-row enroll-owned-search">
+                <input
+                  className="input room-input"
+                  value={ownedQuery}
+                  onChange={(event) => setOwnedQuery(event.target.value)}
+                  placeholder="按短码或标题筛选我创建的选课系统"
+                  aria-label="按短码或标题筛选我创建的选课系统"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy}
+                />
+                {ownedQuery.trim() && (
+                  <button type="button" className="btn-ghost" onClick={() => setOwnedQuery('')} disabled={busy}>
+                    清除
+                  </button>
                 )}
-                {exportPhase === 'exporting' && exportProgress && (
-                  <p className="collect-muted" role="status">
-                    正在导出 {exportProgress.index} / {exportProgress.total}：{exportProgress.item.title}
-                  </p>
-                )}
-              </>
-            )}
-            rowAction={(item) => (
-              <button
-                type="button"
-                className="btn-ghost enroll-owned-delete"
-                disabled={busy}
-                onClick={() => void deleteSystems([item])}
-                aria-label={`删除选课系统「${item.title}」`}
-              >
-                删除
-              </button>
-            )}
-            onQueryChange={setOwnedQuery}
-            onToggleAll={toggleAll}
-            onToggle={toggleSelected}
-            onOpen={(item) => openSystem(item.id)}
-            emptyMessage="前往工作台，在「快速新建」中选择「选课系统」。"
-            noMatchesMessage="没有匹配的选课系统。"
-            metadataText={() => '创建者管理后台'}
-          />
+              </div>
+              {visibleOwned.length === 0 ? (
+                <p className="collect-muted">没有匹配的选课系统。</p>
+              ) : (
+                <ul className="collect-form-list">
+                  {visibleOwned.map((item) => (
+                  <li key={item.id} className="enroll-owned-row">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(item.id)}
+                      onChange={() => toggleSelected(item.id)}
+                      disabled={busy}
+                      aria-label={`选择选课系统「${item.title}」`}
+                    />
+                    <button
+                      type="button"
+                      className="collect-form-item"
+                      onClick={() => openSystem(item.id)}
+                      disabled={busy}
+                    >
+                      <span className="collect-form-item-title">{item.title}</span>
+                      <span className="collect-form-item-meta">
+                        短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · 创建者管理后台
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost enroll-owned-delete"
+                      disabled={busy}
+                      onClick={() => void deleteSystems([item])}
+                      aria-label={`删除选课系统「${item.title}」`}
+                    >
+                      删除
+                    </button>
+                  </li>
+                ))}
+                </ul>
+              )}
+            </>
+          )}
           {notice && (
             <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
               {notice.text}
             </p>
           )}
-        </section>
-        <aside className="management-tools">
-          <section className="lobby-card collect-join-card">
-            <h2><Icon name="hash" />按短码打开</h2>
-            <form className="collect-join-row" onSubmit={handleOpen}>
-              <input
-                className="input room-input"
-                value={codeInput}
-                onChange={(event) => { setCodeInput(event.target.value); setError(null) }}
-                placeholder="6 位选课系统短码"
-                maxLength={8}
-                aria-label="选课系统短码"
-                autoComplete="off"
-              />
-              <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
-            </form>
-            {error && <p className="field-error" role="alert">{error}</p>}
-            <p className="collect-muted">仅可打开在当前浏览器拥有管理权限的选课系统。</p>
-          </section>
-          <section className="lobby-card transfer-code">
-            <h2><Icon name="peers" />使用转移码导入管理权限</h2>
-            <OwnerTransferRedeemForm
-              idPrefix="enroll-landing"
-              disabled={busy}
-              note="在原设备的选课系统管理后台生成 12 位一次性转移码，输入后即可在本浏览器继续管理该选课系统。"
+          <div className="collect-list-head">
+            <span>按短码打开（需在当前浏览器创建过）</span>
+            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={busy}>
+              刷新
+            </button>
+          </div>
+          <form className="collect-join-row" onSubmit={handleOpen}>
+            <input
+              className="input room-input"
+              value={codeInput}
+              onChange={(event) => { setCodeInput(event.target.value); setError(null) }}
+              placeholder="6 位选课系统短码"
+              maxLength={8}
+              aria-label="选课系统短码"
+              autoComplete="off"
             />
-          </section>
-          <ManagementPermissionHelp
-            featureName="选课系统"
-            sourceLocation="原设备的选课系统管理后台"
-            destinationLocation="新设备的选课系统管理后台列表"
-            hint="也可在首页「新建房间」中选择「选课系统」直接创建并进入后台；管理凭证丢失不影响学生选课页面继续使用。"
+            <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
+          </form>
+          {error && <p className="field-error" role="alert">{error}</p>}
+          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
+          <OwnerTransferRedeemForm
+            idPrefix="enroll-landing"
+            note="在原设备的选课系统管理后台生成 12 位一次性转移码，输入后即可在本浏览器继续管理该选课系统。"
           />
-        </aside>
+        </section>
       </main>
       <SiteFooter />
     </div>
@@ -450,8 +500,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [phaseError, setPhaseError] = useState<string | null>(null)
   const [scheduleInput, setScheduleInput] = useState('')
   const [closeScheduleInput, setCloseScheduleInput] = useState('')
-  const scheduleDirtyRef = useRef(false)
-  const closeScheduleDirtyRef = useRef(false)
   const [patternInput, setPatternInput] = useState(DEFAULT_STUDENT_ID_PATTERN)
   const [studentIdHintInput, setStudentIdHintInput] = useState('')
   const [allowlistInput, setAllowlistInput] = useState('')
@@ -476,36 +524,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [importFailures, setImportFailures] = useState<Array<{ row: number; id: string; title: string; message: string }>>([])
   const importInputRef = useRef<HTMLInputElement>(null)
 
-  const exportJobClient = useMemo(
-    () => (ownerToken ? createExportJobClient('enroll', systemId, ownerToken) : null),
-    [ownerToken, systemId],
-  )
-  const handleJobDownloaded = useCallback((job: ExportJobView, blob: Blob): void => {
-    const fileName = job.filename ?? buildFileName({
-      code: systemId, title: state?.system.title ?? systemId, extension: job.format,
-    })
-    downloadBlob(fileName, blob)
-    setNotice({
-      kind: 'ok',
-      text: job.format === 'csv'
-        ? `后台导出完成：已下载 ${fileName}（单表扁平 CSV 名单；不含系统信息/课程汇总等工作表）。`
-        : `后台导出完成：已下载 ${fileName}（含系统信息、课程汇总与完整选课名单）。`,
-    })
-  }, [systemId, state?.system.title])
-  const {
-    jobs: exportJobList, hasActiveJob, downloadingId, listLoading: exportListLoading,
-    listError: exportListError, refreshJobs: refreshExportJobs, startJob, downloadJob,
-  } = useExportJobs({
-    client: exportJobClient,
-    onDownloaded: handleJobDownloaded,
-    onAuthError: (message) => { setLoadError(message); setLoadErrorAuth(true) },
-    onJobError: (_job, message) => { setNotice({ kind: 'error', text: `后台导出任务失败：${message}` }) },
-  })
-
   // 归档与导出/删除/阶段/规则/课程/导入互斥：任一侧进行中时另一侧都不能启动。
   const archiveBlocked = archiveBusy || exportBusy || deleteBusy || importBusy ||
-    phaseBusy !== null || addBusy || ruleBusy || courseBusy !== null || refreshing ||
-    hasActiveExportJob(exportJobList)
+    phaseBusy !== null || addBusy || ruleBusy || courseBusy !== null || refreshing
 
   const refresh = useCallback(async (): Promise<void> => {
     if (!ownerToken) { setLoading(false); return }
@@ -544,24 +565,18 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   useEffect(() => {
     if (!state) return
-    // 自动刷新/学生端事件刷新不得静默覆盖管理员尚未保存的定时输入。
-    if (!scheduleDirtyRef.current) {
-      setScheduleInput(state.system.phase === 'pending' && state.system.startAt !== null
-        ? toDateTimeLocalValue(state.system.startAt)
-        : '')
-    }
-    if (!closeScheduleDirtyRef.current) {
-      setCloseScheduleInput(state.system.phase !== 'closed' && state.system.closeAt !== null
-        ? toDateTimeLocalValue(state.system.closeAt)
-        : '')
-    }
+    setScheduleInput(state.system.phase === 'pending' && state.system.startAt !== null
+      ? toDateTimeLocalValue(state.system.startAt)
+      : '')
+    setCloseScheduleInput(state.system.phase !== 'closed' && state.system.closeAt !== null
+      ? toDateTimeLocalValue(state.system.closeAt)
+      : '')
   }, [state])
 
   const currentPattern = state?.system.studentIdPattern ?? ''
   const currentHint = state?.system.studentIdHint ?? ''
   const currentAllowlistText = (state?.allowedStudentIds ?? []).join('\n')
   useEffect(() => {
-    if (!currentPattern) return
     setPatternInput(currentPattern)
     setStudentIdHintInput(currentHint)
   }, [currentPattern, currentHint])
@@ -574,9 +589,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const trimmedHintInput = normalizeStudentIdHint(studentIdHintInput)
   const allowlistParsed = parseAllowlistText(allowlistInput)
   const currentAllowlistKey = allowlistParsed.ok ? allowlistParsed.ids.join('\n') : ''
-  const idRule = patternValidation.ok ? new RegExp(`^(?:${patternValidation.value})$`) : null
-  const allowlistInvalidId = allowlistParsed.ok && idRule
-    ? allowlistParsed.ids.find((id) => !idRule.test(id)) ?? null
+  const allowlistInvalidId = allowlistParsed.ok && patternValidation.ok
+    ? allowlistParsed.ids.find((id) => !testStudentIdPattern(patternValidation.value, id)) ?? null
     : null
   const allowlistError = !allowlistParsed.ok
     ? allowlistParsed.error
@@ -605,7 +619,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setOwnerToken(null)
     setState(null)
     setLoadError(null)
-    assignWithBackend('/enroll/admin')
+    window.location.assign('/enroll/admin')
   }
 
   const handleAddCourse = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -664,25 +678,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
       if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
       else setCourseError(errorText(error))
     } finally {
-      setCourseBusy(null)
-    }
-  }
-
-  const handleRemoveWaiting = async (course: EnrollCourseState, studentId: string) => {
-    if (!ownerToken || courseBusy || archiveBusy || importBusy || state?.system.phase !== 'open') return
-    if (!await dialog.confirm({
-      title: '移除候补学生？',
-      description: `将学号 ${studentId} 从「${course.title}」的候补队列中移除。若其重新申请，将排在队尾。`,
-      confirmText: '确认移除', cancelText: '取消', danger: true,
-    })) return
-    setCourseBusy(course.id)
-    try {
-      await removeWaitlistedStudent(systemId, ownerToken, course.id, studentId)
-      setNotice({ kind: 'ok', text: '已移除候补申请。' })
-    } catch (error) {
-      setNotice({ kind: 'error', text: errorText(error) })
-    } finally {
-      await refresh()
       setCourseBusy(null)
     }
   }
@@ -876,7 +871,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       const system = await scheduleEnrollStart(systemId, ownerToken, startAt)
-      scheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: `已设置定时开始：${formatDateTime(system.startAt ?? startAt)}（到点自动开放选课）。` })
       await refresh()
     } catch (error) {
@@ -903,7 +897,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       await scheduleEnrollStart(systemId, ownerToken, null)
-      scheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: '已取消定时开始。' })
       await refresh()
     } catch (error) {
@@ -928,7 +921,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       const system = await scheduleEnrollClose(systemId, ownerToken, closeAt)
-      closeScheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: `已设置定时结束：${formatDateTime(system.closeAt ?? closeAt)}（到点自动关闭选课）。` })
       await refresh()
     } catch (error) {
@@ -955,7 +947,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       await scheduleEnrollClose(systemId, ownerToken, null)
-      closeScheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: '已取消定时结束。' })
       await refresh()
     } catch (error) {
@@ -1015,7 +1006,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
       forgetOwnedFeature('enroll', systemId)
       setOwnerToken(null)
       setState(null)
-      assignWithBackend('/enroll/admin')
+      window.location.assign('/enroll/admin')
     } catch (error) {
       if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
       else setNotice({ kind: 'error', text: `删除失败：${errorText(error)}` })
@@ -1025,14 +1016,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const [copiedLink, setCopiedLink] = useState(false)
   const handleCopyStudentLink = async (): Promise<void> => {
-    const url = appShareUrl(`/enroll?system=${encodeURIComponent(systemId)}`)
-    const ok = await copyText(url)
-    if (ok) {
+    const url = `${window.location.origin}/enroll?system=${encodeURIComponent(systemId)}`
+    try {
+      await navigator.clipboard.writeText(url)
       setCopiedLink(true)
       window.setTimeout(() => setCopiedLink(false), 2000)
-      return
+    } catch {
+      setNotice({ kind: 'error', text: `复制失败，请手动复制学生选课链接：${url}` })
     }
-    setNotice({ kind: 'error', text: `复制失败，请手动复制学生选课链接：${url}` })
   }
 
   const handleSaveRule = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -1046,19 +1037,11 @@ function AdminConsole({ systemId }: { systemId: string }) {
       return
     }
     if (!allowlistParsed.ok) { setRuleError(allowlistParsed.error); return }
-    if (allowlistInvalidId !== null || !idRule) {
-      setRuleError(`允许名单中的学号「${allowlistInvalidId}」不符合当前校验规则`)
+    const invalidAllowlistId = allowlistParsed.ids.find((id) => !testStudentIdPattern(validated.value, id))
+    if (invalidAllowlistId !== undefined) {
+      setRuleError(`允许名单中的学号「${invalidAllowlistId}」不符合当前校验规则`)
       return
     }
-    const allowed = new Set(allowlistParsed.ids)
-    const removals = state?.system.phase === 'open' ? state.courses.reduce((count, course) =>
-      count + (course.waitlist ?? []).filter(id =>
-        (allowed.size > 0 && !allowed.has(id)) || !idRule.test(id)).length, 0) : 0
-    if (removals && !await dialog.confirm({
-      title: '更新候补资格？',
-      description: `保存后将移除 ${removals} 条不符合新规则的候补申请，已选名单会保留。`,
-      confirmText: '更新规则', cancelText: '取消', danger: true,
-    })) return
     setRuleBusy(true)
     setRuleError(null)
     setNotice(null)
@@ -1083,41 +1066,16 @@ function AdminConsole({ systemId }: { systemId: string }) {
     }
   }
 
-  const startBackgroundExport = async (format: 'xlsx' | 'csv'): Promise<void> => {
-    setExportBusy(true)
-    setNotice(null)
-    try {
-      await startJob(format)
-      setNotice({
-        kind: 'ok',
-        text: format === 'csv'
-          ? '已创建 CSV 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。'
-          : '已创建 Excel 后台导出任务，正在生成；完成后会自动下载，进度见「后台导出任务」。',
-      })
-    } catch (error) {
-      if (isExportJobAuthError(error)) {
-        setLoadError(errorText(error))
-        setLoadErrorAuth(true)
-      } else {
-        setNotice({ kind: 'error', text: `创建后台导出任务失败：${errorText(error)}` })
-      }
-    } finally {
-      setExportBusy(false)
-    }
-  }
-
   const handleExportExcel = async (): Promise<void> => {
-    if (exportBusy || archiveBusy || deleteBusy || hasActiveJob || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
-        title: '创建后台导出任务？',
-        description: `当前约 ${rosterCount} 条已选名单。将创建 Excel 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间其他导出会被暂时拒绝。`,
-        confirmText: '创建后台任务',
+        title: '导出较大的选课结果？',
+        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整工作簿，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
       })
       if (!ok) return
-      await startBackgroundExport('xlsx')
-      return
     }
     setExportBusy(true)
     setNotice(null)
@@ -1135,17 +1093,15 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleExportCsv = async (): Promise<void> => {
-    if (exportBusy || archiveBusy || deleteBusy || hasActiveJob || !ownerToken || !state) return
+    if (exportBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     if (shouldConfirmLargeExport('enroll', rosterCount)) {
       const ok = await dialog.confirm({
-        title: '创建后台导出任务？',
-        description: `当前约 ${rosterCount} 条已选名单。将创建 CSV 后台导出任务：服务端按队列分块生成并写入数据目录，进度显示在「后台导出任务」，完成后当前页面会自动下载；任务与文件保留 24 小时，生成期间其他导出会被暂时拒绝。`,
-        confirmText: '创建后台任务',
+        title: '导出较大的选课结果？',
+        description: `当前约 ${rosterCount} 条已选名单。服务端会一次性在内存生成完整 CSV，数据较大时可能需要数秒并占用较多内存；生成期间该系统的其他导出会被暂时拒绝。`,
+        confirmText: '继续导出',
       })
       if (!ok) return
-      await startBackgroundExport('csv')
-      return
     }
     setExportBusy(true)
     setNotice(null)
@@ -1219,16 +1175,23 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (!ownerToken) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description="仅创建者可进入，用于管理课程、名单与选课时间。"
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: studentLink, label: '学生选课页面' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
+        <header className="enroll-header">
+          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+          <nav className="enroll-nav" aria-label="页面导航">
+            <a href="/enroll/admin">管理后台列表</a>
+            <a href={studentLink}>学生选课页面</a>
+            <a href="/">返回大厅</a>
+          </nav>
+        </header>
         <main className="enroll-main">
+          <section className="enroll-intro">
+            <div className="enroll-intro-head">
+              <div>
+                <h1>选课系统管理后台</h1>
+                <p>仅创建者可进入，用于管理课程、名单与选课时间。</p>
+              </div>
+            </div>
+          </section>
           <section className="lobby-card enroll-admin-denied" role="alert">
             <h2>仅创建者可见</h2>
             <p>当前浏览器没有选课系统 {systemId} 的管理权限，无法打开管理后台或查看完整名单。</p>
@@ -1237,8 +1200,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
               但原设备仍持有管理权限时可以生成一次性转移码，请在管理后台列表中使用转移码导入。
             </p>
             <div className="collect-state-actions">
-              <a className="btn btn-primary" href={withBackendQuery(studentLink)}>打开学生选课页面</a>
-              <a className="btn btn-ghost" href={withBackendQuery('/enroll/admin')}>返回管理后台</a>
+              <a className="btn btn-primary" href={`${studentLink}`}>打开学生选课页面</a>
+              <a className="btn btn-ghost" href="/enroll/admin">返回管理后台</a>
             </div>
           </section>
         </main>
@@ -1250,14 +1213,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (loadError && !state) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description={loadErrorAuth ? '管理权限已失效或系统已不存在。' : '无法读取管理数据。'}
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
+        <header className="enroll-header">
+          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+          <nav className="enroll-nav" aria-label="页面导航">
+            <a href="/enroll/admin">管理后台列表</a>
+            <a href="/">返回大厅</a>
+          </nav>
+        </header>
         <main className="enroll-main">
           <section className="enroll-empty" role="alert">
             <p>{loadErrorAuth ? '管理权限已失效或该系统已被删除，无法打开管理后台。' : `读取管理数据失败：${loadError}`}</p>
@@ -1277,14 +1239,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
   if (!state) {
     return (
       <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description="正在加载管理数据。"
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
+        <header className="enroll-header">
+          <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+          <nav className="enroll-nav" aria-label="页面导航">
+            <a href="/enroll/admin">管理后台列表</a>
+            <a href="/">返回大厅</a>
+          </nav>
+        </header>
         <main className="enroll-main">
           <p className="enroll-empty" role="status">
             {loading ? '正在加载管理数据…' : '暂无管理数据'}
@@ -1297,44 +1258,36 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   return (
     <div className="enroll-page enroll-admin-page">
-      <ManagementPageHeader
-        title={state.system.title}
-        description={<>管理后台 · 短码 <strong>{systemId}</strong>。完整名单仅创建者可见，学生端不会看到他人信息。</>}
-        links={[
-          { href: '/enroll/admin', label: '管理后台列表' },
-          { href: studentLink, label: '学生选课页面', target: '_blank' },
-          { href: '/', label: '工作台' },
-        ]}
-      />
+      <header className="enroll-header">
+        <a className="enroll-brand" href="/"><BrandMark size={26} /><span>coLANwrite</span></a>
+        <nav className="enroll-nav" aria-label="页面导航">
+          <a href="/enroll/admin">管理后台</a>
+          <a href={studentLink} target="_blank" rel="noreferrer">学生选课页面</a>
+          <a href="/">返回大厅</a>
+        </nav>
+      </header>
 
       <main className="enroll-main">
-        {notice && (
-          <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
-            {notice.text}
-          </p>
-        )}
-        {loadError && (
-          <p className="enroll-notice is-error" role="alert">
-            刷新失败：{loadError}。当前显示最近一次成功获取的数据。
-            {loadErrorAuth && (
-              <button type="button" className="btn-ghost" onClick={forgetAccess}>移除当前浏览器的管理权限</button>
-            )}
-          </p>
-        )}
         <section className="enroll-intro">
           <div className="enroll-intro-head">
+            <div>
+              <h1>{state.system.title}</h1>
+              <p>
+                管理后台 · 短码 <strong>{systemId}</strong>。
+                完整名单仅创建者可见，学生端不会看到他人信息。
+              </p>
+            </div>
             <div className="enroll-admin-actions">
               <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy || archiveBusy}>
-                <Icon name="refresh" size={16} />{refreshing ? '刷新中…' : '刷新管理数据'}
+                {refreshing ? '刷新中…' : '刷新管理数据'}
               </button>
-              <button type="button" className="btn btn-primary" onClick={() => void handleCopyStudentLink()}>
-                <Icon name={copiedLink ? 'check' : 'upRight'} size={16} />
+              <button type="button" className="btn-ghost" onClick={() => void handleCopyStudentLink()}>
                 {copiedLink ? '已复制学生链接' : '复制学生选课链接'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy || hasActiveJob}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy}>
                 {exportBusy ? '正在导出…' : '导出 Excel'}
               </button>
-              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy || archiveBusy || hasActiveJob}>
+              <button type="button" className="btn-secondary" onClick={() => void handleExportCsv()} disabled={exportBusy || deleteBusy || archiveBusy}>
                 导出 CSV
               </button>
               {state.system.phase === 'closed' && (
@@ -1348,7 +1301,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   {archiveBusy ? '正在归档…' : '一键归档 ZIP'}
                 </button>
               )}
-              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy || hasActiveJob}>
+              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy}>
                 {deleteBusy ? '正在删除…' : '删除选课系统'}
               </button>
             </div>
@@ -1357,29 +1310,19 @@ function AdminConsole({ systemId }: { systemId: string }) {
             <p className="collect-muted" role="status">{archiveStageText}</p>
           )}
           <p className="enroll-hint">
-            这是创建者专属页面。邀请学生选课时，请复制学生选课链接。
+            这是创建者专属页面，可查看完整名单并管理课程；请不要把本页链接当作学生选课链接分享。
           </p>
         </section>
 
-        <ExportJobPanel
-          jobs={exportJobList}
-          downloadingId={downloadingId}
-          listLoading={exportListLoading}
-          listError={exportListError}
-          onRefresh={() => { void refreshExportJobs() }}
-          retryHint="可重新点击上方导出按钮"
-          onDownload={(job) => { void downloadJob(job) }}
+        <OwnerTransferGenerator
+          kind="enroll"
+          id={systemId}
+          ownerToken={ownerToken}
+          buttonLabel="转移管理权限"
+          onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
         />
 
-        <nav className="enroll-sections" aria-label="选课管理分区">
-          <a href="#enroll-schedule"><Icon name="pulse" size={16} />选课时间</a>
-          <a href="#enroll-rules"><Icon name="settings" size={16} />身份校验</a>
-          <a href="#enroll-add"><Icon name="add" size={16} />添加课程</a>
-          <a href="#enroll-list"><Icon name="users" size={16} />课程与名单</a>
-          <a href="#enroll-access"><Icon name="lock" size={16} />权限与审计</a>
-        </nav>
-
-        <section id="enroll-schedule" className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
+        <section className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
           <div className="enroll-lifecycle-head">
             <div>
               <h2>选课进行状态</h2>
@@ -1423,7 +1366,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     className="input"
                     type="datetime-local"
                     value={scheduleInput}
-                    onChange={(event) => { scheduleDirtyRef.current = true; setScheduleInput(event.target.value); setPhaseError(null) }}
+                    onChange={(event) => { setScheduleInput(event.target.value); setPhaseError(null) }}
                     disabled={!!phaseBusy || archiveBusy || deleteBusy}
                   />
                 </label>
@@ -1470,7 +1413,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   className="input"
                   type="datetime-local"
                   value={closeScheduleInput}
-                  onChange={(event) => { closeScheduleDirtyRef.current = true; setCloseScheduleInput(event.target.value); setPhaseError(null) }}
+                  onChange={(event) => { setCloseScheduleInput(event.target.value); setPhaseError(null) }}
                   disabled={!!phaseBusy || archiveBusy || deleteBusy}
                 />
               </label>
@@ -1501,13 +1444,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section id="enroll-rules" className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
+        <section className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
           <div className="enroll-lifecycle-head">
             <div>
               <h2>学生标识校验规则（可视化配置）</h2>
               <p className="enroll-hint">
                 学生验证身份时，学号 / 学生标识必须完整匹配下面的规则。
-                修改规则会保留已选学生，但可能移除不符合条件的候补申请。允许名单只校验报名资格，不能证明填写者本人身份。
+                已有名单不会因规则变更而丢失；保存后学生端会立即生效。
               </p>
             </div>
             <span className="enroll-rule-badge">当前规则 <code>{state.system.studentIdPattern}</code></span>
@@ -1563,8 +1506,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 aria-invalid={trimmedHintInput === null ? 'true' : 'false'}
               />
             </label>
-            <RosterImport key={patternInput} disabled={ruleBusy || archiveBusy || deleteBusy || !patternValidation.ok}
-              pattern={patternInput} onApply={text => { setAllowlistInput(text); setRuleError(null) }} />
             <label htmlFor="admin-student-id-allowlist" className="enroll-rule-allowlist-field">
               <span>允许名单（可选，每行或逗号分隔，最多 {MAX_ENROLL_ALLOWLIST} 个；留空表示不启用）</span>
               <textarea
@@ -1634,7 +1575,34 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section id="enroll-add" className="lobby-card enroll-admin-add-card">
+        <AuditPanel
+          title="操作审计"
+          description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
+          className="lobby-card"
+          kindFilter={false}
+          load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
+          onAuthError={(message) => {
+            setLoadError(message)
+            setLoadErrorAuth(true)
+          }}
+          emptyText="暂无该选课系统的操作审计记录。"
+        />
+
+        {notice && (
+          <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
+            {notice.text}
+          </p>
+        )}
+        {loadError && (
+          <p className="enroll-notice is-error" role="status">
+            刷新失败：{loadError}。当前显示最近一次成功获取的数据。
+            {loadErrorAuth && (
+              <button type="button" className="btn-ghost" onClick={forgetAccess}>移除当前浏览器的管理权限</button>
+            )}
+          </p>
+        )}
+
+        <section className="lobby-card enroll-admin-add-card">
           <h2>添加课程</h2>
           <form className="enroll-admin-add-form" onSubmit={(event) => void handleAddCourse(event)} noValidate>
             <label htmlFor="admin-new-course-id">
@@ -1772,7 +1740,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section id="enroll-list" className="enroll-admin-courses" aria-label="管理课程与完整名单">
+        <section className="enroll-admin-courses" aria-label="管理课程与完整名单">
           {state.courses.length === 0 ? (
             <p className="enroll-empty">还没有课程，请在上方添加第一门课程。</p>
           ) : (
@@ -1829,24 +1797,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     )}
                   </div>
 
-                  {!!course.waitlist?.length && (
-                    <div className="enroll-roster enroll-waitlist">
-                      <h3>{state.system.phase === 'closed' ? '结束时未递补' : '候补顺序'} · {course.waitlist.length} 人</h3>
-                      {state.system.phase === 'open' && <p className="enroll-hint">退课或扩容时，系统按以下顺序自动递补。</p>}
-                      <ol className="enroll-roster-list">
-                        {course.waitlist.map((id, index) => (
-                          <li key={id}>
-                            <span className="enroll-seat">{index + 1}</span>
-                            <span className="enroll-student">{id}</span>
-                            {state.system.phase === 'open' && <button className="btn-ghost" type="button"
-                              disabled={controlsDisabled || !!courseBusy || deleteBusy || ruleBusy || !!phaseBusy}
-                              aria-label={`移除候补 ${id}`} onClick={() => void handleRemoveWaiting(course, id)}>移除</button>}
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-
                   {editing && (
                     <form className="enroll-admin-edit-form" onSubmit={(event) => void handleSaveEdit(event, course)} noValidate>
                       <label htmlFor={`admin-edit-title-${course.id}`}>
@@ -1895,28 +1845,6 @@ function AdminConsole({ systemId }: { systemId: string }) {
             })
           )}
         </section>
-
-        <div className="enroll-access" id="enroll-access">
-          <OwnerTransferGenerator
-            kind="enroll"
-            id={systemId}
-            ownerToken={ownerToken}
-            buttonLabel="转移管理权限"
-            onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
-          />
-          <AuditPanel
-            title="操作审计"
-            description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
-            className="lobby-card"
-            kindFilter={false}
-            load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
-            onAuthError={(message) => {
-              setLoadError(message)
-              setLoadErrorAuth(true)
-            }}
-            emptyText="暂无该选课系统的操作审计记录。"
-          />
-        </div>
       </main>
       <SiteFooter />
     </div>

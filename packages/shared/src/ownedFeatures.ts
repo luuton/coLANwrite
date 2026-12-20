@@ -42,33 +42,17 @@ export function loadOwnedFeatures(kind: OwnedFeatureKind): OwnedFeature[] {
   }
 }
 
-function save(kind: OwnedFeatureKind, list: OwnedFeature[]): boolean {
+function save(kind: OwnedFeatureKind, list: OwnedFeature[]): void {
   try {
     localStorage.setItem(STORAGE_KEYS[kind], JSON.stringify(list))
-    return true
-  } catch {
-    // 隐私模式或存储配额不足：返回失败，让调用方阻止在未保存凭证时继续跳转。
-    return false
-  }
+  } catch { /* 隐私模式下忽略 */ }
 }
 
-export function rememberOwnedFeature(kind: OwnedFeatureKind, feature: OwnedFeature): boolean {
-  if (!isValidOwnerToken(feature.token)) return false
+export function rememberOwnedFeature(kind: OwnedFeatureKind, feature: OwnedFeature): void {
+  if (!isValidOwnerToken(feature.token)) return
   const list = loadOwnedFeatures(kind).filter((item) => item.id !== feature.id)
   list.push(feature)
-  return save(kind, list)
-}
-
-/** 在创建/兑换凭证前探测本地存储是否可写，避免服务端返回的一次性凭证丢失。 */
-export function canPersistOwnedFeatures(): boolean {
-  const probe = 'colanwrite:ownedFeaturesProbe'
-  try {
-    localStorage.setItem(probe, '1')
-    localStorage.removeItem(probe)
-    return true
-  } catch {
-    return false
-  }
+  save(kind, list)
 }
 
 export function getOwnedFeature(kind: OwnedFeatureKind, id: string): OwnedFeature | null {

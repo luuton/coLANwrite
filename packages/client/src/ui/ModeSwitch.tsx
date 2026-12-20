@@ -1,5 +1,4 @@
 import type { CollabMode } from '@colanwrite/shared'
-import { Icon } from './LobbyIcons.tsx'
 
 interface ModeSwitchProps {
   mode: CollabMode
@@ -24,21 +23,19 @@ export function ModeSwitch({ mode, peerCount, onChange, serverDisabled = false, 
       <button
         type="button"
         className={mode === 'ws' ? 'mode-btn is-active' : 'mode-btn'}
-        aria-pressed={mode === 'ws'}
         onClick={() => { if (!serverDisabled) onChange('ws') }}
         disabled={serverDisabled}
         title={serverDisabled ? (serverDisabledReason ?? '当前服务不支持服务器模式') : '通过服务器协作，适合较大规模'}
       >
-        <Icon name="server" size={16} />服务器模式
+        服务器模式
       </button>
       <button
         type="button"
         className={mode === 'p2p' ? 'mode-btn is-active' : 'mode-btn'}
-        aria-pressed={mode === 'p2p'}
         onClick={() => onChange('p2p')}
         title="设备之间直接连接，服务可停止"
       >
-        <Icon name="peers" size={16} />P2P 直连
+        P2P 直连
         {p2pRisky && <span className="mode-warn" title="人数较多时延迟明显">!</span>}
       </button>
     </div>

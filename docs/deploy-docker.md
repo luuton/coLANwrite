@@ -20,11 +20,10 @@ docker compose up -d
 docker compose logs -f
 ```
 
-默认端口映射为 `127.0.0.1:8843:8443`：只绑定宿主机回环地址，由宿主机 Nginx 终止 TLS 并对外。
+默认只绑定 `127.0.0.1:8843`，由宿主机 Nginx 终止 TLS 并对外。
 容器内部仍使用 HTTPS，证书从宿主机只读挂载。
 
-如果要从其他机器直接访问，可把端口映射改为 `"8443:8443"`，并确保证书覆盖访问地址、安全组已放行；
-公网部署更推荐仍由宿主机 Nginx 在 443（或自定义入口端口）终止 TLS 并保留限流。
+如果要从其他机器直接访问，可改成 `"8443:8443"`，但公网部署建议保留 Nginx 限流。
 
 ## 与现有 systemd 部署切换
 
@@ -82,10 +81,9 @@ volumes:
 因此 compose 中设置了 `COLANWRITE_AUTO_CERT: "0"`，由宿主机负责证书更新。
 私钥不要打进镜像，也不要提交仓库。
 
-如果后端域名使用 Let's Encrypt 等外部证书，可让宿主机 Nginx 直接引用该证书文件（例如
-`/etc/letsencrypt/live/<域名>/fullchain.pem` 与 `privkey.pem`），并配置续期后的部署钩子：
-证书变化后执行 `nginx -t && systemctl reload nginx`。后端容器可以继续使用内部自签/Origin 证书，
-Nginx 对上游关闭校验（`proxy_ssl_verify off`）即可。
+如果后端域名使用 DPanel / acme.sh 签发的 Let's Encrypt 证书，可以让 Nginx 直接引用
+证书目录，并配置宿主机定时任务：证书变化后执行 `nginx -t && systemctl reload nginx`。
+后端容器可以继续使用内部 Origin 证书，Nginx 对上游关闭校验即可。
 
 ## 局域网发现
 
@@ -105,15 +103,14 @@ network_mode: host
 
 ## 选择运行模式
 
-同一镜像通过环境变量 `COLANWRITE_MODE` 选择后端形态，修改后重启容器即可。
-镜像的 `ENTRYPOINT` 是 `docker-entrypoint.sh`，它只读取 `COLANWRITE_MODE` 环境变量，**不会转发 `command` 参数**。
+同一镜像通过环境变量 `COLANWRITE_MODE` 选择后端形态，修改后重启容器即可：
 
 | 模式 | 页面 | `/api` | `/collab` | `/signaling` | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `full`（默认） | ✅ | ✅ | ✅ | ✅ | 完整服务，适合服务器模式 |
 | `backend` | — | ✅ | ✅ | ✅ | 只提供后端，页面由静态站托管 |
-| `p2p` | ✅ | ✅ | — | ✅ | P2P 模式，服务器可退场；仍提供页面与 `/api` |
-| `signal` | — | ⚠️ 仅 `/api/info`、`/api/health` | — | ✅ | 仅 P2P 握手；其余 `/api/*` 返回 404 |
+| `p2p` | ✅ | — | — | ✅ | P2P 模式，服务器可退场 |
+| `signal` | — | — | — | ✅ | 仅 P2P 握手 |
 
 示例：
 
@@ -133,29 +130,21 @@ curl -sk https://127.0.0.1:8843/api/info | grep '"mode"'
 说明：
 
 - 模式在容器启动时确定，可通过 `/api/info` 的 `mode` 字段确认
-- `/api/info` 返回的 `mode` 值为 `full` / `backend` / `p2p` / `signaling`（注意环境变量用 `signal`，接口字段为 `signaling`）
-- `/api/info` 与 `/api/health` 在任何模式下都可用；`signal` 模式下其余 `/api/*` 返回 404
-- `signal` 模式不提供 `/collab` 与静态页，管理入口也不可用
+- `signal` 模式不提供 `/api`、`/collab` 与静态页，管理入口也不可用
 - Nginx 配置无需随模式变化，仍代理 `127.0.0.1:8843`
-- 切到 `full` 后 `/admin`、房间 API、收集表/选课接口与服务器模式恢复
+- 当前服务器使用 `signal`；切到 `full` 后 `/admin`、房间 API、服务器模式恢复
 
 ## 只启动后端
 
-页面由 Cloudflare Pages 等静态站提供时，可以让容器不提供静态页——设置环境变量 `COLANWRITE_MODE: "backend"`：
+页面由 Cloudflare Pages 等静态站提供时，可以让容器不提供静态页：
 
 ```yaml
 services:
   colanwrite:
-    environment:
-      COLANWRITE_MODE: "backend"
+    command: ["node", "--experimental-strip-types", "scripts/serve-full.ts", "--no-static"]
 ```
 
-不要用 compose `command: ["node", ..., "serve-full.ts", "--no-static"]` 切模式：镜像 `ENTRYPOINT` 只读
-`COLANWRITE_MODE`，不会把 `command` 里的参数传给 Node，结果仍按默认模式启动。若确需自定义启动命令，
-必须显式覆盖 `entrypoint`（例如 `entrypoint: ["node", "--experimental-strip-types", "scripts/serve-full.ts", "--no-static"]`），
-同时保留 `environment` 中的端口、证书、发现开关等配置。
-
-前端用 `?server=https://<域名>`（经宿主机 Nginx 443）指向后端；若改为映射 `8443:8443` 并重新生成包含该地址的证书，也可用 `?server=https://<主机IP>:8443`。
+前端用 `?server=https://<主机IP>:8843` 指向后端（或经 Nginx 的 443）。
 
 ## 仅 P2P 信令
 
@@ -166,8 +155,8 @@ services:
 docker compose -f docker-compose.signal.yml up -d --build
 ```
 
-- 只提供 `/signaling`；`/api/info` 与 `/api/health` 仍可用（`mode` 为 `signaling`）
-- 其余 `/api/*` 返回 404
+- 只提供 `/signaling`
+- `/api/*` 返回 404
 - 健康检查使用 TCP 连接，不再请求 `/api/health`
 - 前端 P2P 模式在本地生成房间短码，不依赖房间 API
 - 证书仍需挂载；私钥不要让容器以外的人读取
@@ -208,13 +197,13 @@ services:
       dockerfile: Dockerfile
     container_name: colanwrite
     restart: unless-stopped
+    command: ["node", "--experimental-strip-types", "scripts/serve-full.ts", "--no-static"]
     ports:
       - "127.0.0.1:8843:8443"
     env_file:
       - ./colanwrite.env
     environment:
       PORT: "8443"
-      COLANWRITE_MODE: "backend"
       COLANWRITE_DISCOVERY: "0"
     volumes:
       - /opt/colanwrite/packages/server/certs:/app/packages/server/certs:ro
@@ -224,9 +213,7 @@ services:
 要点：
 
 - `colanwrite.env` 保存 `ADMIN_TOKEN` 与 `LOG_LEVEL`，权限 600，不要提交
-- 用 `COLANWRITE_MODE: "backend"` 只跑后端，不要写 `command` 追加 `--no-static`（原因见上节）
-- 数据目录建议直接绑定原 `packages/server/data`；**如果之前使用默认 Compose 命名卷 `colanwrite-data`**（Dockge/Compose 卷列表中可能显示为 `colanwrite_data` 或带栈名前缀），
-  切换为绑定挂载前必须先停容器、把卷内数据复制到宿主目录并 `chown -R 1000:1000`，否则会以空目录启动、看不到原房间与收集表/选课数据（原数据仍在卷里）
+- 数据目录建议直接绑定原 `packages/server/data`，迁移时先 `chown -R 1000:1000`
 - 证书目录只读挂载；私钥权限需让容器内 UID 1000 可读（`root:1000 640`）
 - 只绑回环，由宿主机 Nginx 继续代理到 `127.0.0.1:8843`
 - 从 systemd 切换前先 `systemctl stop/disable colanwrite`，避免端口冲突

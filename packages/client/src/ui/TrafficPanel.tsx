@@ -1,4 +1,3 @@
-import { Icon } from './LobbyIcons.tsx'
 interface TrafficPanelProps {
   lastUpdateBytes: number
   totalUpdateBytes: number
@@ -28,7 +27,7 @@ export function TrafficPanel({ lastUpdateBytes, totalUpdateBytes, persistence }:
   return (
     <section className="traffic-panel" aria-label="流量统计">
       <header className="panel-header">
-        <h2><Icon name="pulse" size={17} /> 流量</h2>
+        <h2>流量</h2>
       </header>
 
       <dl className="metric-grid">

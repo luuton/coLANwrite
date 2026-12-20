@@ -61,7 +61,7 @@ jobs:
           test -f packages/client/dist/sw.js || { echo "缺少 Service Worker"; exit 1; }
           echo "构建产物完整"
 
-  # 契约文件变更检查：改动公共接口时提醒需要同步调用方与测试
+  # 契约文件变更检查：改动公共接口时提醒需要三线确认
   contract-check:
     name: contract-check
     runs-on: ubuntu-latest
@@ -95,12 +95,12 @@ jobs:
 
           if [ -n "$CONTRACT" ]; then
             echo ""
-            echo "::warning::本次改动涉及公共契约文件，需要同步检查调用方与测试："
+            echo "::warning::本次改动涉及公共契约文件，需要三线共同确认："
             echo -e "$CONTRACT"
             echo ""
             echo "按 CONTRIBUTING.md 第 4 节执行："
-            echo "  1. 同步更新 client/server/mcp 调用方与测试"
-            echo "  2. 提交信息标注 [契约变更]，大改走 PR 或临时分支 review"
+            echo "  1. 在三份 docs/plan/*.md 的进度日志各记一条"
+            echo "  2. 提交信息标注 [契约变更]"
             # 只警告不阻断：契约变更是正常工作，需要的是提醒而非拦截
           else
             echo "未涉及公共契约文件"

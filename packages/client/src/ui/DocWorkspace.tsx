@@ -1,4 +1,3 @@
-import { Icon } from './LobbyIcons.tsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode, PeerInfo } from '@colanwrite/shared'
 import type { CollabSession } from '../collab/useCollab.ts'
@@ -17,7 +16,6 @@ import { BackupPanel } from './BackupPanel.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { PwaPanel } from './PwaPanel.tsx'
 import { REPO_URL } from './SiteFooter.tsx'
-import { withBackendQuery } from './navigation.ts'
 
 interface DocWorkspaceProps {
   collab: CollabSession
@@ -151,13 +149,6 @@ export function DocWorkspace({
     const scroller = editor.view.dom.closest('.editor-scroll') as HTMLElement | null
     let stopped = false
 
-    const stopOnUserScroll = (): void => {
-      setFollowedClientId(null)
-    }
-    const stopOnLocalKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Shift' || event.key === 'Control' || event.key === 'Alt' || event.key === 'Meta') return
-      setFollowedClientId(null)
-    }
     const scrollToPeer = (): void => {
       if (stopped || editor.isDestroyed) return
       const range = resolveFollowRange(editor, awareness, followPeerId)
@@ -166,33 +157,22 @@ export function DocWorkspace({
       const end = Math.min(Math.max(range.to, range.from + 1), editor.state.doc.content.size)
       scrollRangeIntoView(editor, range.from, end)
     }
-    // 只在对端 awareness 状态真正变化时滚动；忽略本机选区、查找装饰、本地输入等事务，
-    // 避免用户用键盘/大纲/查找定位后立即被拉回对端位置。
-    let lastPeerCursor = ''
-    const onAwarenessChange = (): void => {
-      const states = awareness.getStates() as Map<number, { cursor?: unknown; selection?: unknown }>
-      const peerState = states.get(followPeerId)
-      const cursorKey = JSON.stringify(peerState?.cursor ?? peerState?.selection ?? null)
-      if (cursorKey === lastPeerCursor) return
-      const hadPrevious = lastPeerCursor !== ''
-      lastPeerCursor = cursorKey
-      if (hadPrevious) scrollToPeer()
+    const stopOnUserScroll = (): void => {
+      setFollowedClientId(null)
     }
-    const initialPeer = (awareness.getStates() as Map<number, { cursor?: unknown; selection?: unknown }>).get(followPeerId)
-    lastPeerCursor = JSON.stringify(initialPeer?.cursor ?? initialPeer?.selection ?? null)
 
     scrollToPeer()
-    awareness.on('change', onAwarenessChange)
+    awareness.on('change', scrollToPeer)
+    editor.on('transaction', scrollToPeer)
     scroller?.addEventListener('pointerdown', stopOnUserScroll)
     scroller?.addEventListener('wheel', stopOnUserScroll, { passive: true })
-    scroller?.addEventListener('keydown', stopOnLocalKey)
 
     return () => {
       stopped = true
-      awareness.off('change', onAwarenessChange)
+      awareness.off('change', scrollToPeer)
+      editor.off('transaction', scrollToPeer)
       scroller?.removeEventListener('pointerdown', stopOnUserScroll)
       scroller?.removeEventListener('wheel', stopOnUserScroll)
-      scroller?.removeEventListener('keydown', stopOnLocalKey)
     }
   }, [editor, followPeerId, collab.provider])
 
@@ -200,8 +180,6 @@ export function DocWorkspace({
     <main className="app-main">
       <EditorPane
         editor={editor}
-        doc={collab.doc}
-        author={selfName}
         editable={!replaying && !isReadOnly}
         loading={loading}
         followName={followedPeer?.name ?? null}
@@ -213,11 +191,16 @@ export function DocWorkspace({
           selfName={selfName}
           selfColor={selfColor}
           selfReadOnly={isReadOnly}
-          mode={mode}
           followedClientId={followedPeer?.clientId ?? null}
           onToggleFollow={toggleFollow}
         />
         <OutlinePanel editor={editor} synced={collab.status.synced} />
+        <BackendPanel backend={collab.backend} />
+        <TrafficPanel
+          lastUpdateBytes={collab.lastUpdateBytes}
+          totalUpdateBytes={collab.totalUpdateBytes}
+          persistence={collab.persistence}
+        />
         <HistoryPanel
           history={collab.history}
           historySize={collab.historySize}
@@ -227,23 +210,17 @@ export function DocWorkspace({
         />
         <ExportPanel editor={editor} room={room} editable={!replaying && !isReadOnly} />
         <BackupPanel doc={collab.doc} editor={editor} room={room} isReadOnly={isReadOnly} replaying={replaying} />
-        <BackendPanel backend={collab.backend} />
-        <TrafficPanel
-          lastUpdateBytes={collab.lastUpdateBytes}
-          totalUpdateBytes={collab.totalUpdateBytes}
-          persistence={collab.persistence}
-        />
         <PwaPanel />
         <section className="help-panel">
-          <header className="panel-header"><h2><Icon name="guide" size={17} /> 提示</h2></header>
+          <header className="panel-header"><h2>提示</h2></header>
           <ul>
             <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
             <li>超过 13 人建议切回服务器模式。</li>
             <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
             <li>
-              <a className="inline-link" href={withBackendQuery('/guide')}>使用指南</a>
+              <a className="inline-link" href="/guide">使用指南</a>
               <span aria-hidden="true"> · </span>
-              <a className="inline-link" href={withBackendQuery('/status')}>连接诊断</a>
+              <a className="inline-link" href="/status">连接诊断</a>
               <span aria-hidden="true"> · </span>
               <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
                 GitHub
