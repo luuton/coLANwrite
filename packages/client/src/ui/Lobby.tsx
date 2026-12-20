@@ -18,6 +18,7 @@ import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
 import { canPersistOwnedFeatures, forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { createEnrollSystem } from '../api/enroll.ts'
+import { normalizeEnrollTitle } from '@colanwrite/shared/enroll'
 import { deleteForm, FormApiError } from '../api/forms.ts'
 import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
@@ -247,18 +248,21 @@ export function Lobby({
       return
     }
     // 仅确认后才从弹窗取回已校验的选择和口令；初始口令始终为空，由弹窗自己的输入决定。
-    const chosen = { id: initial, password: '' }
+    const defaultEnrollTitle = `${userName.trim().slice(0, 40) || '我的'} 的选课系统`
+    const chosen = { id: initial, password: '', enrollTitle: '' }
     const ok = await dialog.custom({
       title: '新建房间或应用',
       render: ({ close }) => (
         <TemplatePicker
           initial={initial}
           password={chosen.password}
+          defaultEnrollTitle={defaultEnrollTitle}
           allowServerApps={modeRef.current !== 'p2p'}
           onCancel={() => close(false)}
-          onConfirm={(choice, secret) => {
+          onConfirm={(choice, secret, meta) => {
             chosen.id = choice
             chosen.password = secret
+            chosen.enrollTitle = meta?.title ?? ''
             close(true)
           }}
         />
@@ -282,7 +286,7 @@ export function Lobby({
       setCreating(true)
       setError(null)
       try {
-        const title = `${userName.trim().slice(0, 40) || '我的'} 的选课系统`
+        const title = normalizeEnrollTitle(chosen.enrollTitle) ?? defaultEnrollTitle
         const created = await createEnrollSystem(title)
         if (!rememberOwnedFeature('enroll', {
           id: created.system.id,

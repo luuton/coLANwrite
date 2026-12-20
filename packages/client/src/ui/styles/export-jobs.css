@@ -104,7 +104,8 @@
   .template-card.is-selected,
   .mode-btn.is-active,
   .sheet-cell.is-selected,
-  .sheet-tab.is-active {
+  .sheet-tab.is-active,
+  .enroll-sections button[aria-selected="true"] {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }
@@ -129,7 +130,7 @@
   .management-page-nav a,
   .management-page-nav .collect-back-link,
   .collect-back-link,
-  .enroll-sections a,
+  .enroll-sections button,
   .history-actions .btn-ghost,
   .collect-summary-refresh {
     min-height: 44px;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
 import { normalizeShortCode } from '@colanwrite/shared'
 import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import {
@@ -99,6 +99,23 @@ function parseAllowlistText(text: string): { ok: true; ids: string[] } | { ok: f
     return { ok: false, error: `允许名单最多包含 ${MAX_ENROLL_ALLOWLIST} 个学号` }
   }
   return { ok: true, ids }
+}
+
+const ENROLL_ADMIN_TABS = [
+  { id: 'enroll-schedule', label: '选课时间', icon: 'pulse' },
+  { id: 'enroll-rules', label: '身份校验', icon: 'settings' },
+  { id: 'enroll-add', label: '添加课程', icon: 'add' },
+  { id: 'enroll-list', label: '课程与名单', icon: 'users' },
+  { id: 'enroll-access', label: '权限与审计', icon: 'lock' },
+] as const
+
+type EnrollAdminTabId = (typeof ENROLL_ADMIN_TABS)[number]['id']
+
+function tabIdFromHash(hash: string): EnrollAdminTabId | null {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash
+  if (!raw) return null
+  const match = ENROLL_ADMIN_TABS.find((tab) => tab.id === raw)
+  return match ? match.id : null
 }
 
 function AdminLanding({ invalid }: { invalid?: string }) {
@@ -301,7 +318,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
           { href: '/enroll', label: '学生选课页面' },
           { href: '/', label: '工作台' },
         ]}
-        action={<a className="btn btn-primary" href={withBackendQuery('/')}>前往工作台新建 <Icon name="arrow" size={17} /></a>}
+        action={<a className="btn btn-secondary" href={withBackendQuery('/')}>前往工作台新建 <Icon name="arrow" size={17} /></a>}
       />
       <main className="enroll-main management-grid">
         <section className="lobby-card enroll-admin-list-card management-list">
@@ -380,7 +397,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             onToggleAll={toggleAll}
             onToggle={toggleSelected}
             onOpen={(item) => openSystem(item.id)}
-            emptyMessage="前往工作台，在「快速新建」中选择「选课系统」。"
+            emptyMessage="创建后即可管理课程、名单与选课时间。"
             noMatchesMessage="没有匹配的选课系统。"
             metadataText={() => '创建者管理后台'}
           />
@@ -403,7 +420,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
                 aria-label="选课系统短码"
                 autoComplete="off"
               />
-              <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
+              <button type="submit" className="btn btn-primary" disabled={!codeInput.trim() || busy} aria-label="打开选课系统管理后台">打开</button>
             </form>
             {error && <p className="field-error" role="alert">{error}</p>}
             <p className="collect-muted">仅可打开在当前浏览器拥有管理权限的选课系统。</p>
@@ -439,6 +456,58 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [loadErrorAuth, setLoadErrorAuth] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const requestIdRef = useRef(0)
+  const tabListRef = useRef<HTMLDivElement>(null)
+  const [activeTab, setActiveTab] = useState<EnrollAdminTabId>(
+    () => (typeof window === 'undefined' ? null : tabIdFromHash(window.location.hash)) ?? 'enroll-schedule',
+  )
+  const selectTab = useCallback((id: EnrollAdminTabId): void => {
+    setActiveTab(id)
+    if (typeof window === 'undefined' || window.location.hash === `#${id}`) return
+    const url = new URL(window.location.href)
+    url.hash = id
+    window.history.replaceState(window.history.state, '', url.toString())
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onHashChange = (): void => {
+      const next = tabIdFromHash(window.location.hash)
+      if (next) setActiveTab(next)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
+  // 窄屏下标签栏可横向滚动，切换/深链进入时把当前标签带回可视区
+  useEffect(() => {
+    const list = tabListRef.current
+    const active = list?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')
+    if (!list || !active) return
+    const start = active.offsetLeft
+    const end = start + active.offsetWidth
+    const padding = 8
+    if (start - padding < list.scrollLeft) list.scrollLeft = Math.max(0, start - padding)
+    else if (end + padding > list.scrollLeft + list.clientWidth) list.scrollLeft = end + padding - list.clientWidth
+  }, [activeTab])
+
+  const handleTabListKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End']
+    if (!keys.includes(event.key)) return
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    if (tabs.length === 0) return
+    const selectedIndex = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true')
+    const base = selectedIndex >= 0 ? selectedIndex : 0
+    let nextIndex = base
+    if (event.key === 'ArrowLeft') nextIndex = (base - 1 + tabs.length) % tabs.length
+    else if (event.key === 'ArrowRight') nextIndex = (base + 1) % tabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = tabs.length - 1
+    event.preventDefault()
+    const next = tabs[nextIndex]!
+    const nextId = next.dataset.tabId as EnrollAdminTabId | undefined
+    if (nextId) selectTab(nextId)
+    next.focus()
+  }
 
   const [newId, setNewId] = useState('')
   const [newTitle, setNewTitle] = useState('')
@@ -1371,15 +1440,35 @@ function AdminConsole({ systemId }: { systemId: string }) {
           onDownload={(job) => { void downloadJob(job) }}
         />
 
-        <nav className="enroll-sections" aria-label="选课管理分区">
-          <a href="#enroll-schedule"><Icon name="pulse" size={16} />选课时间</a>
-          <a href="#enroll-rules"><Icon name="settings" size={16} />身份校验</a>
-          <a href="#enroll-add"><Icon name="add" size={16} />添加课程</a>
-          <a href="#enroll-list"><Icon name="users" size={16} />课程与名单</a>
-          <a href="#enroll-access"><Icon name="lock" size={16} />权限与审计</a>
-        </nav>
+        <div ref={tabListRef} className="enroll-sections" role="tablist" aria-label="选课管理分区" onKeyDown={handleTabListKeyDown}>
+          {ENROLL_ADMIN_TABS.map((tab) => {
+            const isActive = activeTab === tab.id
+            return (
+              <button
+                key={tab.id}
+                id={`enroll-tab-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                aria-controls={tab.id}
+                tabIndex={isActive ? 0 : -1}
+                data-tab-id={tab.id}
+                className={`enroll-tab${isActive ? ' is-active' : ''}`}
+                onClick={() => selectTab(tab.id)}
+              >
+                <Icon name={tab.icon} size={16} />{tab.label}
+              </button>
+            )
+          })}
+        </div>
 
-        <section id="enroll-schedule" className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
+        <section
+          id="enroll-schedule"
+          className="lobby-card enroll-lifecycle-card enroll-tab-panel"
+          role="tabpanel"
+          aria-labelledby="enroll-tab-enroll-schedule"
+          hidden={activeTab !== 'enroll-schedule'}
+        >
           <div className="enroll-lifecycle-head">
             <div>
               <h2>选课进行状态</h2>
@@ -1501,7 +1590,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section id="enroll-rules" className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
+        <section
+          id="enroll-rules"
+          className="lobby-card enroll-rule-card enroll-tab-panel"
+          role="tabpanel"
+          aria-labelledby="enroll-tab-enroll-rules"
+          hidden={activeTab !== 'enroll-rules'}
+        >
           <div className="enroll-lifecycle-head">
             <div>
               <h2>学生标识校验规则（可视化配置）</h2>
@@ -1635,7 +1730,14 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section id="enroll-add" className="lobby-card enroll-admin-add-card">
+        <div
+          id="enroll-add"
+          className="enroll-tab-panel enroll-tab-panel-add"
+          role="tabpanel"
+          aria-labelledby="enroll-tab-enroll-add"
+          hidden={activeTab !== 'enroll-add'}
+        >
+        <section className="lobby-card enroll-admin-add-card">
           <h2>添加课程</h2>
           <form className="enroll-admin-add-form" onSubmit={(event) => void handleAddCourse(event)} noValidate>
             <label htmlFor="admin-new-course-id">
@@ -1772,10 +1874,17 @@ function AdminConsole({ systemId }: { systemId: string }) {
             </div>
           )}
         </section>
+        </div>
 
-        <section id="enroll-list" className="enroll-admin-courses" aria-label="管理课程与完整名单">
+        <section
+          id="enroll-list"
+          className="enroll-admin-courses enroll-tab-panel"
+          role="tabpanel"
+          aria-labelledby="enroll-tab-enroll-list"
+          hidden={activeTab !== 'enroll-list'}
+        >
           {state.courses.length === 0 ? (
-            <p className="enroll-empty">还没有课程，请在上方添加第一门课程。</p>
+            <p className="enroll-empty">还没有课程，请先在「添加课程」标签页添加第一门课程。</p>
           ) : (
             state.courses.map((course) => {
               const editing = editingId === course.id
@@ -1897,7 +2006,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <div className="enroll-access" id="enroll-access">
+        <div
+          className="enroll-access enroll-tab-panel"
+          id="enroll-access"
+          role="tabpanel"
+          aria-labelledby="enroll-tab-enroll-access"
+          hidden={activeTab !== 'enroll-access'}
+        >
           <OwnerTransferGenerator
             kind="enroll"
             id={systemId}

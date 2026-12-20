@@ -44,7 +44,7 @@ try {
   const id = new URL(admin.url()).searchParams.get('system')!
   const ids = ['00101', '00102', '00103']
   const bytes = buildXlsx([{ name: '班级', rows: [['姓名', '学号'], ...ids.map((s, i) => ['示例' + i, s])] }])
-  await admin.locator('#admin-new-course-id').waitFor()
+  await admin.getByRole('tab', { name: '身份校验', exact: true }).click()
   await admin.getByLabel('导入班级名单').setInputFiles({
     name: '示例班级.xlsx', buffer: Buffer.from(bytes), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   })
@@ -55,14 +55,19 @@ try {
   assert.equal(await admin.locator('#admin-student-id-allowlist').inputValue(), ids.join('\n'))
   await button(admin, '保存校验规则').click()
   await admin.getByText(/已保存学生标识校验规则与允许名单/).waitFor()
+  await admin.getByRole('tab', { name: '添加课程', exact: true }).click()
+  await admin.locator('#admin-new-course-id').waitFor()
   await admin.locator('#admin-new-course-id').fill('test')
   await admin.locator('#admin-new-course-title').fill('候补测试')
   await admin.locator('#admin-new-course-capacity').fill('1')
   await button(admin, '添加课程').click()
+  await admin.getByRole('tab', { name: '课程与名单', exact: true }).click()
   await admin.locator('.enroll-admin-course').waitFor()
+  await admin.getByRole('tab', { name: '选课时间', exact: true }).click()
   await button(admin, '手动开始选课').click()
   await confirm(admin, '开始选课')
   await button(admin, '关闭选课').waitFor()
+  await admin.getByRole('tab', { name: '课程与名单', exact: true }).click()
 
   const url = '/enroll?system=' + id
   const [a, b, c] = await Promise.all([open(url), open(url, true), open(url)])

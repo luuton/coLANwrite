@@ -293,15 +293,19 @@ async function main(url: string): Promise<void> {
   log('⑪ 选课系统管理后台打开成功')
 
   // ---------- 11b. 学生选课/退课 → 管理后台自动同步名单（不点刷新） ----------
+  await page.getByRole('tab', { name: '添加课程', exact: true }).click()
   await page.locator('#admin-new-course-id').fill('cs101')
   await page.locator('#admin-new-course-title').fill('分布式系统')
   await page.locator('#admin-new-course-capacity').fill('5')
   await page.getByRole('button', { name: '添加课程', exact: true }).click()
+  await page.getByRole('tab', { name: '课程与名单', exact: true }).click()
   await page.locator('.enroll-card', { hasText: '分布式系统' }).waitFor()
+  await page.getByRole('tab', { name: '选课时间', exact: true }).click()
   await page.getByRole('button', { name: '手动开始选课', exact: true }).click()
   await page.getByRole('dialog').waitFor()
   await page.getByRole('dialog').getByRole('button', { name: '开始选课', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'detached' })
+  await page.getByRole('tab', { name: '课程与名单', exact: true }).click()
 
   const student = await newPage('回归学生')
   await student.goto(`${url}enroll?system=${enrollSystemId}`)

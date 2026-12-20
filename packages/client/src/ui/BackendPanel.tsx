@@ -152,10 +152,11 @@ interface BackendFormProps {
 function BackendForm({ initial, isSecurePage, onSave, onReset }: BackendFormProps) {
   const [input, setInput] = useState(initial)
   const [error, setError] = useState<string | null>(null)
-  const preview = normalizeBackendOrigin(input, isSecurePage)
+  // 未写协议时统一按 HTTPS 补全；显式填写的 http:// 仍按用户输入保留。
+  const preview = normalizeBackendOrigin(input, true)
 
   const save = (): void => {
-    const normalized = normalizeBackendOrigin(input, isSecurePage)
+    const normalized = normalizeBackendOrigin(input, true)
     if (!normalized) {
       setError('地址格式不正确，示例：192.168.1.104:8443')
       return
@@ -176,6 +177,10 @@ function BackendForm({ initial, isSecurePage, onSave, onReset }: BackendFormProp
         className="dialog-input"
         value={input}
         onChange={(e) => { setInput(e.target.value); setError(null) }}
+        onBlur={() => {
+          const normalized = normalizeBackendOrigin(input, true)
+          if (normalized) setInput(normalized)
+        }}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) save() }}
         placeholder="192.168.1.104:8443"
         aria-label="服务地址"
@@ -186,7 +191,7 @@ function BackendForm({ initial, isSecurePage, onSave, onReset }: BackendFormProp
       {error && <p className="field-error" role="alert">{error}</p>}
 
       <p className="metric-note">
-        填写主机与端口即可。保存后会重新加载页面并更新链接中的服务地址。「恢复同源」会使用当前页面所在的地址。
+        填写主机与端口即可，会自动补齐 https://；如需使用 http:// 请显式填写。保存后会重新加载页面并更新链接中的服务地址。「恢复同源」会使用当前页面所在的地址。
       </p>
 
       <button

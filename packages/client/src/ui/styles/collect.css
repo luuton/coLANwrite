@@ -162,10 +162,74 @@
 .collect-builder-col .input { padding: 6px 8px; font-size: 0.8125rem; }
 .collect-builder-required { display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; cursor: pointer; }
 .collect-builder-required input { accent-color: var(--primary); margin: 0; }
-.collect-builder-options { grid-column: 2 / -1; min-height: 50px; font-size: 0.75rem !important; }
+.collect-builder-options { grid-column: 2 / -1; min-height: 50px; font-size: 0.8125rem; }
 .collect-builder-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .collect-builder-actions .btn { padding: 8px 14px; }
 .collect-builder-hint { flex: 1 1 200px; font-size: 0.75rem; color: var(--text-faint); line-height: 1.45; }
+.collect-builder-head-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.collect-builder-preview-link {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--primary-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.collect-builder-preview-link:hover { border-color: var(--primary); color: var(--primary); }
+
+/* 桌面端让填写预览随长表单吸顶滚动；单列布局时给跳转链接留出滚动边距 */
+@media (min-width: 901px) {
+  .collect-builder .builder-preview {
+    position: sticky;
+    top: 20px;
+    align-self: start;
+    max-height: calc(100vh - 40px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+@media (max-width: 900px) {
+  .collect-builder-preview-link { display: inline-flex; }
+  .collect-builder .builder-preview { scroll-margin-top: 12px; }
+}
+
+/* 小屏/触屏：输入控件与按钮触控高度 >= 44px，输入字号 16px 防止 iOS 聚焦缩放 */
+@media (max-width: 710px), (pointer: coarse) {
+  .collect-builder .collect-builder-title input.input,
+  .collect-builder .collect-builder-col input.input,
+  .collect-builder .collect-builder-col select.input {
+    min-height: 44px;
+  }
+  .collect-builder .collect-builder-title input.input,
+  .collect-builder .collect-builder-col input.input,
+  .collect-builder .collect-builder-col select.input,
+  .collect-builder .collect-builder-col .collect-builder-options {
+    font-size: 1rem;
+  }
+  .collect-builder .collect-builder-required {
+    min-height: 44px;
+    padding-inline: 2px;
+  }
+  .collect-builder .collect-builder-columns-head .btn-ghost {
+    min-height: 44px;
+    padding-inline: 10px;
+  }
+  .collect-builder .collect-builder-col .collect-delete-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (max-width: 710px) {
+  .collect-builder .collect-builder-columns-head { flex-wrap: wrap; gap: 6px 8px; }
+}
 
 .collect-state-page { align-items: center; padding-top: 10vh; }
 .collect-state-card {

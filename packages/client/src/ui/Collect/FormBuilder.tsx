@@ -19,6 +19,7 @@ interface DraftColumn {
 const COLUMN_TYPES: CollectColumnType[] = ['text', 'number', 'select', 'time']
 const TITLE_FIELD_ID = 'collect-builder-title'
 const ERROR_ID = 'collect-builder-error'
+const PREVIEW_ID = 'collect-builder-preview'
 
 interface BuilderLocalError {
   message: string
@@ -141,14 +142,17 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
 
         <div className="collect-builder-columns-head">
           <span>填写列 <small>{drafts.length} / {COLLECT_MAX_COLUMNS}</small></span>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={addColumn}
-            disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
-          >
-            ＋ 添加列
-          </button>
+          <div className="collect-builder-head-actions">
+            <a className="collect-builder-preview-link" href={`#${PREVIEW_ID}`}>查看预览</a>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={addColumn}
+              disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
+            >
+              ＋ 添加列
+            </button>
+          </div>
         </div>
 
         <div className="collect-builder-columns">
@@ -234,7 +238,7 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
           </span>
         </div>
       </section>
-      <aside className="builder-preview" aria-label="填写预览">
+      <aside id={PREVIEW_ID} className="builder-preview" aria-label="填写预览">
         <h2>填写预览 <span>共 {drafts.length} 项</span></h2>
         <div className="builder-sheet">
           <h3>{title.trim() || '未命名收集表'}</h3>
