@@ -52,7 +52,7 @@ export function Lobby({
   userName, onNameChange, onEnterRoom, initialObserveOnly, mode, onModeChange,
   serverDisabled = false, serverDisabledReason, invite, onCancelInvite,
 }: LobbyProps) {
-  const [onlyMine, setOnlyMine] = useState(false)
+  const [onlyMine, setOnlyMine] = useState(() => new URLSearchParams(location.search).get('view') === 'mine')
   const [keyword, setKeyword] = useState('')
   const [kind, setKind] = useState('all')
   const [ownedEnrolls, setOwnedEnrolls] = useState<OwnedAppRow[]>([])
@@ -71,6 +71,8 @@ export function Lobby({
   const passwordRef = useRef<HTMLInputElement>(null)
   const [roomNeedsPassword, setRoomNeedsPassword] = useState(false)
   const dialog = useDialog()
+  const modeRef = useRef(mode)
+  modeRef.current = mode
   const [closing, setClosing] = useState<string | null>(null)
   /** 名字不能为空：作为协作身份会显示在光标与在线列表上 */
   const nameInvalid = userName.trim().length === 0
@@ -94,6 +96,15 @@ export function Lobby({
   }, [])
 
   useEffect(() => { refreshOwned(); refreshOwnedApps() }, [refreshOwned, refreshOwnedApps])
+
+  // 浏览器前进/后退时同步「工作台 / 我创建的」视图
+  useEffect(() => {
+    const onPopState = (): void => {
+      setOnlyMine(new URLSearchParams(location.search).get('view') === 'mine')
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [])
 
   // 停留在本页时从其他标签页删了收集表，回到本页跟着更新
   useEffect(() => {
@@ -211,7 +222,7 @@ export function Lobby({
     setCreating(true)
     setError(null)
     try {
-      if (mode === 'p2p') {
+      if (modeRef.current === 'p2p') {
         // P2P 房间不需要服务端分配短码；本地生成后由信令发现对端
         const code = randomShortCode()
         if (secret) rememberRoomProtection(code, true)
@@ -228,22 +239,22 @@ export function Lobby({
     } finally {
       setCreating(false)
     }
-  }, [mode, onEnterRoom, userName])
+  }, [onEnterRoom, userName])
 
   const handleCreate = async (initial: NewRoomChoice = 'blank'): Promise<void> => {
     if (nameInvalid) {
       setError('名字不能为空，请先填写名字')
       return
     }
-    // 仅确认后才从弹窗取回已校验的选择和口令。
-    const chosen = { id: initial, password: code.trim() ? '' : password }
+    // 仅确认后才从弹窗取回已校验的选择和口令；初始口令始终为空，由弹窗自己的输入决定。
+    const chosen = { id: initial, password: '' }
     const ok = await dialog.custom({
       title: '新建房间或应用',
       render: ({ close }) => (
         <TemplatePicker
           initial={initial}
           password={chosen.password}
-          allowServerApps={mode !== 'p2p'}
+          allowServerApps={modeRef.current !== 'p2p'}
           onCancel={() => close(false)}
           onConfirm={(choice, secret) => {
             chosen.id = choice
@@ -254,6 +265,10 @@ export function Lobby({
       ),
     })
     if (!ok) return
+    if ((chosen.id === 'tool:collect' || chosen.id === 'tool:enroll') && modeRef.current === 'p2p') {
+      setError('当前为 P2P 直连模式，收集表与选课系统需要服务器模式')
+      return
+    }
     if (chosen.id === 'tool:collect') {
       const title = `${userName.trim().slice(0, 40) || '我的'} 的收集表`
       assignWithBackend(`/collect/new?title=${encodeURIComponent(title)}`)
@@ -292,7 +307,7 @@ export function Lobby({
       setError(null)
       try {
         const title = `${userName.trim().slice(0, 40) || '我的'} 的电子表格`
-        if (mode === 'p2p') {
+        if (modeRef.current === 'p2p') {
           const code = randomShortCode()
           if (secret) rememberRoomProtection(code, true)
           onEnterRoom(code, secret, false, undefined, 'sheet')
@@ -452,6 +467,12 @@ export function Lobby({
   const backend = resolveBackend()
   const closeMenu = () => menuRef.current?.close()
   const switchList = (owned: boolean) => {
+    if (owned !== onlyMine) {
+      const url = new URL(location.href)
+      if (owned) url.searchParams.set('view', 'mine')
+      else url.searchParams.delete('view')
+      history.pushState(null, '', url.toString())
+    }
     setOnlyMine(owned)
     setKeyword('')
     setKind('all')
@@ -495,8 +516,8 @@ export function Lobby({
     (kind === 'all' || kind === type) && (!filter || (id + ' ' + title).toLowerCase().includes(filter))
   const visibleRooms = mode === 'p2p' ? [] : rooms.filter(room =>
     (!onlyMine || ownedCodes.has(room.code)) && matches(room.title, room.code, room.kind ?? 'doc'))
-  const visibleCollects = ownedCollects.filter(item => matches(item.title, item.id, 'collect'))
-  const visibleEnrolls = ownedEnrolls.filter(item => matches(item.title, item.id, 'enroll'))
+  const visibleCollects = mode === 'p2p' ? [] : ownedCollects.filter(item => matches(item.title, item.id, 'collect'))
+  const visibleEnrolls = mode === 'p2p' ? [] : ownedEnrolls.filter(item => matches(item.title, item.id, 'enroll'))
   const count = visibleCollects.length + visibleEnrolls.length + visibleRooms.length
   const empty = filter || kind !== 'all' ? '没有匹配的房间' : onlyMine ? '还没有创建房间'
     : mode === 'p2p' ? '当前为 P2P 直连模式' : serverOk === false ? '暂时无法获取房间列表' : '还没有房间'

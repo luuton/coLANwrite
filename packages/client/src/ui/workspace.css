@@ -5,7 +5,7 @@
   max-width: 1680px;
   height: 100dvh;
   min-height: 560px;
-  padding: 16px max(var(--workspace-gap), env(safe-area-inset-right))
+  padding: max(16px, env(safe-area-inset-top)) max(var(--workspace-gap), env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom)) max(var(--workspace-gap), env(safe-area-inset-left));
 }
 
@@ -131,10 +131,8 @@
   grid-template-columns: minmax(0, 1fr) clamp(272px, 21vw, 318px);
   grid-template-rows: minmax(0, 1fr);
 }
-@media (min-width: 861px) {
-  .workspace-shell[data-sidebar="closed"] .app-main { grid-template-columns: minmax(0, 1fr); }
-  .workspace-shell[data-sidebar="closed"] .app-sidebar { display: none; }
-}
+.workspace-shell[data-sidebar="closed"] .app-main { grid-template-columns: minmax(0, 1fr); }
+.workspace-shell[data-sidebar="closed"] .app-sidebar { display: none; }
 
 .workspace-shell .editor-pane,
 .workspace-shell .sheet-workspace {
@@ -392,16 +390,15 @@ body > .slash-menu {
 }
 
 @media (max-width: 860px) {
-  .app-shell.workspace-shell { height: auto; min-height: 100dvh; padding-top: 10px; }
+  .app-shell.workspace-shell { height: auto; min-height: 100dvh; padding-top: max(10px, env(safe-area-inset-top)); }
   .workspace-shell .app-title span { display: inline; }
   .workspace-shell .app-header-left, .workspace-shell .app-header-right {
     width: 100%;
     justify-content: space-between;
   }
   .workspace-shell .room-bar { padding-left: 0; border-left: none; }
-  .workspace-shell .name-input { width: 100px; }
+  .workspace-shell .name-input { width: 100px; font-size: 1rem; }
   .workspace-status { padding-block: 10px; }
-  .workspace-toggle { display: none; }
   .workspace-shell .app-main { grid-template-columns: 100%; grid-template-rows: auto; }
   .workspace-shell .editor-pane, .workspace-shell .sheet-workspace {
     height: clamp(540px, calc(100dvh - 175px), 1020px);
@@ -423,7 +420,7 @@ body > .slash-menu {
 }
 
 @media (max-width: 610px) {
-  .app-shell.workspace-shell { --workspace-gap: 8px; --radius-lg: 15px; padding-top: 8px; }
+  .app-shell.workspace-shell { --workspace-gap: 8px; --radius-lg: 15px; padding-top: max(8px, env(safe-area-inset-top)); }
   .workspace-shell .app-header { padding: 10px; }
   .workspace-shell .app-title span, .workspace-shell .room-bar:has(.readonly-chip) .room-label { display: none; }
   .workspace-shell .room-label { gap: 4px; font-size: .78rem; }

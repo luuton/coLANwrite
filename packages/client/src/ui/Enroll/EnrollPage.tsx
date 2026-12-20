@@ -637,8 +637,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         {displayState && (
           <>
             {phase !== 'open' && (
-              <section className={`enroll-phase-banner is-${phase}`} role="status" aria-label="选课状态">
-                <span className={`enroll-phase-badge is-${phase}`}>{enrollPhaseText(phase)}</span>
+              <section className={`enroll-phase-banner is-${phase}`} aria-label="选课状态">
+                <span className={`enroll-phase-badge is-${phase}`} role="status" aria-live="polite">{enrollPhaseText(phase)}</span>
                 <div>
                   <h2>{phase === 'pending' ? '选课尚未开始' : '选课已结束'}</h2>
                   <p>
@@ -655,8 +655,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
               </section>
             )}
             {phase === 'open' && (openCloseAt !== null ? (
-              <section className="enroll-phase-banner is-open" role="status" aria-label="选课状态">
-                <span className="enroll-phase-badge is-open">{enrollPhaseText(phase)}</span>
+              <section className="enroll-phase-banner is-open" aria-label="选课状态">
+                <span className="enroll-phase-badge is-open" role="status" aria-live="polite">{enrollPhaseText(phase)}</span>
                 <div>
                   <h2>选课进行中</h2>
                   <p>

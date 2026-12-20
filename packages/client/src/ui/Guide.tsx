@@ -125,8 +125,9 @@ export function Guide() {
   }, [])
 
   return (
+    <>
+    <ReferenceHeader page="guide" />
     <main className="guide">
-      <ReferenceHeader page="guide" />
       <section className="guide-hero">
         <GuideArt />
         <h1>使用指南</h1>
@@ -406,5 +407,6 @@ export function Guide() {
 
       <SiteFooter />
     </main>
+    </>
   )
 }

@@ -9,14 +9,14 @@
   --border-strong: #d3d5e4;
   --text: #20233d;
   --text-muted: #62677f;
-  --text-faint: #797e95;
+  --text-faint: #6b7084;
   --primary: #6256e9;
   --primary-hover: #5144d8;
   --primary-soft: #eeecff;
   --primary-ink: #4b40c8;
   --ring: rgba(98, 86, 233, .19);
-  --success: #088563;
-  --warning: #aa6209;
+  --success: #077a5a;
+  --warning: #9a5606;
   --danger: #cd3957;
   --radius: 14px;
   --radius-sm: 9px;
@@ -189,6 +189,16 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 /* ========== 按钮 ========== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+}
+
 .btn-primary,
 .btn-secondary,
 .btn-ghost {
@@ -199,13 +209,13 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 .btn-primary {
-  background: linear-gradient(125deg, #7766f5, #594ce0);
+  background: var(--primary);
   color: #fff;
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(98, 86, 233, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(125deg, #6957ed, #4d40d3);
+  background: var(--primary-hover);
   box-shadow: 0 4px 14px rgba(98, 86, 233, 0.3);
 }
 .btn-primary:active:not(:disabled),
@@ -528,6 +538,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 }
 
 /* ========== ProseMirror 内容区 ========== */
+.colanwrite-editor:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .colanwrite-editor {
   outline: none;
   /* 阅读区限宽并居中：宽屏下正文不会铺得过长 */
@@ -978,7 +993,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .admin-table tbody tr:last-child td { border-bottom: none; }
 .admin-table tbody tr:hover { background: var(--bg); }
 .admin-table tr.is-closed td { color: var(--text-faint); }
-.admin-table .mono { font-family: var(--font-mono); }
+.mono { font-family: var(--font-mono); }
 .admin-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
 .admin-empty { text-align: center; color: var(--text-faint); padding: 21px; }
 
@@ -1121,6 +1136,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   color: #fff;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  padding: 8px 13px;
+  transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
 }
 .btn-danger:hover:not(:disabled) { background: #b91c1c; }
 
@@ -3590,9 +3607,9 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 .enroll-rule-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .enroll-rule-preset { font-size: 0.78rem; padding: 6px 10px; }
 .enroll-rule-preset.is-active {
-  border-color: var(--accent);
-  color: var(--accent-strong, var(--accent));
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
 }
 .enroll-rule-form {
   display: grid;
@@ -3688,7 +3705,6 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   .enroll-schedule-form { align-items: stretch; }
   .enroll-schedule-form label { flex: 1 1 100%; }
   .enroll-schedule-form input { width: 100%; }
-  .collect-owner-badge { display: none; }
 }
 
 /* ========== 电子表格工作区 ========== */
@@ -4044,7 +4060,22 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
   .lobby-card input,
   .enroll-identity input,
   .collect-join-row input,
-  .admin-search input {
+  .admin-search input,
+  .room-input,
+  input.input,
+  .dialog-input,
+  .name-input,
+  .name-input-lg,
+  .find-input,
+  .collect-cell-input,
+  .collect-builder-col .input,
+  .collect-name-field .input,
+  .sheet-cell-input,
+  .sheet-tab-input,
+  .backend-input,
+  .password-input,
+  .create-secret input,
+  input[type='datetime-local'].collect-cell-input {
     font-size: 1rem;
   }
 
@@ -4244,4 +4275,22 @@ input[type='datetime-local'].collect-cell-input { font-size: 0.75rem; padding: 3
 
 @media (prefers-reduced-motion: reduce) {
   .export-job-spinner { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  .swatch.is-active,
+  .template-card.is-selected,
+  .mode-btn.is-active,
+  .sheet-cell.is-selected,
+  .sheet-tab.is-active {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
 }

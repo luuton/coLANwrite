@@ -3,7 +3,7 @@
   --reference-gap: clamp(16px, 2vw, 24px);
   width: min(100%, 1160px);
   max-width: none;
-  padding: 20px 10px 40px;
+  padding: max(20px, env(safe-area-inset-top)) 10px 40px;
 }
 
 .guide-header {
@@ -308,7 +308,7 @@
 }
 
 @media (max-width: 800px) {
-  .guide, .status-page { padding: 12px 6px 28px; }
+  .guide, .status-page { padding: max(12px, env(safe-area-inset-top)) 6px 28px; }
   .guide-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "toc" "content"; }
   .guide-header { padding: 11px 16px; flex-wrap: wrap; }
   .guide-home { font-size: 1.1rem; }

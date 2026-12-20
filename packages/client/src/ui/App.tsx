@@ -323,6 +323,7 @@ export function App() {
           serverOrigin={collab.backend?.origin}
           onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
         <button type="button" className="workspace-toggle" aria-expanded={toolsVisible}
+          aria-controls="workspace-sidebar"
           title={toolsVisible ? '收起侧栏' : '展开侧栏'} onClick={() => setToolsVisible(visible => !visible)}>
           <WorkspaceIcon name="sidebar" />
           <span>{toolsVisible ? '收起侧栏' : '展开侧栏'}</span>

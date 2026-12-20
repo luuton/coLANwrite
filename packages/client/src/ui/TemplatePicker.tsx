@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { validatePassword } from '@colanwrite/shared'
 import { TEMPLATES, type TemplateId } from './templates.ts'
 import { AppIcon, Icon } from './LobbyIcons.tsx'
@@ -80,17 +80,53 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
         ? '将创建一个可多人协作的电子表格，进入后可填写数据，并支持导入与导出 Excel 文件。'
         : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
 
+  const templateIds = TEMPLATES.map((template) => template.id)
+  const enabledToolIds = APP_TOOLS.filter((tool) => {
+    const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
+    return !(requiresServer && !allowServerApps)
+  }).map((tool) => tool.id)
+  const templateRovingId = templateIds.includes(selected as TemplateId) ? selected : templateIds[0]
+  const toolRovingId = enabledToolIds.includes(selected as (typeof enabledToolIds)[number])
+    ? selected
+    : enabledToolIds[0]
+
+  const handleGroupKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, ids: readonly NewRoomChoice[]): void => {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'radio') return
+    const currentId = target.dataset.choice as NewRoomChoice | undefined
+    const currentIndex = currentId ? ids.indexOf(currentId) : -1
+    if (currentIndex < 0 || ids.length === 0) return
+    let nextIndex = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % ids.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + ids.length) % ids.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = ids.length - 1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextId = ids[nextIndex]!
+    setSelected(nextId)
+    for (const button of event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')) {
+      if (button.dataset.choice === nextId) {
+        button.focus()
+        break
+      }
+    }
+  }
+
   return (
     <div className="template-picker">
       <button type="button" className="picker-close" aria-label="关闭模板选择" onClick={onCancel}><Icon name="close" /></button>
       <span className="template-tool-heading">文档模板</span>
-      <div className="template-grid" role="radiogroup" aria-label="文档模板">
+      <div className="template-grid" role="radiogroup" aria-label="文档模板"
+        onKeyDown={(event) => handleGroupKeyDown(event, templateIds)}>
         {TEMPLATES.map((template) => (
           <button
             key={template.id}
             type="button"
             role="radio"
             aria-checked={selected === template.id}
+            tabIndex={template.id === templateRovingId ? 0 : -1}
+            data-choice={template.id}
             className={selected === template.id ? 'template-card is-selected' : 'template-card'}
             onClick={() => setSelected(template.id)}
           >
@@ -101,7 +137,8 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
       </div>
       <div className="template-tool-section">
         <span className="template-tool-heading">局域网应用</span>
-        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
+        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用"
+          onKeyDown={(event) => handleGroupKeyDown(event, enabledToolIds)}>
           {APP_TOOLS.map((tool) => {
             const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
             const disabled = requiresServer && !allowServerApps
@@ -111,6 +148,8 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
                 type="button"
                 role="radio"
                 aria-checked={selected === tool.id}
+                tabIndex={tool.id === toolRovingId ? 0 : -1}
+                data-choice={tool.id}
                 aria-disabled={disabled || undefined}
                 disabled={disabled}
                 title={disabled ? '仅服务器模式可用，请先在工作台切换到服务器模式' : undefined}

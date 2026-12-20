@@ -1518,6 +1518,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 key={preset.id}
                 type="button"
                 className={`btn-ghost enroll-rule-preset${trimmedPatternInput === preset.pattern ? ' is-active' : ''}`}
+                aria-pressed={trimmedPatternInput === preset.pattern}
                 title={`示例：${preset.example}`}
                 onClick={() => {
                   setPatternInput(preset.pattern)

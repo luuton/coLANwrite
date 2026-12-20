@@ -181,6 +181,7 @@ function DialogView({ state, onClose }: DialogViewProps) {
   const cancelRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  const descriptionId = useId()
 
   const promptOpts = isPrompt ? (opts as PromptOptions) : null
   const confirmOpts = !isPrompt ? (opts as ConfirmOptions) : null
@@ -213,7 +214,8 @@ function DialogView({ state, onClose }: DialogViewProps) {
           ? cancelRef.current
           : state.kind === 'alert' || state.kind === 'confirm'
             ? confirmRef.current
-            : getFocusableElements(dialog)[0] ?? dialog
+            : dialog.querySelector<HTMLElement>('[role="radiogroup"] [aria-checked="true"]')
+              ?? getFocusableElements(dialog)[0] ?? dialog
       if (!focusElement(target)) {
         dialog.focus()
         if (isPrompt && inputRef.current) {
@@ -290,10 +292,11 @@ function DialogView({ state, onClose }: DialogViewProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={opts.description ? descriptionId : undefined}
         tabIndex={-1}
       >
         <h2 className="dialog-title" id={titleId}>{opts.title}</h2>
-        {opts.description && <p className="dialog-desc">{opts.description}</p>}
+        {opts.description && <p className="dialog-desc" id={descriptionId}>{opts.description}</p>}
 
         {state.kind === 'custom' && (
           state.opts.render({ close: (ok) => onClose(ok ?? false) })

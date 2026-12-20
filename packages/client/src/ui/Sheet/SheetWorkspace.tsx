@@ -441,8 +441,10 @@ export function SheetWorkspace({
 
   const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     if (!doc || !canEditCells) return
+    // 公式栏与单元格输入框交给原生单行粘贴，避免拦截多行/多列内容或丢弃未提交输入。
+    if (event.target instanceof HTMLInputElement) return
     const text = event.clipboardData.getData('text/plain')
-    if (!text || (event.target instanceof HTMLInputElement && !/[\r\n\t]/.test(text))) return
+    if (!text) return
     event.preventDefault()
     try {
       const values = parseSheetPaste(text, (r, c) => inList(selRow + r, selCol + c))
@@ -587,6 +589,25 @@ export function SheetWorkspace({
     clearStatus()
   }
 
+  const handleTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.target instanceof HTMLInputElement) return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+    if (tabs.length === 0) return
+    const selectedIndex = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true')
+    const base = selectedIndex >= 0 ? selectedIndex : 0
+    let nextIndex = base
+    if (event.key === 'ArrowLeft') nextIndex = (base - 1 + tabs.length) % tabs.length
+    else if (event.key === 'ArrowRight') nextIndex = (base + 1) % tabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = tabs.length - 1
+    event.preventDefault()
+    const next = tabs[nextIndex]!
+    const nextId = next.dataset.sheetId
+    if (nextId) handleSelectSheet(nextId)
+    next.focus()
+  }
+
   const handleAddRow = (): void => {
     if (!doc || !active || !canEditCells) return
     clearStatus()
@@ -724,7 +745,7 @@ export function SheetWorkspace({
   }
 
   const sidebar = (
-    <aside className="app-sidebar">
+    <aside className="app-sidebar" id="workspace-sidebar">
       <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} mode={collab.provider?.mode} />
       <section className="export-panel" aria-label="导入导出电子表格">
         <header className="panel-header">
@@ -945,7 +966,7 @@ export function SheetWorkspace({
       )}
 
       {hasSheets && (
-        <div className="sheet-tabbar" role="tablist" aria-label="工作表">
+        <div className="sheet-tabbar" role="tablist" aria-label="工作表" onKeyDown={handleTabListKeyDown}>
           {sheets.map((sheet) => {
             const isActive = sheet.id === activeId
             if (renaming && renaming.id === sheet.id) {
@@ -977,9 +998,13 @@ export function SheetWorkspace({
             return (
               <button
                 key={sheet.id}
+                id={`sheet-tab-${sheet.id}`}
                 type="button"
                 role="tab"
                 aria-selected={isActive}
+                aria-controls="sheet-grid-panel"
+                tabIndex={isActive ? 0 : -1}
+                data-sheet-id={sheet.id}
                 className={`sheet-tab${isActive ? ' is-active' : ''}`}
                 title={canEdit ? '点击切换工作表，双击重命名' : '点击切换工作表'}
                 onClick={() => handleSelectSheet(sheet.id)}
@@ -1009,6 +1034,7 @@ export function SheetWorkspace({
       ) : active ? (
         <div
           ref={scrollRef}
+          id="sheet-grid-panel"
           className="sheet-grid-scroll"
           tabIndex={0}
           role="region"

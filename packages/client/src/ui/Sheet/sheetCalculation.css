@@ -57,3 +57,7 @@
 .sheet-rule-editor textarea.input { height: auto; resize: vertical; }
 .sheet-rule-editor .dialog-actions { flex-wrap: wrap; }
 .sheet-rule-editor .sheet-btn-danger { margin-right: auto; }
+
+@media (max-width: 640px) {
+  .sheet-formula-bar input { font-size: 1rem; }
+}

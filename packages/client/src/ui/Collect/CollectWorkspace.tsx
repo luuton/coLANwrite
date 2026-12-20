@@ -855,11 +855,20 @@ export function CollectWorkspace({
         {summary && summaryLoading && <p className="collect-muted">正在刷新汇总…</p>}
       </section>
 
-      <div className="collect-table-scroll" ref={scrollRef} onScroll={handleScroll}>
+      <div
+        className="collect-table-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        role="grid"
+        aria-label="收集结果表格"
+        aria-rowcount={session.rows.length + 1}
+        aria-colcount={form.columns.length + 4}
+      >
         <div
           className="collect-table-header"
           style={{ ...gridStyle, minWidth: tableMinWidth }}
           role="row"
+          aria-rowindex={1}
         >
           <div className="collect-th collect-th-index" role="columnheader">#</div>
           {form.columns.map((column) => (
@@ -888,6 +897,7 @@ export function CollectWorkspace({
                 className="collect-table-row"
                 key={row.key}
                 role="row"
+                aria-rowindex={absoluteIndex + 2}
                 style={{
                   ...gridStyle,
                   top: absoluteIndex * ROW_HEIGHT,

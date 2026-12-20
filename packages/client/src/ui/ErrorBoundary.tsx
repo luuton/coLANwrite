@@ -23,7 +23,7 @@ export class ErrorBoundary extends Component<Props, State> {
   override render(): ReactNode {
     if (!this.state.error) return this.props.children
     return (
-      <div className="crash-page">
+      <main className="crash-page">
         <div className="crash-card">
           <div className="crash-brand"><BrandMark size={30} />coLANwrite</div>
           <h1>页面遇到问题</h1>
@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<Props, State> {
             更多日志可在 <a href={withBackendQuery("/status")}>连接诊断</a> 页面查看。
           </p>
         </div>
-      </div>
+      </main>
     )
   }
 }

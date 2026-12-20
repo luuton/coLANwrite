@@ -207,7 +207,7 @@ export function DocWorkspace({
         followName={followedPeer?.name ?? null}
         onStopFollow={stopFollowing}
       />
-      <aside className="app-sidebar">
+      <aside className="app-sidebar" id="workspace-sidebar">
         <PresencePanel
           peers={collab.status.peers}
           selfName={selfName}

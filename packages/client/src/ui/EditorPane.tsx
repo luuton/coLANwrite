@@ -115,7 +115,7 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
         )}
         {notice
           ? <span className="editor-notice" role="status">{notice}</span>
-          : <span className="editor-count" aria-live="polite">{characters} 字</span>}
+          : <span className="editor-count">{characters} 字</span>}
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">

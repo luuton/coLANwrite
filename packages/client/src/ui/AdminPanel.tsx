@@ -257,7 +257,7 @@ export function AdminPanel() {
 
   if (!authed) {
     return (
-      <div className="admin-panel admin-login">
+      <main className="admin-panel admin-login">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="lobby-card">
           <header className="admin-header">
@@ -287,12 +287,12 @@ export function AdminPanel() {
           {authError && <p className="field-error" role="alert">{authError}</p>}
           {error && <p className="field-error" role="alert">{error}</p>}
         </section>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className="admin-panel">
+    <main className="admin-panel">
       <ManagementNav links={[{ href: '/', label: '工作台' }]} />
       <header className="admin-header">
         <h1><Icon name="server" size={25} />管理后台</h1>
@@ -504,6 +504,6 @@ export function AdminPanel() {
         强制关闭会断开该房间所有在线用户；活跃房间需先关闭再删除，避免在线成员继续写入已移除房间。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
         操作审计仅在手动刷新或重新进入本页时更新，不会自动轮询。管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
-    </div>
+    </main>
   )
 }

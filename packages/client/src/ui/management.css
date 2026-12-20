@@ -4,7 +4,7 @@
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding: 20px 0 32px;
+  padding: max(20px, env(safe-area-inset-top)) 0 32px;
   gap: 22px;
   color: var(--text);
   text-wrap: pretty;
@@ -408,7 +408,7 @@
   .enroll-admin-actions .btn-danger { margin-left: 0; }
 }
 @media (max-width: 710px) {
-  :is(.collect-page, .enroll-page, .admin-panel) { padding-top: 12px; gap: 16px; }
+  :is(.collect-page, .enroll-page, .admin-panel) { padding-top: max(12px, env(safe-area-inset-top)); gap: 16px; }
   .management-page-header { padding: 10px 12px; gap: 7px; border-radius: var(--radius); }
   .management-page-brand { gap: 7px; font-size: 1rem; }
   .management-page-nav { gap: 0; }

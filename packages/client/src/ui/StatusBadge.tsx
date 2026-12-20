@@ -55,7 +55,7 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
   return (
     <div className={`status-badge phase-${phase}`}>
       <span className="status-dot" aria-hidden />
-      <span className="status-text">
+      <span className="status-text" role="status" aria-live="polite" aria-atomic="true">
         <strong>{PHASE_TEXT[phase]}</strong>
         <span className="status-mode">{mode === 'ws' ? '服务器模式' : 'P2P 直连'}</span>
       </span>

@@ -337,8 +337,9 @@ export function StatusPage() {
   }
 
   return (
+    <>
+    <ReferenceHeader page="status" />
     <main className="status-page">
-      <ReferenceHeader page="status" />
       <section className="status-hero">
         <div>
           <h1>连接诊断</h1>
@@ -510,5 +511,6 @@ export function StatusPage() {
 
       <SiteFooter />
     </main>
+    </>
   )
 }

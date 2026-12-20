@@ -261,7 +261,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
   if (isCreatePage) {
     return (
-      <div className="collect-page collect-landing">
+      <main className="collect-page collect-landing">
         <ManagementPageHeader
           kind="collect"
           title="新建收集表"
@@ -270,7 +270,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
         />
         <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
         <SiteFooter />
-      </div>
+      </main>
     )
   }
 
@@ -519,7 +519,7 @@ export function CollectPage() {
 
   if (activeCode && loadError) {
     return (
-      <div className="collect-page collect-state-page">
+      <main className="collect-page collect-state-page">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
           <AppIcon kind="collect" size={54} />
@@ -536,13 +536,13 @@ export function CollectPage() {
             <button type="button" className="btn btn-ghost" onClick={backToList}>返回收集表入口</button>
           </div>
         </section>
-      </div>
+      </main>
     )
   }
 
   if (ownerForm && ownerToken) {
     return (
-      <div className="collect-page collect-page-workspace">
+      <main className="collect-page collect-page-workspace">
         <CollectWorkspace
           key={ownerForm.id}
           form={ownerForm}
@@ -561,7 +561,7 @@ export function CollectPage() {
           compact
           buttonLabel="生成转移码"
         />
-      </div>
+      </main>
     )
   }
 
@@ -578,14 +578,14 @@ export function CollectPage() {
 
   if (activeCode) {
     return (
-      <div className="collect-page collect-state-page">
+      <main className="collect-page collect-state-page">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
           <AppIcon kind="collect" size={54} />
           <h1>收集表</h1>
           <p className="collect-muted" role="status">正在加载收集表 {activeCode}…</p>
         </section>
-      </div>
+      </main>
     )
   }
 

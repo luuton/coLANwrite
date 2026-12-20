@@ -161,7 +161,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
   }
 
   return (
-    <div className="collect-page collect-fill-page">
+    <main className="collect-page collect-fill-page">
       <ManagementNav links={[{ href: '/', label: '工作台' }]}>
         <button type="button" className="collect-back-link" onClick={onExit}>← 收集表入口</button>
       </ManagementNav>
@@ -244,6 +244,6 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
       )}
 
       <SiteFooter />
-    </div>
+    </main>
   )
 }
