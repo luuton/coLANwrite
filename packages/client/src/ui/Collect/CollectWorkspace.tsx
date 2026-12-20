@@ -14,6 +14,8 @@ import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
 import { ServerCheck } from '../ServerCheck.tsx'
+import { Icon } from '../LobbyIcons.tsx'
+import { ManagementNav } from '../ManagementPageHeader.tsx'
 import { copyText } from '../clipboard.ts'
 import { appShareUrl } from '../navigation.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
@@ -557,8 +559,10 @@ export function CollectWorkspace({
 
   return (
     <div className="collect-workspace">
-      <header className="collect-topbar">
+      <ManagementNav links={[]}>
         <button type="button" className="btn-ghost collect-back" onClick={handleExitClick} disabled={deleting}>← 收集表列表</button>
+      </ManagementNav>
+      <header className="collect-topbar">
         <div className="collect-title-group">
           <h1>{form.title}</h1>
           <span className="collect-code" title="收集表短码，可用于邀请他人填写">短码 {form.id}</span>
@@ -579,7 +583,8 @@ export function CollectWorkspace({
             aria-label="我的显示名"
           />
         </label>
-        <button type="button" className="btn btn-ghost" onClick={() => void handleCopyLink()}>
+        <button type="button" className="btn btn-primary" onClick={() => void handleCopyLink()}>
+          <Icon name={copied ? 'check' : 'upRight'} size={16} />
           {copied ? '已复制填写链接' : '复制填写链接'}
         </button>
       </header>
@@ -610,7 +615,7 @@ export function CollectWorkspace({
           加载更多
         </button>
         <details className="collect-more-actions">
-          <summary>导出与管理设置</summary>
+          <summary><Icon name="settings" size={16} /> 导出与管理设置</summary>
           <div className="collect-more-actions-content">
             <section className="collect-action-group" aria-labelledby="collect-export-heading">
               <h2 id="collect-export-heading">导出</h2>

@@ -4,7 +4,8 @@ import {
   type CollectColumn, type CollectPublicForm, type CollectSubmitResult,
 } from '@colanwrite/shared/collect'
 import { createFormSubmitter, FormApiError } from '../../api/forms.ts'
-import { BrandMark } from '../BrandMark.tsx'
+import { ManagementNav } from '../ManagementPageHeader.tsx'
+import { AppIcon, Icon } from '../LobbyIcons.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { withBackendQuery } from '../navigation.ts'
 
@@ -161,17 +162,17 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
 
   return (
     <div className="collect-page collect-fill-page">
-      <header className="collect-page-head">
+      <ManagementNav links={[{ href: '/', label: '工作台' }]}>
         <button type="button" className="collect-back-link" onClick={onExit}>← 收集表入口</button>
+      </ManagementNav>
+      <header className="collect-page-head">
         <div className="collect-page-title">
-          <a className="collect-brand-link" href={withBackendQuery('/')} aria-label="coLANwrite 主页" title="返回主页">
-            <BrandMark size={30} />
-          </a>
+          <AppIcon kind="collect" size={45} />
           <h1>{form.title}</h1>
         </div>
         <p className="collect-page-lead">
           <span className="collect-fill-badge">填写表单</span>
-          {' '}只需填写以下内容；你的提交仅创建者可见，不会展示他人填写内容或汇总。
+          {' '}你的提交仅创建者可见。
         </p>
         {(status !== 'open' || deadlineAt !== null) && (
           <p className="collect-page-lead collect-fill-deadline">
@@ -185,7 +186,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
 
       {submitted ? (
         <section className="lobby-card collect-fill-card collect-fill-success" aria-live="polite">
-          <h2>提交成功</h2>
+          <h2><Icon name="check" size={23} />提交成功</h2>
           <p>感谢填写，内容已记录并仅对创建者可见。</p>
           <p className="collect-muted">
             提交时间：{formatSubmittedAt(submitted.createdAt)}

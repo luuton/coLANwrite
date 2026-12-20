@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import type { Editor } from '@tiptap/react'
 import { toMarkdown } from './export/markdown.ts'
@@ -205,7 +206,7 @@ export function ExportPanel({ editor, room, editable }: ExportPanelProps) {
   return (
     <section className="export-panel" aria-label="导入导出文档">
       <header className="panel-header">
-        <h2>导入 / 导出</h2>
+        <h2><WorkspaceIcon name="transfer" size={17} /> 导入 / 导出</h2>
       </header>
 
       <div className="export-group">

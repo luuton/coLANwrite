@@ -5,6 +5,8 @@ import {
   loadAdminToken, saveAdminToken, RoomApiError,
   type AdminRoom, type AdminCollectForm, type AdminEnrollSystem, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
+import { ManagementNav } from './ManagementPageHeader.tsx'
+import { Icon } from './LobbyIcons.tsx'
 import { useDialog } from './Dialog.tsx'
 import { AuditPanel } from './AuditPanel.tsx'
 import { fetchAdminAudit } from '../api/audit.ts'
@@ -255,16 +257,20 @@ export function AdminPanel() {
 
   if (!authed) {
     return (
-      <div className="admin-panel">
-        <header className="admin-header"><h1>管理后台</h1></header>
+      <div className="admin-panel admin-login">
+        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="lobby-card">
-          <h2>管理令牌</h2>
+          <header className="admin-header">
+            <div className="management-lock"><Icon name="lock" size={31} /></div>
+            <h1>管理后台</h1>
+          </header>
           <p className="lobby-hint">
-            请输入管理令牌（默认至少 8 个字符，推荐至少 32 位随机串）。管理令牌由服务启动时提供，
-            仅保存在当前标签页会话中，关闭标签页后需重新输入。
+            请输入服务启动时提供的管理令牌。令牌仅保存在当前标签页，关闭后需重新登录。
           </p>
           <div className="lobby-row">
+            <label htmlFor="admin-token">管理令牌</label>
             <input
+              id="admin-token"
               className="room-input"
               type="password"
               value={tokenInput}
@@ -275,7 +281,7 @@ export function AdminPanel() {
               disabled={loginBusy}
             />
             <button type="button" className="btn-primary" onClick={() => void login()} disabled={loginBusy}>
-              {loginBusy ? '登录中…' : '登录'}
+              {loginBusy ? '登录中…' : '登录'} <Icon name="arrow" size={18} />
             </button>
           </div>
           {authError && <p className="field-error" role="alert">{authError}</p>}
@@ -287,8 +293,9 @@ export function AdminPanel() {
 
   return (
     <div className="admin-panel">
+      <ManagementNav links={[{ href: '/', label: '工作台' }]} />
       <header className="admin-header">
-        <h1>管理后台</h1>
+        <h1><Icon name="server" size={25} />管理后台</h1>
         <div className="admin-actions">
           <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
             title="GitHub 开源仓库">
@@ -300,7 +307,7 @@ export function AdminPanel() {
             自动刷新
           </label>
           <button type="button" className="btn-secondary" onClick={() => void refresh(token)} disabled={loading}>
-            {loading ? '刷新中…' : '刷新'}
+            <Icon name="refresh" size={16} />{loading ? '刷新中…' : '刷新'}
           </button>
           <button type="button" className="btn-ghost" onClick={logout}>退出</button>
         </div>
@@ -309,7 +316,7 @@ export function AdminPanel() {
       {error && <p className="field-error" role="alert">{error}</p>}
 
       <div className="admin-search">
-        <label htmlFor="admin-resource-filter">筛选资源</label>
+        <label htmlFor="admin-resource-filter"><Icon name="search" size={17} />筛选资源</label>
         <input
           id="admin-resource-filter"
           className="input room-input"
@@ -407,7 +414,7 @@ export function AdminPanel() {
       </div>
 
       <section className="admin-app-section" aria-label="收集表管理">
-        <h2>收集表</h2>
+        <h2><Icon name="collect" />收集表</h2>
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead>
@@ -445,7 +452,7 @@ export function AdminPanel() {
       </section>
 
       <section className="admin-app-section" aria-label="选课系统管理">
-        <h2>选课系统</h2>
+        <h2><Icon name="enroll" />选课系统</h2>
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead>

@@ -20,6 +20,7 @@ import {
 import { fetchEnrollAudit } from '../../api/audit.ts'
 import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
+import { Icon } from '../LobbyIcons.tsx'
 import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
 import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
 import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
@@ -295,22 +296,21 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     <div className="enroll-page enroll-admin-page">
       <ManagementPageHeader
         title="选课系统 · 管理后台"
-        description="管理后台仅供创建者进入，可管理课程、查看完整名单并安排选课时间；学生端只显示名额与本人状态。"
+        description="管理课程与名单，设置选课时间和校验规则。"
         links={[
           { href: '/enroll', label: '学生选课页面' },
-          { href: '/', label: '返回大厅' },
+          { href: '/', label: '工作台' },
         ]}
+        action={<a className="btn btn-primary" href={withBackendQuery('/')}>前往工作台新建 <Icon name="arrow" size={17} /></a>}
       />
-      <main className="enroll-main">
-        <ManagementPermissionHelp
-          featureName="选课系统"
-          sourceLocation="原设备的选课系统管理后台"
-          destinationLocation="新设备的选课系统管理后台列表"
-          hint="也可在首页「新建房间」中选择「选课系统」直接创建并进入后台；管理凭证丢失不影响学生选课页面继续使用。"
-        />
-
-        <section className="lobby-card enroll-admin-list-card">
-          <h2>我创建的选课系统</h2>
+      <main className="enroll-main management-grid">
+        <section className="lobby-card enroll-admin-list-card management-list">
+          <div className="collect-list-head">
+            <h2>我创建的选课系统 <span>{owned.length}</span></h2>
+            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={busy}>
+              <Icon name="refresh" size={16} />刷新
+            </button>
+          </div>
           <OwnedFeatureList
             items={visibleOwned}
             itemCount={owned.length}
@@ -380,7 +380,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             onToggleAll={toggleAll}
             onToggle={toggleSelected}
             onOpen={(item) => openSystem(item.id)}
-            emptyMessage="当前浏览器还没有你创建的选课系统，请先到首页「新建房间」创建一个。"
+            emptyMessage="前往工作台，在「快速新建」中选择「选课系统」。"
             noMatchesMessage="没有匹配的选课系统。"
             metadataText={() => '创建者管理后台'}
           />
@@ -389,32 +389,40 @@ function AdminLanding({ invalid }: { invalid?: string }) {
               {notice.text}
             </p>
           )}
-          <div className="collect-list-head">
-            <span>按短码打开（需在当前浏览器创建过）</span>
-            <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={busy}>
-              刷新
-            </button>
-          </div>
-          <form className="collect-join-row" onSubmit={handleOpen}>
-            <input
-              className="input room-input"
-              value={codeInput}
-              onChange={(event) => { setCodeInput(event.target.value); setError(null) }}
-              placeholder="6 位选课系统短码"
-              maxLength={8}
-              aria-label="选课系统短码"
-              autoComplete="off"
-            />
-            <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
-          </form>
-          {error && <p className="field-error" role="alert">{error}</p>}
-          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
-          <OwnerTransferRedeemForm
-            idPrefix="enroll-landing"
-            disabled={busy}
-            note="在原设备的选课系统管理后台生成 12 位一次性转移码，输入后即可在本浏览器继续管理该选课系统。"
-          />
         </section>
+        <aside className="management-tools">
+          <section className="lobby-card collect-join-card">
+            <h2><Icon name="hash" />按短码打开</h2>
+            <form className="collect-join-row" onSubmit={handleOpen}>
+              <input
+                className="input room-input"
+                value={codeInput}
+                onChange={(event) => { setCodeInput(event.target.value); setError(null) }}
+                placeholder="6 位选课系统短码"
+                maxLength={8}
+                aria-label="选课系统短码"
+                autoComplete="off"
+              />
+              <button type="submit" className="btn-primary" disabled={!codeInput.trim() || busy}>打开管理后台</button>
+            </form>
+            {error && <p className="field-error" role="alert">{error}</p>}
+            <p className="collect-muted">仅可打开在当前浏览器拥有管理权限的选课系统。</p>
+          </section>
+          <section className="lobby-card transfer-code">
+            <h2><Icon name="peers" />使用转移码导入管理权限</h2>
+            <OwnerTransferRedeemForm
+              idPrefix="enroll-landing"
+              disabled={busy}
+              note="在原设备的选课系统管理后台生成 12 位一次性转移码，输入后即可在本浏览器继续管理该选课系统。"
+            />
+          </section>
+          <ManagementPermissionHelp
+            featureName="选课系统"
+            sourceLocation="原设备的选课系统管理后台"
+            destinationLocation="新设备的选课系统管理后台列表"
+            hint="也可在首页「新建房间」中选择「选课系统」直接创建并进入后台；管理凭证丢失不影响学生选课页面继续使用。"
+          />
+        </aside>
       </main>
       <SiteFooter />
     </div>
@@ -1217,7 +1225,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           links={[
             { href: '/enroll/admin', label: '管理后台列表' },
             { href: studentLink, label: '学生选课页面' },
-            { href: '/', label: '返回大厅' },
+            { href: '/', label: '工作台' },
           ]}
         />
         <main className="enroll-main">
@@ -1247,7 +1255,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           description={loadErrorAuth ? '管理权限已失效或系统已不存在。' : '无法读取管理数据。'}
           links={[
             { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '返回大厅' },
+            { href: '/', label: '工作台' },
           ]}
         />
         <main className="enroll-main">
@@ -1274,7 +1282,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           description="正在加载管理数据。"
           links={[
             { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '返回大厅' },
+            { href: '/', label: '工作台' },
           ]}
         />
         <main className="enroll-main">
@@ -1295,7 +1303,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
         links={[
           { href: '/enroll/admin', label: '管理后台列表' },
           { href: studentLink, label: '学生选课页面', target: '_blank' },
-          { href: '/', label: '返回大厅' },
+          { href: '/', label: '工作台' },
         ]}
       />
 
@@ -1317,9 +1325,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
           <div className="enroll-intro-head">
             <div className="enroll-admin-actions">
               <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing || importBusy || archiveBusy}>
-                {refreshing ? '刷新中…' : '刷新管理数据'}
+                <Icon name="refresh" size={16} />{refreshing ? '刷新中…' : '刷新管理数据'}
               </button>
-              <button type="button" className="btn-ghost" onClick={() => void handleCopyStudentLink()}>
+              <button type="button" className="btn btn-primary" onClick={() => void handleCopyStudentLink()}>
+                <Icon name={copiedLink ? 'check' : 'upRight'} size={16} />
                 {copiedLink ? '已复制学生链接' : '复制学生选课链接'}
               </button>
               <button type="button" className="btn-secondary" onClick={() => void handleExportExcel()} disabled={exportBusy || deleteBusy || archiveBusy || hasActiveJob}>
@@ -1348,7 +1357,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             <p className="collect-muted" role="status">{archiveStageText}</p>
           )}
           <p className="enroll-hint">
-            这是创建者专属页面，可查看完整名单并管理课程；请不要把本页链接当作学生选课链接分享。
+            这是创建者专属页面。邀请学生选课时，请复制学生选课链接。
           </p>
         </section>
 
@@ -1362,15 +1371,15 @@ function AdminConsole({ systemId }: { systemId: string }) {
           onDownload={(job) => { void downloadJob(job) }}
         />
 
-        <OwnerTransferGenerator
-          kind="enroll"
-          id={systemId}
-          ownerToken={ownerToken}
-          buttonLabel="转移管理权限"
-          onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
-        />
+        <nav className="enroll-sections" aria-label="选课管理分区">
+          <a href="#enroll-schedule"><Icon name="pulse" size={16} />选课时间</a>
+          <a href="#enroll-rules"><Icon name="settings" size={16} />身份校验</a>
+          <a href="#enroll-add"><Icon name="add" size={16} />添加课程</a>
+          <a href="#enroll-list"><Icon name="users" size={16} />课程与名单</a>
+          <a href="#enroll-access"><Icon name="lock" size={16} />权限与审计</a>
+        </nav>
 
-        <section className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
+        <section id="enroll-schedule" className="lobby-card enroll-lifecycle-card" aria-label="选课时间控制">
           <div className="enroll-lifecycle-head">
             <div>
               <h2>选课进行状态</h2>
@@ -1492,7 +1501,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
+        <section id="enroll-rules" className="lobby-card enroll-rule-card" aria-label="学生标识校验规则">
           <div className="enroll-lifecycle-head">
             <div>
               <h2>学生标识校验规则（可视化配置）</h2>
@@ -1625,20 +1634,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <AuditPanel
-          title="操作审计"
-          description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
-          className="lobby-card"
-          kindFilter={false}
-          load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
-          onAuthError={(message) => {
-            setLoadError(message)
-            setLoadErrorAuth(true)
-          }}
-          emptyText="暂无该选课系统的操作审计记录。"
-        />
-
-        <section className="lobby-card enroll-admin-add-card">
+        <section id="enroll-add" className="lobby-card enroll-admin-add-card">
           <h2>添加课程</h2>
           <form className="enroll-admin-add-form" onSubmit={(event) => void handleAddCourse(event)} noValidate>
             <label htmlFor="admin-new-course-id">
@@ -1776,7 +1772,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
           )}
         </section>
 
-        <section className="enroll-admin-courses" aria-label="管理课程与完整名单">
+        <section id="enroll-list" className="enroll-admin-courses" aria-label="管理课程与完整名单">
           {state.courses.length === 0 ? (
             <p className="enroll-empty">还没有课程，请在上方添加第一门课程。</p>
           ) : (
@@ -1899,6 +1895,28 @@ function AdminConsole({ systemId }: { systemId: string }) {
             })
           )}
         </section>
+
+        <div className="enroll-access" id="enroll-access">
+          <OwnerTransferGenerator
+            kind="enroll"
+            id={systemId}
+            ownerToken={ownerToken}
+            buttonLabel="转移管理权限"
+            onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
+          />
+          <AuditPanel
+            title="操作审计"
+            description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
+            className="lobby-card"
+            kindFilter={false}
+            load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
+            onAuthError={(message) => {
+              setLoadError(message)
+              setLoadErrorAuth(true)
+            }}
+            emptyText="暂无该选课系统的操作审计记录。"
+          />
+        </div>
       </main>
       <SiteFooter />
     </div>

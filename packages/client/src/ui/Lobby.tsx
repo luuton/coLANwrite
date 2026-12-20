@@ -11,7 +11,8 @@ import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
-import { SiteFooter } from './SiteFooter.tsx'
+import { Icon, AppIcon, type AppKind } from './LobbyIcons.tsx'
+import { REPO_URL, SiteFooter } from './SiteFooter.tsx'
 import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
 import type { TemplateId } from './templates.ts'
 import { resolveBackend } from '@colanwrite/shared'
@@ -20,7 +21,14 @@ import { createEnrollSystem } from '../api/enroll.ts'
 import { deleteForm, FormApiError } from '../api/forms.ts'
 import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
-interface OwnedCollectRow {
+const applications: { kind: AppKind; choice: NewRoomChoice; title: string; hint: string }[] = [
+  { kind: 'doc', choice: 'blank', title: '协作文档', hint: '多人实时编写' },
+  { kind: 'sheet', choice: 'tool:sheet', title: '电子表格', hint: '数据协同处理' },
+  { kind: 'collect', choice: 'tool:collect', title: '收集表', hint: '信息收集与汇总' },
+  { kind: 'enroll', choice: 'tool:enroll', title: '选课系统', hint: '课程报名与候补' },
+]
+
+interface OwnedAppRow {
   id: string
   title: string
   createdAt: number
@@ -44,6 +52,12 @@ export function Lobby({
   userName, onNameChange, onEnterRoom, initialObserveOnly, mode, onModeChange,
   serverDisabled = false, serverDisabledReason, invite, onCancelInvite,
 }: LobbyProps) {
+  const [onlyMine, setOnlyMine] = useState(false)
+  const [keyword, setKeyword] = useState('')
+  const [kind, setKind] = useState('all')
+  const [ownedEnrolls, setOwnedEnrolls] = useState<OwnedAppRow[]>([])
+  const menuRef = useRef<HTMLDialogElement>(null)
+  const listRef = useRef<HTMLElement>(null)
   const [rooms, setRooms] = useState<RoomSummary[]>([])
   const [serverOk, setServerOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
@@ -63,7 +77,7 @@ export function Lobby({
   /** 本机创建过的房间码，用于决定是否显示关闭按钮 */
   const [ownedCodes, setOwnedCodes] = useState<string[]>([])
   /** 本机创建的收集表：也列在房间列表里，点开直接进管理页 */
-  const [ownedCollects, setOwnedCollects] = useState<OwnedCollectRow[]>([])
+  const [ownedCollects, setOwnedCollects] = useState<OwnedAppRow[]>([])
   const [deletingCollect, setDeletingCollect] = useState<string | null>(null)
   /** 房间列表自身的操作反馈：与上方加入/新建错误分开，避免显示在看不见的位置或互相覆盖 */
   const [listError, setListError] = useState<string | null>(null)
@@ -72,26 +86,27 @@ export function Lobby({
     setOwnedCodes(loadOwnedRooms().map((r) => r.code))
   }, [])
 
-  const refreshOwnedCollects = useCallback(() => {
+  const refreshOwnedApps = useCallback(() => {
+    setOwnedEnrolls(loadOwnedFeatures('enroll').map(({ id, title, createdAt }) => ({ id, title, createdAt })))
     setOwnedCollects(loadOwnedFeatures('collect').map((item) => ({
       id: item.id, title: item.title, createdAt: item.createdAt,
     })))
   }, [])
 
-  useEffect(() => { refreshOwned(); refreshOwnedCollects() }, [refreshOwned, refreshOwnedCollects])
+  useEffect(() => { refreshOwned(); refreshOwnedApps() }, [refreshOwned, refreshOwnedApps])
 
   // 停留在本页时从其他标签页删了收集表，回到本页跟着更新
   useEffect(() => {
-    const onFocus = (): void => { refreshOwnedCollects() }
+    const onFocus = (): void => { refreshOwnedApps() }
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
-  }, [refreshOwnedCollects])
+  }, [refreshOwnedApps])
 
-  const openOwnedCollect = useCallback((row: OwnedCollectRow): void => {
+  const openOwnedCollect = useCallback((row: OwnedAppRow): void => {
     assignWithBackend(`/collect?form=${encodeURIComponent(row.id)}`)
   }, [])
 
-  const handleDeleteCollect = useCallback(async (row: OwnedCollectRow): Promise<void> => {
+  const handleDeleteCollect = useCallback(async (row: OwnedAppRow): Promise<void> => {
     const token = getOwnedFeatureToken('collect', row.id)
     if (!token) {
       setListError('当前浏览器没有该收集表的管理权限，无法删除')
@@ -109,12 +124,12 @@ export function Lobby({
     try {
       await deleteForm(row.id, token)
       forgetOwnedFeature('collect', row.id)
-      refreshOwnedCollects()
+      refreshOwnedApps()
     } catch (e) {
       if (e instanceof FormApiError && e.status === 404) {
         // 其他设备/后台已删除：清理失效的本机记录，避免列表永久残留。
         forgetOwnedFeature('collect', row.id)
-        refreshOwnedCollects()
+        refreshOwnedApps()
         setListError('该收集表已不存在，已从本机列表移除。')
       } else {
         setListError('删除失败：' + (e instanceof Error ? e.message : String(e)))
@@ -122,7 +137,7 @@ export function Lobby({
     } finally {
       setDeletingCollect(null)
     }
-  }, [dialog, refreshOwnedCollects])
+  }, [dialog, refreshOwnedApps])
 
   const refresh = useCallback(async () => {
     // P2P 模式不需要服务器房间列表，也不应因 API 不可用而阻塞入房
@@ -191,8 +206,7 @@ export function Lobby({
     }
   }, [dialog, refresh, refreshOwned])
 
-  const createWithTemplate = useCallback(async (template: TemplateId): Promise<void> => {
-    const secretText = password.trim()
+  const createWithTemplate = useCallback(async (template: TemplateId, secretText: string): Promise<void> => {
     if (secretText) {
       const invalid = validatePassword(secretText)
       if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
@@ -218,20 +232,22 @@ export function Lobby({
     } finally {
       setCreating(false)
     }
-  }, [mode, onEnterRoom, password, userName])
+  }, [mode, onEnterRoom, userName])
 
-  const handleCreate = async (): Promise<void> => {
+  const handleCreate = async (initial: NewRoomChoice = 'blank'): Promise<void> => {
     if (nameInvalid) {
       setError('名字不能为空，请先填写名字')
       return
     }
     // dialog.custom 只能回传「是否确认」，选中的模板/应用先记在闭包里
-    const chosen = { id: 'blank' as NewRoomChoice }
+    const chosen = { id: initial, password: code.trim() ? '' : password }
     const ok = await dialog.custom({
       title: '新建房间或应用',
       render: ({ close }) => (
         <TemplatePicker
           initial={chosen.id}
+          password={chosen.password}
+          onPassword={value => { chosen.password = value }}
           allowServerApps={mode !== 'p2p'}
           onChange={(choice) => { chosen.id = choice }}
           onCancel={() => close(false)}
@@ -273,7 +289,7 @@ export function Lobby({
       return
     }
     if (chosen.id === 'tool:sheet') {
-      const secretText = password.trim()
+      const secretText = chosen.password.trim()
       if (secretText) {
         const invalid = validatePassword(secretText)
         if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
@@ -299,7 +315,7 @@ export function Lobby({
       }
       return
     }
-    if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id)
+    if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id, chosen.password.trim())
   }
 
   // 邀请、刷新、短码和列表共用入房检查。只有服务端能最终判定口令是否正确。
@@ -401,7 +417,7 @@ export function Lobby({
       value={password}
       onChange={(e) => { setPassword(e.target.value); setError(null) }}
       onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleJoin(code) }}
-      placeholder={roomNeedsPassword ? '此房间需要口令' : '房间口令（可留空）'}
+      placeholder={roomNeedsPassword ? '此房间需要口令' : '口令（可选）'}
       aria-label="房间口令"
       autoComplete="off"
       disabled={checking || creating}
@@ -410,7 +426,7 @@ export function Lobby({
 
   if (invite) {
     return (
-      <div className="lobby">
+      <div className="lobby invite-lobby">
         <header className="lobby-header">
           <a className="lobby-brand" href={withBackendQuery('/')} title="返回主页">
             <BrandMark size={30} />
@@ -439,214 +455,237 @@ export function Lobby({
     )
   }
 
-  return (
-    <div className="lobby">
-      <header className="lobby-header">
-        <a className="lobby-brand" href={withBackendQuery('/')} title="返回主页">
-          <BrandMark size={38} />
-          <h1>coLANwrite</h1>
-        </a>
-        <p className="lobby-tagline">
-          局域网内实时协作，不依赖公网，数据留在你自己的设备上
-        </p>
-        <ul className="lobby-badges" aria-label="核心特性">
-          <li>无需公网</li>
-          <li>多人实时协作</li>
-          <li>离线可用</li>
-          <li>开源</li>
-        </ul>
-        <p className="lobby-guide">
-          <a href={withBackendQuery('/guide')}>第一次使用？查看使用指南 →</a>
-        </p>
-      </header>
+  const creatingDisabled = nameInvalid || checking || creating || (mode === 'ws' && serverOk === false)
+  const backend = resolveBackend()
+  const closeMenu = () => menuRef.current?.close()
+  const switchList = (owned: boolean) => {
+    setOnlyMine(owned)
+    setKeyword('')
+    setKind('all')
+    closeMenu()
+    if (owned) requestAnimationFrame(() => listRef.current?.scrollIntoView({ block: 'nearest' }))
+    else window.scrollTo(0, 0)
+  }
+  const brand = <a className="desk-brand" href={withBackendQuery('/')}>
+    <BrandMark size={36}/><span>coLANwrite</span>
+  </a>
+  const createButton = <button type="button" className="btn-primary desk-create"
+    onClick={() => { closeMenu(); void handleCreate() }} disabled={creatingDisabled}>
+    <Icon name="add" size={20} />{creating ? '正在创建…' : '新建房间'}
+  </button>
 
-      <section className="lobby-card">
-        <h2>你的名字</h2>
-        <input
-          className="name-input name-input-lg"
-          value={userName}
-          onChange={(e) => {
-            onNameChange(e.target.value)
-            // 名字填写后，清掉「名字不能为空」这类提示，避免残留
-            if (e.target.value.trim() && error?.includes('名字')) setError(null)
-          }}
-          aria-label="我的显示名"
-          aria-invalid={nameInvalid ? 'true' : 'false'}
-          placeholder="显示给其他协作者的名字"
-          maxLength={16}
-        />
-        {nameInvalid ? (
-          <p className="field-error" role="alert">名字不能为空，填写后才能创建或加入房间</p>
-        ) : (
-          <p className="lobby-hint">会显示在你的光标上，随时可改。</p>
-        )}
-      </section>
-
-      <section className="lobby-card">
-        <h2>协作模式</h2>
-        <ModeSwitch
-          mode={mode}
-          peerCount={0}
-          onChange={onModeChange}
-          serverDisabled={serverDisabled}
-          serverDisabledReason={serverDisabledReason}
-        />
-        <p className="lobby-hint">
-          {mode === 'p2p'
-            ? 'P2P 直连：设备之间直接连接，只依赖信令；适合小规模房间。'
-            : '服务器模式：由服务端中转与持久化，适合较大规模；需要服务端在线。'}
-        </p>
-      </section>
-
-      <BackendPanel backend={resolveBackend()} />
-
-      <section className="lobby-card">
-        <h2>加入房间</h2>
-        <div className="lobby-row">
-          <input
-            className="room-input"
-            value={code}
-            onChange={(e) => { setCode(e.target.value); setError(null); setRoomNeedsPassword(false) }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleJoin(code) }}
-            disabled={checking || creating}
-            placeholder="6 位短码"
-            maxLength={8}
-            aria-label="房间短码"
-          />
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => handleJoin(code)}
-            disabled={nameInvalid || checking || creating}
-            title={nameInvalid ? '请先填写名字' : undefined}
-          >
-            加入
-          </button>
-        </div>
-        {passwordInput}
-        {error && <p className="field-error" role="alert">{error}</p>}
-        <label className="observe-toggle">
-          <input type="checkbox" checked={observeOnly} disabled={checking || creating}
-            onChange={e => setObserveOnly(e.target.checked)} />
-          <span>以观察者身份加入</span>
-        </label>
-        {observeOnly && <p className="lobby-hint">观察者可查看内容与他人光标，但不能编辑。</p>}
-
-        <div className="lobby-divider"><span>或</span></div>
-
-        <button
-          type="button"
-          className="btn-secondary btn-block"
-          onClick={() => void handleCreate()}
-          disabled={checking || creating || (mode !== 'p2p' && serverOk === false) || nameInvalid}
-        >
-          {creating ? '正在创建…' : '新建房间'}
+  const navigation = (
+    <>
+      <nav className="desk-nav" aria-label="工作空间">
+        <button type="button" aria-current={!onlyMine ? 'page' : undefined} onClick={() => switchList(false)}>
+          <Icon name="home"/>工作台
         </button>
-        <p className="lobby-hint">
-          {mode === 'p2p'
-            ? 'P2P 直连会直接生成房间短码，无需服务分配。'
-            : '上方口令框同时用于加入与新建：留空则创建公开房间。'}
-        </p>
-        {serverOk === false && (
-          <p className="lobby-hint">
-            未连接到服务。可改用 P2P 直连直接输入短码加入，或联系管理员启动服务。
-          </p>
-        )}
-      </section>
+        <button type="button" aria-current={onlyMine ? 'page' : undefined} onClick={() => switchList(true)}>
+          <Icon name="folder"/>我创建的
+        </button>
+        <h2>应用管理</h2>
+        <a href={withBackendQuery('/collect')}><Icon name="collect"/>收集表管理</a>
+        <a href={withBackendQuery('/enroll/admin')}><Icon name="enroll"/>选课管理</a>
+      </nav>
+      <div className="desk-support">
+        <nav className="desk-nav" aria-label="帮助与支持">
+          <a href={withBackendQuery('/guide')}><Icon name="guide"/>使用指南</a>
+          <a href={withBackendQuery('/status')}><Icon name="pulse"/>连接诊断</a>
+          <a href={REPO_URL} target="_blank" rel="noreferrer"><Icon name="github"/>GitHub<Icon name="upRight" size={14}/></a>
+        </nav>
+        <BackendPanel backend={backend} compact={{ online: serverOk, onOpen: closeMenu }} />
+      </div>
+    </>
+  )
+  const filter = keyword.trim().toLowerCase()
+  const matches = (title: string, id: string, type: AppKind) =>
+    (kind === 'all' || kind === type) && (!filter || (id + ' ' + title).toLowerCase().includes(filter))
+  const visibleRooms = mode === 'p2p' ? [] : rooms.filter(room =>
+    (!onlyMine || ownedCodes.includes(room.code)) && matches(room.title, room.code, room.kind ?? 'doc'))
+  const visibleCollects = ownedCollects.filter(item => matches(item.title, item.id, 'collect'))
+  const visibleEnrolls = ownedEnrolls.filter(item => matches(item.title, item.id, 'enroll'))
+  const count = visibleCollects.length + visibleEnrolls.length + visibleRooms.length
+  const empty = filter || kind !== 'all' ? '没有匹配的房间' : onlyMine ? '还没有创建房间'
+    : mode === 'p2p' ? '当前为 P2P 直连模式' : serverOk === false ? '暂时无法获取房间列表' : '还没有房间'
+  const emptyHint = filter || kind !== 'all' ? '试试其他名称、短码或类型' : mode === 'p2p' ? '通过房间短码加入，或切换到服务器模式查看列表'
+    : serverOk === false ? '检查服务地址和网络连接后，点击刷新重新获取' : '新建房间，邀请伙伴一起协作'
+  return (
+    <div className="lobby workbench">
+      <aside className="desk-rail">
+        {brand}
+        {createButton}
+        {navigation}
+      </aside>
+      <dialog ref={menuRef} className="desk-drawer" aria-label="导航菜单"
+        onClick={e => { if (e.target === menuRef.current) closeMenu() }}>
+        <div>
+          <div className="drawer-heading">{brand}<button type="button" onClick={closeMenu} aria-label="关闭导航"><Icon name="close"/></button></div>
+          {navigation}
+        </div>
+      </dialog>
 
-      <PwaPanel />
-
-      <section className="lobby-card">
-        <header className="panel-header">
-          <h2>房间列表</h2>
-          {mode !== 'p2p' && (
-            <button type="button" className="btn-ghost" onClick={() => { refreshOwnedCollects(); void refresh() }}>
-              刷新
-            </button>
-          )}
+      <main className="desk-main">
+        <header className="desk-top">
+          <div className="desk-title">
+            <button type="button" className="desk-menu" onClick={() => menuRef.current?.showModal()} aria-label="打开导航"><Icon name="menu" size={22}/></button>
+            <h1>{onlyMine ? '我创建的' : '工作台'}</h1>
+            <div className="desk-mobile-brand">{brand}</div>
+          </div>
+          <div className="desk-tools">
+            <ModeSwitch mode={mode} peerCount={0} onChange={onModeChange}
+              serverDisabled={serverDisabled} serverDisabledReason={serverDisabledReason} />
+            <label className="desk-profile" title="点击修改显示名">
+              <span className="desk-avatar" aria-hidden="true">{Array.from(userName.trim())[0] ?? '?'}</span>
+              <input className="name-input" value={userName} maxLength={16}
+                onChange={event => {
+                  onNameChange(event.target.value)
+                  if (event.target.value.trim() && error?.includes('名字')) setError(null)
+                }}
+                onFocus={event => event.target.select()}
+                placeholder="你的名字" aria-label="我的显示名" aria-invalid={nameInvalid}/>
+              <Icon name="edit" size={14}/>
+            </label>
+          </div>
+          <div className="desk-create-mobile">{createButton}</div>
         </header>
-        {mode === 'p2p' && (
-          <p className="lobby-hint">P2P 直连不显示服务器房间列表；本机创建的收集表仍可在下方打开。</p>
-        )}
-        {listError && <p className="field-error" role="alert">{listError}</p>}
-        {mode !== 'p2p' && loading ? (
-          <p className="lobby-hint">正在加载…</p>
-        ) : ownedCollects.length === 0 && rooms.length === 0 ? (
-          <p className="lobby-hint">
-            {mode === 'p2p'
-              ? '暂无本机创建的收集表；可切换到服务器模式后创建。'
-              : serverOk === false ? '服务尚未就绪，暂时无法列出房间。' : '暂无房间，创建一个吧。'}
-          </p>
-        ) : (
-          <ul className="room-list">
-            {/* 本机创建的收集表：与房间同一列表，点一下直接进管理页 */}
-            {ownedCollects.map((item) => (
-              <li key={`collect:${item.id}`} className="room-row">
-                <button
-                  type="button"
-                  className="room-item"
-                  onClick={() => openOwnedCollect(item)}
-                  disabled={checking || creating}
-                  title="打开收集表管理页（创建者）"
-                >
-                  <span className="room-item-code">{item.id}</span>
-                  <span className="chip">收集表</span>
-                  <span className="room-item-title">{item.title}</span>
-                  <span className="room-item-users">本机创建 · 管理</span>
-                </button>
-                <button
-                  type="button"
-                  className="room-close"
-                  title="删除收集表（仅创建者可用，不可恢复）"
-                  aria-label={`删除收集表「${item.title}」`}
-                  disabled={deletingCollect === item.id}
-                  onClick={() => void handleDeleteCollect(item)}
-                >
-                  {deletingCollect === item.id ? '…' : '删除'}
-                </button>
-              </li>
-            ))}
-            {mode !== 'p2p' && rooms.map((r) => (
-              <li key={r.code} className="room-row">
-                <button type="button" className="room-item" onClick={() => handleJoin(r.code)}
-                  disabled={checking || creating}>
-                  <span className="room-item-code">{r.code}</span>
-                  {r.kind === 'sheet' && <span className="chip">表格</span>}
-                  <span className="room-item-title">{r.title}</span>
-                  <span className="room-item-users">
-                    {r.hasPassword && <span title="需要口令">🔒 </span>}
-                    {r.users} 人在线
-                  </span>
-                </button>
-                {/* 只有本机创建的房间才显示关闭按钮 */}
-                {ownedCodes.includes(r.code) && (
-                  <>
-                    <button
-                      type="button"
-                      className="room-rename"
-                      title="修改标题（仅创建者可用）"
-                      onClick={() => void handleRename(r.code, r.title)}
-                    >
-                      改名
-                    </button>
-                    <button
-                      type="button"
-                      className="room-close"
-                      title="关闭房间（仅创建者可用）"
-                      disabled={closing === r.code}
-                      onClick={() => void handleClose(r.code)}
-                    >
-                      {closing === r.code ? '…' : '关闭'}
-                    </button>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
-      <SiteFooter />
+        <section className="join-banner" aria-label="加入房间">
+          <div className="join-copy">
+            <h2>加入协作房间</h2>
+            <p>{mode === 'ws' ? '输入房间短码，与局域网内的伙伴实时协作。' : '输入相同的房间短码，在设备之间直接协作。'}</p>
+            <div className="join-controls">
+              <label className="join-field">
+                <Icon name="hash"/>
+                <input className="room-input" value={code}
+                  onChange={event => { setCode(event.target.value); setError(null); setRoomNeedsPassword(false) }}
+                  onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) handleJoin(code) }}
+                  disabled={checking || creating} placeholder="6 位房间短码" maxLength={8} aria-label="房间短码"
+                  autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
+              </label>
+              <label className="join-field"><Icon name="lock" size={17}/>{passwordInput}</label>
+              <button type="button" className="btn-primary join-go" onClick={() => handleJoin(code)}
+                disabled={nameInvalid || checking || creating}>
+                {checking ? '检查中…' : '加入'} <Icon name="arrow" size={17}/>
+              </button>
+            </div>
+            <label className="observe-toggle">
+              <input type="checkbox" checked={observeOnly} disabled={checking || creating}
+                onChange={event => setObserveOnly(event.target.checked)}/>
+              <span>以观察者身份加入</span>
+              {observeOnly && <small>仅查看</small>}
+            </label>
+            {(nameInvalid || error) && <p className="field-error" role="alert">
+              {nameInvalid ? '请先在页面顶部填写你的显示名' : error}
+            </p>}
+          </div>
+        </section>
+
+        {mode === 'ws' && serverOk === false && <div className="desk-warning" role="status">
+          当前服务不可用，请检查服务设置，或切换至 P2P 直连。
+          <a href={withBackendQuery('/status')} className="inline-link">连接诊断</a>
+        </div>}
+
+        <section className="quick-section" aria-labelledby="quick-title">
+          <h2 id="quick-title">快速新建</h2>
+          <div className="quick-grid">
+            {applications.map(app => {
+              const unavailable = mode === 'p2p' && (app.kind === 'enroll' || app.kind === 'collect')
+              return (
+                <button key={app.kind} className="quick-action" type="button" disabled={creatingDisabled || unavailable}
+                  onClick={() => void handleCreate(app.choice)}>
+                  <AppIcon kind={app.kind} size={50} />
+                  <span><strong>{app.title}</strong><small>{unavailable ? '仅服务器模式可用' : app.hint}</small></span>
+                  <Icon name="upRight" size={16}/>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+
+        <section className="desk-rooms" ref={listRef} aria-label="房间列表">
+          <div className="rooms-heading">
+            <h2>{onlyMine ? '我创建的' : '房间列表'}<span>{count}</span></h2>
+            <div className="rooms-tools">
+              <label className="rooms-query"><Icon name="search" size={16}/>
+                <input type="search" value={keyword} onChange={e => setKeyword(e.target.value)}
+                  aria-label="搜索房间" placeholder="搜索名称或短码"/>
+              </label>
+              <label className="rooms-filter">
+                <select value={kind} aria-label="筛选房间类型" onChange={e => setKind(e.target.value)}>
+                  <option value="all">全部类型</option>
+                  {applications.map(app => <option key={app.kind} value={app.kind}>{app.title}</option>)}
+                </select>
+                <Icon name="down" size={14}/>
+              </label>
+              <button type="button" className="rooms-refresh" title="刷新" aria-label="刷新"
+                disabled={loading} onClick={() => { refreshOwned(); refreshOwnedApps(); void refresh() }}>
+                <Icon name="refresh" size={16}/>
+              </button>
+            </div>
+          </div>
+          {listError && <p className="field-error" role="alert">{listError}</p>}
+          {mode !== 'p2p' && loading ? <div className="desk-empty" role="status">正在获取房间…</div>
+            : count === 0 ? (
+              <div className="desk-empty" role="status">
+                <img src="/icons/empty-folder.svg" alt="" width="132" height="83"/>
+                <strong>{empty}</strong>
+                <span>{emptyHint}</span>
+              </div>
+            ) : (
+              <ul className="room-list">
+                {visibleCollects.map(item => (
+                  <li key={`collect:${item.id}`} className="room-row">
+                    <button type="button" className="room-item" onClick={() => openOwnedCollect(item)}
+                      disabled={checking || creating} title="打开收集表管理页（创建者）">
+                      <AppIcon kind="collect" size={32}/>
+                      <span className="room-item-title">{item.title}</span>
+                      <span className="room-item-code">{item.id}</span>
+                      <span className="room-item-users">收集表 · 管理</span>
+                    </button>
+                    <button type="button" className="room-close" aria-label={`删除收集表「${item.title}」`}
+                      disabled={deletingCollect === item.id} onClick={() => void handleDeleteCollect(item)}>
+                      {deletingCollect === item.id ? '…' : '删除'}
+                    </button>
+                  </li>
+                ))}
+                {visibleEnrolls.map(item => (
+                  <li key={`enroll:${item.id}`} className="room-row">
+                    <button type="button" className="room-item" disabled={checking || creating}
+                      onClick={() => assignWithBackend('/enroll/admin?system=' + encodeURIComponent(item.id))}>
+                      <AppIcon kind="enroll" size={32}/>
+                      <span className="room-item-title">{item.title}</span>
+                      <span className="room-item-code">{item.id}</span>
+                      <span className="room-item-users">选课系统 · 管理</span>
+                    </button>
+                  </li>
+                ))}
+                {visibleRooms.map(r => (
+                  <li key={r.code} className="room-row">
+                    <button type="button" className="room-item" onClick={() => handleJoin(r.code)} disabled={checking || creating}>
+                      <AppIcon kind={r.kind ?? 'doc'} size={32}/>
+                      <span className="room-item-title">{r.title}</span>
+                      <span className="room-item-code">{r.code}</span>
+                      <span className="room-item-users">
+                        {r.hasPassword && <span title="需要口令" aria-label="需要口令"><Icon name="lock" size={14}/></span>}
+                        <Icon name="users" size={16}/>{r.users} 人在线
+                      </span>
+                    </button>
+                    {ownedCodes.includes(r.code) && <>
+                      <button type="button" className="room-rename" onClick={() => void handleRename(r.code, r.title)}>改名</button>
+                      <button type="button" className="room-close" disabled={closing === r.code}
+                        onClick={() => void handleClose(r.code)}>{closing === r.code ? '…' : '关闭'}</button>
+                    </>}
+                  </li>
+                ))}
+              </ul>
+            )}
+        </section>
+
+        <footer className="desk-bottom">
+          <PwaPanel />
+          <a href={REPO_URL + '/blob/master/LICENSE'} target="_blank" rel="noreferrer">coLANwrite v{__APP_VERSION__} · MIT</a>
+        </footer>
+      </main>
     </div>
   )
 }

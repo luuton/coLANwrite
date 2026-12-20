@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { onPwaStateChange, type PwaState } from '../pwa/register.ts'
 import { useDialog } from './Dialog.tsx'
+import { Icon } from './LobbyIcons.tsx'
 
 const STATUS_TEXT: Record<PwaState['status'], { text: string; cls: string }> = {
   registering: { text: '正在启用离线缓存…', cls: 'is-ready' },
@@ -38,9 +39,9 @@ export function PwaPanel() {
   return (
     <section className="pwa-panel" aria-label="离线能力">
       <header className="panel-header">
-        <h2>离线能力</h2>
+        <h2><Icon name="refresh" size={17} /> 离线能力</h2>
       </header>
-      <p className={`persistence-note ${s.cls}`}>{s.text}</p>
+      <p className={`persistence-note ${s.cls}`}><Icon name="cloud" size={16}/>{s.text}</p>
       {pwa.needRefresh && (
         <button type="button" className="btn-secondary btn-block" onClick={() => void handleUpdate()}>
           有新版本，点击刷新

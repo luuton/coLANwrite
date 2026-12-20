@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from '../ui/WorkspaceIcon.tsx'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { Editor } from '@tiptap/react'
 import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state'
@@ -179,7 +180,7 @@ export function CommentPanel({ editor, doc, author, editable, onLocate }: Commen
     <>
       <button type="button" className="editor-find-open inline-comment-toggle" aria-label="评论"
         title="选中文字后发表评论，或查看讨论" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        评论{unresolved > 0 && <span>{unresolved}</span>}
+        <WorkspaceIcon name="comment" size={15} /> 评论{unresolved > 0 && <span>{unresolved}</span>}
       </button>
       {open && (
         <section ref={panel} className="inline-comments-panel" aria-label="行内评论">

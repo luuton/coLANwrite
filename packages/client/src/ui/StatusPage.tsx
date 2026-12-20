@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { resolveBackend } from "@colanwrite/shared"
-import { BrandMark } from "./BrandMark.tsx"
-import { REPO_URL, SiteFooter } from "./SiteFooter.tsx"
+import { Icon } from "./LobbyIcons.tsx"
+import { ReferenceHeader } from "./ReferenceHeader.tsx"
+import { SiteFooter } from "./SiteFooter.tsx"
 import { classifyCandidate, summarizeCandidates, type CandidateInfo } from "../diagnostics.ts"
 import { clientLog, type ClientLogEntry } from "../log.ts"
 import { connectionAdvice, probeServer, type ProbeResult, type ProbeState } from "../api/connectionProbe.ts"
@@ -110,10 +111,10 @@ function readStoredMode(): string {
 function ProbeRow({ label, result }: { label: string; result: ProbeResult }) {
   return (
     <div className="probe-row">
-      <span className="probe-label">{label}</span>
-      <span className={"probe-badge is-" + result.state}>{stateText(result.state)}</span>
-      <span className="probe-detail">{result.detail}</span>
-      {result.ms !== undefined && <span className="probe-ms">{result.ms} ms</span>}
+      <dt className="probe-label">{label}</dt>
+      <dd className={"probe-badge is-" + result.state}>{stateText(result.state)}</dd>
+      <dd className="probe-detail">{result.detail}</dd>
+      {result.ms !== undefined && <dd className="probe-ms">{result.ms} ms</dd>}
     </div>
   )
 }
@@ -336,46 +337,81 @@ export function StatusPage() {
   }
 
   return (
-    <div className="status-page">
-      <header className="guide-header">
-        <a className="guide-home" href={withBackendQuery("/")}>
-          <BrandMark size={22} />
-          <span>coLANwrite</span>
-        </a>
-        <div className="status-header-actions">
-          <a className="header-repo" href={withBackendQuery("/guide")}>使用指南</a>
-          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener">
-            GitHub <span aria-hidden="true">↗</span>
-          </a>
-        </div>
-      </header>
-
+    <main className="status-page">
+      <ReferenceHeader page="status" />
       <section className="status-hero">
-        <p className="guide-eyebrow">连接诊断</p>
-        <h1>检查页面、服务与 P2P 是否连通</h1>
-        <p className="status-lead">
-          复制报告会省略房间码、链接、网络地址和原始日志。检测不会提交文档或口令。
-        </p>
+        <div>
+          <h1>连接诊断</h1>
+          <p className="status-lead">检测不会提交文档或口令。复制报告会省略房间码、链接、网络地址和原始日志。</p>
+        </div>
         <div className="status-actions">
-          <button type="button" className="btn-primary" onClick={() => void runAll()} disabled={running}>
-            {running ? "检测中…" : "重新检测"}
-          </button>
           <button type="button" className="btn-secondary" onClick={() => void copyReport()}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>
+            </svg>
             复制报告
           </button>
-          <a className="btn-ghost status-tips-link" href={withBackendQuery("/guide#faq")}>查看常见问题</a>
+          <button type="button" className="btn-primary" onClick={() => void runAll()} disabled={running}>
+            <Icon name="refresh" size={16} />{running ? "检测中…" : "重新检测"}
+          </button>
         </div>
         {feedback && <p className="status-feedback" role="status">{feedback}</p>}
       </section>
 
-      <div className={"status-summary is-" + overall.state}>
-        <strong>{overall.title}</strong>
-        <span>{overall.detail}</span>
-      </div>
+      <section className={"status-summary is-" + overall.state} role="status">
+        <div className="reference-indicator" aria-hidden="true">
+          {overall.state === "warn" ? "!" : (
+            <Icon name={overall.state === "ok" ? "check" : overall.state === "fail" ? "close" : "pulse"} size={24} />
+          )}
+        </div>
+        <div className="diagnosis-summary">
+          <strong>{overall.title}</strong>
+          <span>{overall.detail}</span>
+        </div>
+        {checkedAt && (
+          <span className="diagnosis-time">检测于 {new Date(checkedAt).toLocaleTimeString("zh-CN", { hour12: false })}</span>
+        )}
+      </section>
 
       <div className="status-grid">
         <section className="status-card">
-          <header className="panel-header"><h2>服务信息</h2></header>
+          <header className="panel-header"><h2><Icon name="pulse" size={18} />服务连接</h2></header>
+          <dl className="probe-list">
+            <ProbeRow
+              label="服务地址"
+              result={backend
+                ? { state: "ok", detail: backend.origin + "（" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" }
+                : { state: "fail", detail: "地址不合法，请回到工作台检查服务设置" }}
+            />
+            <ProbeRow label="服务接口" result={api} />
+            <ProbeRow label="协作通道" result={collab} />
+            <ProbeRow label="连接服务" result={signaling} />
+          </dl>
+          {backend && api.state === "fail" && (
+            <a className="inline-link" href={backend.origin + "/api/health"} target="_blank" rel="noreferrer">
+              在新窗口检查服务
+            </a>
+          )}
+          <p className="status-meta">
+            连接检查只验证能否连通，不包含房间口令校验。
+          </p>
+        </section>
+
+        <section className="status-card">
+          <header className="panel-header"><h2><Icon name="home" size={18} />页面与设备</h2></header>
+          <dl className="probe-list">
+            <ProbeRow label="安全连接" result={secure} />
+            <ProbeRow label="P2P 直连" result={rtc} />
+            <ProbeRow label="离线缓存" result={sw} />
+            <ProbeRow label="本地存储" result={idb} />
+            <ProbeRow label="剪贴板" result={clipboard} />
+            <ProbeRow label="在线状态" result={onlineResult} />
+          </dl>
+          <p className="status-meta">当前页面：{location.origin}</p>
+        </section>
+
+        <section className="status-card">
+          <header className="panel-header"><h2><Icon name="server" size={18} />服务信息</h2></header>
           {serviceInfo ? (
             <>
               <dl className="probe-list">
@@ -404,43 +440,19 @@ export function StatusPage() {
         </section>
 
         <section className="status-card">
-          <header className="panel-header"><h2>页面与设备</h2></header>
+          <header className="panel-header"><h2><Icon name="users" size={18} />当前会话</h2></header>
           <dl className="probe-list">
-            <ProbeRow label="安全连接" result={secure} />
-            <ProbeRow label="P2P 直连" result={rtc} />
-            <ProbeRow label="离线缓存" result={sw} />
-            <ProbeRow label="本地存储" result={idb} />
-            <ProbeRow label="剪贴板" result={clipboard} />
-            <ProbeRow label="在线状态" result={onlineResult} />
+            <ProbeRow label="协作模式" result={{ state: "info", detail: mode === "p2p" ? "P2P 直连" : "服务器模式" }} />
+            <ProbeRow label="房间" result={{ state: "info", detail: room || "未指定（回到工作台加入房间）" }} />
+            <ProbeRow label="身份" result={{ state: "info", detail: observe ? "观察者（只读）" : "编辑者" }} />
           </dl>
-          <p className="status-meta">当前页面：{location.origin}</p>
-        </section>
-
-        <section className="status-card">
-          <header className="panel-header"><h2>服务连接</h2></header>
-          <dl className="probe-list">
-            <ProbeRow
-              label="服务地址"
-              result={backend
-                ? { state: "ok", detail: backend.origin + "（" + (SOURCE_TEXT[backend.source] ?? backend.source) + "）" }
-                : { state: "fail", detail: "地址不合法，请回到大厅检查服务设置" }}
-            />
-            <ProbeRow label="服务接口" result={api} />
-            <ProbeRow label="协作通道" result={collab} />
-            <ProbeRow label="连接服务" result={signaling} />
-          </dl>
-          {backend && api.state === "fail" && (
-            <a className="inline-link" href={backend.origin + "/api/health"} target="_blank" rel="noreferrer">
-              在新窗口检查服务
-            </a>
-          )}
           <p className="status-meta">
-            连接检查只验证能否连通，不包含房间口令校验。
+            房间、模式与身份来自当前链接和浏览器设置，不会包含口令。
           </p>
         </section>
 
-        <section className="status-card status-card-wide">
-          <header className="panel-header"><h2>P2P 连接地址</h2></header>
+        <section className="status-card">
+          <header className="panel-header"><h2><Icon name="peers" size={18} />P2P 连接地址</h2></header>
           <dl className="probe-list">
             <ProbeRow label="地址检查" result={ice} />
           </dl>
@@ -461,19 +473,7 @@ export function StatusPage() {
         </section>
 
         <section className="status-card">
-          <header className="panel-header"><h2>当前会话</h2></header>
-          <dl className="probe-list">
-            <ProbeRow label="协作模式" result={{ state: "info", detail: mode === "p2p" ? "P2P 直连" : "服务器模式" }} />
-            <ProbeRow label="房间" result={{ state: "info", detail: room || "未指定（回到大厅加入房间）" }} />
-            <ProbeRow label="身份" result={{ state: "info", detail: observe ? "观察者（只读）" : "编辑者" }} />
-          </dl>
-          <p className="status-meta">
-            房间、模式与身份来自当前链接和浏览器设置，不会包含口令。
-          </p>
-        </section>
-
-        <section className="status-card">
-          <header className="panel-header"><h2>排查建议</h2></header>
+          <header className="panel-header"><h2><Icon name="guide" size={18} />排查建议</h2></header>
           <ul className="status-tips">
             {tips.map((tip) => <li key={tip}>{tip}</li>)}
           </ul>
@@ -483,6 +483,10 @@ export function StatusPage() {
         </section>
       </div>
 
+      <div className="status-log-heading">
+        <h2>检测记录</h2>
+        <a className="status-tips-link" href={withBackendQuery("/guide#faq")}>查看常见问题<Icon name="arrow" size={15} /></a>
+      </div>
       <details className="status-report">
         <summary>详细检测日志（{probeLogs.length} 条）</summary>
         <pre className="status-log">{probeLogs.join(String.fromCharCode(10)) || "尚未检测"}</pre>
@@ -505,6 +509,6 @@ export function StatusPage() {
       </details>
 
       <SiteFooter />
-    </div>
+    </main>
   )
 }

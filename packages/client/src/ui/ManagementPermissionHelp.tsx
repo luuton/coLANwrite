@@ -1,3 +1,5 @@
+import { Icon } from './LobbyIcons.tsx'
+
 interface ManagementPermissionHelpProps {
   featureName: string
   sourceLocation: string
@@ -11,8 +13,9 @@ export function ManagementPermissionHelp({
 }: ManagementPermissionHelpProps) {
   return (
     <section className="management-permission-help">
+      <h2><Icon name="lock" size={16} />管理权限</h2>
       <p className="management-permission-warning">
-        {featureName}管理凭证仅保存在当前浏览器，丢失后无法找回；更换设备或清除浏览器数据前请使用一次性转移码迁移权限。
+        {featureName}管理凭证仅保存在当前浏览器，丢失后无法找回。换设备或清除浏览器数据前，请先用转移码迁移权限。
       </p>
       <details>
         <summary>了解管理权限转移</summary>

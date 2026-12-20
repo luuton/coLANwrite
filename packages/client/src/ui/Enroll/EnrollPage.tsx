@@ -10,7 +10,8 @@ import { getOwnedFeatureToken } from '@colanwrite/shared/ownedFeatures'
 import {
   cancelWaitlist, dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent, joinWaitlist,
 } from '../../api/enroll.ts'
-import { BrandMark } from '../BrandMark.tsx'
+import { ManagementNav } from '../ManagementPageHeader.tsx'
+import { AppIcon, Icon } from '../LobbyIcons.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { useDialog } from '../Dialog.tsx'
 import { withBackendQuery } from '../navigation.ts'
@@ -124,25 +125,19 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
       setError('请输入有效的 6 位选课系统短码')
       return
     }
-    window.location.assign(`/enroll?system=${encodeURIComponent(code)}`)
+    window.location.assign(withBackendQuery(`/enroll?system=${encodeURIComponent(code)}`))
   }
   return (
-    <div className="enroll-page">
-      <header className="enroll-header">
-        <a className="enroll-brand" href={withBackendQuery('/')}><BrandMark size={26} /><span>coLANwrite</span></a>
-        <nav className="enroll-nav" aria-label="页面导航">
-          <a href={withBackendQuery('/enroll/admin')}>管理后台</a>
-          <a href={withBackendQuery('/')}>返回大厅</a>
-        </nav>
-      </header>
+    <div className="enroll-page enroll-entry">
+      <ManagementNav links={[{ href: '/enroll/admin', label: '管理后台' }, { href: '/', label: '工作台' }]} />
       <main className="enroll-main">
         <section className="enroll-intro">
           <div className="enroll-intro-head">
             <div>
+              <AppIcon kind="enroll" size={68} />
               <h1>课程选课</h1>
               <p>
-                输入老师提供的 6 位系统短码进入选课。这里只显示课程名额与你自己的选课状态，
-                不展示他人名单或个人信息。
+                输入老师提供的 6 位短码，查看课程名额和自己的选课状态。
               </p>
             </div>
           </div>
@@ -159,11 +154,11 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
               spellCheck={false}
               aria-invalid={error ? 'true' : 'false'}
             />
-            <button type="submit" className="btn-primary">进入选课</button>
+            <button type="submit" className="btn-primary">进入选课 <Icon name="arrow" size={18} /></button>
           </form>
           {error && <p className="field-error" role="alert">{error}</p>}
           <p className="enroll-hint">
-            想创建选课系统？请由创建者在首页「新建房间」中选择「选课系统」。
+            想创建选课系统？<a href={withBackendQuery('/')}>前往工作台新建</a>
           </p>
         </section>
       </main>
@@ -503,33 +498,28 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
 
   return (
     <div className="enroll-page">
-      <header className="enroll-header">
-        <a className="enroll-brand" href={withBackendQuery('/')}><BrandMark size={26} /><span>coLANwrite</span></a>
-        <nav className="enroll-nav" aria-label="页面导航">
-          {hasAdminAccess && <a href={`/enroll/admin?system=${encodeURIComponent(systemId)}`}>管理后台</a>}
-          <a href={withBackendQuery('/')}>返回大厅</a>
-        </nav>
-      </header>
+      <ManagementNav links={[
+        ...(hasAdminAccess ? [{ href: `/enroll/admin?system=${encodeURIComponent(systemId)}`, label: '管理后台' }] : []),
+        { href: '/', label: '工作台' },
+      ]} />
 
       <main className="enroll-main">
         <section className="enroll-intro">
           <div className="enroll-intro-head">
+            <AppIcon kind="enroll" size={50} />
             <div>
               <h1>{displayState ? displayState.system.title : `选课系统 ${systemId}`}</h1>
-              <p>
-                选课系统短码 {systemId} · 仅显示课程名额与你自己的选课状态，
-                不展示他人名单或个人信息。
-              </p>
+              <p>选课系统短码 <strong>{systemId}</strong></p>
             </div>
             <button type="button" className="btn-ghost" onClick={() => void manualRefresh()} disabled={refreshing}>
-              {refreshing ? '刷新中…' : '刷新名额'}
+              <Icon name="refresh" size={16} />{refreshing ? '刷新中…' : '刷新名额'}
             </button>
           </div>
         </section>
 
         <section className="enroll-identity-card">
           <div className="enroll-identity-head">
-            <h2>身份识别</h2>
+            <h2><Icon name="users" />身份识别</h2>
             <span className={`enroll-live is-${live.status}`}>
               <span className="status-dot" aria-hidden />
               {LIVE_TEXT[live.status]}

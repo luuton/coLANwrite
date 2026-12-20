@@ -1,3 +1,4 @@
+import { WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import {
@@ -157,7 +158,7 @@ export function OutlinePanel({ editor, synced }: OutlinePanelProps) {
   return (
     <section className="outline-panel" aria-label="大纲导航">
       <header className="panel-header">
-        <h2>大纲</h2>
+        <h2><WorkspaceIcon name="outline" size={17} /> 大纲</h2>
         <span className="outline-count">{items.length > 0 ? `${items.length} 节` : ''}</span>
       </header>
 

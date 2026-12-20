@@ -1,3 +1,4 @@
+import { Icon } from './LobbyIcons.tsx'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CollabMode, PeerInfo } from '@colanwrite/shared'
 import type { CollabSession } from '../collab/useCollab.ts'
@@ -217,12 +218,6 @@ export function DocWorkspace({
           onToggleFollow={toggleFollow}
         />
         <OutlinePanel editor={editor} synced={collab.status.synced} />
-        <BackendPanel backend={collab.backend} />
-        <TrafficPanel
-          lastUpdateBytes={collab.lastUpdateBytes}
-          totalUpdateBytes={collab.totalUpdateBytes}
-          persistence={collab.persistence}
-        />
         <HistoryPanel
           history={collab.history}
           historySize={collab.historySize}
@@ -232,9 +227,15 @@ export function DocWorkspace({
         />
         <ExportPanel editor={editor} room={room} editable={!replaying && !isReadOnly} />
         <BackupPanel doc={collab.doc} editor={editor} room={room} isReadOnly={isReadOnly} replaying={replaying} />
+        <BackendPanel backend={collab.backend} />
+        <TrafficPanel
+          lastUpdateBytes={collab.lastUpdateBytes}
+          totalUpdateBytes={collab.totalUpdateBytes}
+          persistence={collab.persistence}
+        />
         <PwaPanel />
         <section className="help-panel">
-          <header className="panel-header"><h2>提示</h2></header>
+          <header className="panel-header"><h2><Icon name="guide" size={17} /> 提示</h2></header>
           <ul>
             <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
             <li>超过 13 人建议切回服务器模式。</li>

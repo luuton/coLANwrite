@@ -1,3 +1,4 @@
+import { AppIcon, Icon } from './LobbyIcons.tsx'
 import type { ReactNode } from 'react'
 import type { OwnedFeature } from '@colanwrite/shared/ownedFeatures'
 
@@ -36,10 +37,40 @@ export function OwnedFeatureList({
   const hiddenSelectedCount = [...selectedIds].filter((id) => items.every((item) => item.id !== id)).length
   const normalizedQuery = query.trim()
 
-  if (itemCount === 0) return <p className="collect-muted">{emptyMessage}</p>
+  const kind = itemName === '收集表' ? 'collect' : 'enroll'
+  if (itemCount === 0) {
+    return (
+      <div className="managed-empty">
+        <div className="managed-empty-art" aria-hidden="true">
+          <AppIcon kind={kind} size={74} />
+        </div>
+        <strong>还没有{itemName}</strong>
+        <p className="collect-muted">{emptyMessage}</p>
+      </div>
+    )
+  }
 
   return (
     <>
+      <div className="collect-join-row enroll-owned-search">
+        <Icon name="search" size={17} />
+        <input
+          className="input room-input"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          placeholder={`按短码或标题筛选${itemName}`}
+          aria-label={`按短码或标题筛选${itemName}`}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+        />
+        {normalizedQuery && (
+          <button type="button" className="btn-ghost" onClick={() => onQueryChange('')} disabled={busy}>
+            清除
+          </button>
+        )}
+      </div>
+
       <div className="enroll-owned-toolbar">
         <label>
           <input
@@ -57,26 +88,9 @@ export function OwnedFeatureList({
             ? `（共 ${itemCount} 个${hiddenSelectedCount > 0 ? `，另有 ${hiddenSelectedCount} 个已选被筛选隐藏` : ''}）`
             : ''}
         </span>
-        {actions}
+        {(busy || selectedCount > 0) && actions}
       </div>
-      {toolbarNotice}
-      <div className="collect-join-row enroll-owned-search">
-        <input
-          className="input room-input"
-          value={query}
-          onChange={(event) => onQueryChange(event.target.value)}
-          placeholder={`按短码或标题筛选${itemName}`}
-          aria-label={`按短码或标题筛选${itemName}`}
-          autoComplete="off"
-          spellCheck={false}
-          disabled={busy}
-        />
-        {normalizedQuery && (
-          <button type="button" className="btn-ghost" onClick={() => onQueryChange('')} disabled={busy}>
-            清除
-          </button>
-        )}
-      </div>
+      {(busy || selectedCount > 0) && toolbarNotice}
       {items.length === 0 ? (
         <p className="collect-muted">{noMatchesMessage}</p>
       ) : (
@@ -96,6 +110,7 @@ export function OwnedFeatureList({
                 onClick={() => onOpen(item)}
                 disabled={busy}
               >
+                <AppIcon kind={kind} size={35} />
                 <span className="collect-form-item-title">{item.title}</span>
                 <span className="collect-form-item-meta">
                   短码 {item.id} · 创建于 {formatCreatedAt(item.createdAt)} · {metadataText(item)}

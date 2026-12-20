@@ -21,7 +21,8 @@ import {
 } from '../export/bulkExport.ts'
 import { SiteFooter } from '../SiteFooter.tsx'
 import { withBackendQuery } from '../navigation.ts'
-import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
+import { AppIcon, Icon } from '../LobbyIcons.tsx'
+import { ManagementNav, ManagementPageHeader } from '../ManagementPageHeader.tsx'
 import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
 import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
@@ -262,13 +263,12 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     return (
       <div className="collect-page collect-landing">
         <ManagementPageHeader
+          kind="collect"
           title="新建收集表"
-          description="设置标题与填写列，创建后即可分享填写链接并管理收集结果。"
+          description="设置填写列并预览表单，创建后即可分享链接。"
           links={[{ href: '/collect', label: '返回收集表管理' }]}
         />
-        <section className="lobby-card collect-create-card">
-          <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
-        </section>
+        <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
         <SiteFooter />
       </div>
     )
@@ -277,65 +277,33 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
   return (
     <div className="collect-page collect-landing">
       <ManagementPageHeader
+        kind="collect"
         title="收集表管理"
-        description="管理当前浏览器保存的收集表，或输入短码打开其他收集表。"
-        links={[{ href: '/', label: '返回大厅' }]}
+        description="创建并分享表单，集中管理和导出收集结果。"
+        links={[{ href: '/', label: '工作台' }]}
+        action={(
+          <a
+            className="btn btn-primary collect-create-link"
+            href={withBackendQuery('/collect/new')}
+            aria-disabled={exportBusy || undefined}
+            onClick={(event) => {
+              if (exportBusy) {
+                event.preventDefault()
+                setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
+              }
+            }}
+          >
+            ＋ 新建收集表
+          </a>
+        )}
       />
 
-      <a
-        className="btn btn-primary collect-create-link"
-        href={withBackendQuery('/collect/new')}
-        aria-disabled={exportBusy || undefined}
-        onClick={(event) => {
-          if (exportBusy) {
-            event.preventDefault()
-            setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
-          }
-        }}
-      >
-        ＋ 新建收集表
-      </a>
-
-      <ManagementPermissionHelp
-        featureName="收集表"
-        sourceLocation="原设备的收集表工作区"
-        destinationLocation="新设备的收集表管理页"
-        hint="管理凭证丢失不影响已分享的填写链接；填写者仍可继续提交。"
-      />
-
-      <div className="collect-landing-grid is-list">
-        <section className="lobby-card collect-join-card">
-          <h2>打开收集表</h2>
-          <form className="collect-join-row" onSubmit={handleJoin}>
-            <input
-              className="input room-input"
-              value={joinCode}
-              onChange={(event) => { setJoinCode(event.target.value); setJoinError(null) }}
-              placeholder="6 位收集表短码"
-              maxLength={8}
-              aria-label="收集表短码"
-              autoComplete="off"
-              disabled={exportBusy}
-            />
-            <button type="submit" className="btn btn-primary" disabled={!joinCode.trim() || exportBusy}>打开</button>
-          </form>
-          {joinError && <p className="field-error" role="alert">{joinError}</p>}
-          <p className="collect-muted">
-            在当前浏览器创建过该表时进入管理页面；否则显示填写表单。
-          </p>
-
-          <div className="lobby-divider"><span>使用转移码导入管理权限</span></div>
-          <OwnerTransferRedeemForm
-            idPrefix="collect-landing"
-            disabled={exportBusy}
-            note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
-          />
-
-          <div className="lobby-divider"><span>我创建的收集表</span></div>
+      <main className="management-grid">
+        <section className="lobby-card management-list">
           <div className="collect-list-head">
-            <span>创建记录</span>
+            <h2>我创建的收集表 <span>{owned.length}</span></h2>
             <button type="button" className="btn-ghost" onClick={refreshOwned} disabled={exportBusy}>
-              刷新
+              <Icon name="refresh" size={16} />刷新
             </button>
           </div>
           <OwnedFeatureList
@@ -388,7 +356,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
             onToggleAll={toggleAll}
             onToggle={toggleSelected}
             onOpen={(item) => onOpen(item.id)}
-            emptyMessage="当前浏览器还没有你创建的收集表；点击“新建收集表”即可开始收集。"
+            emptyMessage="点击“新建收集表”，开始第一次收集。"
             noMatchesMessage="没有匹配的收集表。"
             metadataText={() => '创建者'}
           />
@@ -398,7 +366,43 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
             </p>
           )}
         </section>
-      </div>
+        <aside className="management-tools">
+          <section className="lobby-card collect-join-card">
+            <h2><Icon name="hash" />打开收集表</h2>
+            <form className="collect-join-row" onSubmit={handleJoin}>
+              <input
+                className="input room-input"
+                value={joinCode}
+                onChange={(event) => { setJoinCode(event.target.value); setJoinError(null) }}
+                placeholder="6 位收集表短码"
+                maxLength={8}
+                aria-label="收集表短码"
+                autoComplete="off"
+                disabled={exportBusy}
+              />
+              <button type="submit" className="btn btn-primary" disabled={!joinCode.trim() || exportBusy}>打开</button>
+            </form>
+            {joinError && <p className="field-error" role="alert">{joinError}</p>}
+            <p className="collect-muted">
+              创建者可进入管理页面，其他人将进入填写页。
+            </p>
+          </section>
+          <section className="lobby-card transfer-code">
+            <h2><Icon name="peers" />使用转移码导入管理权限</h2>
+            <OwnerTransferRedeemForm
+              idPrefix="collect-landing"
+              disabled={exportBusy}
+              note="在原设备的收集表工作区生成 12 位一次性转移码，输入后即可在本浏览器继续管理该收集表。"
+            />
+          </section>
+          <ManagementPermissionHelp
+            featureName="收集表"
+            sourceLocation="原设备的收集表工作区"
+            destinationLocation="新设备的收集表管理页"
+            hint="管理凭证丢失不影响已分享的填写链接；填写者仍可继续提交。"
+          />
+        </aside>
+      </main>
 
       <SiteFooter />
     </div>
@@ -516,7 +520,9 @@ export function CollectPage() {
   if (activeCode && loadError) {
     return (
       <div className="collect-page collect-state-page">
+        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
+          <AppIcon kind="collect" size={54} />
           <h1>无法打开收集表</h1>
           <p className="field-error" role="alert">{loadError.text}</p>
           <p className="collect-muted">收集表短码：{activeCode}</p>
@@ -537,13 +543,6 @@ export function CollectPage() {
   if (ownerForm && ownerToken) {
     return (
       <div className="collect-page collect-page-workspace">
-        <OwnerTransferGenerator
-          kind="collect"
-          id={ownerForm.id}
-          ownerToken={ownerToken}
-          compact
-          buttonLabel="生成转移码"
-        />
         <CollectWorkspace
           key={ownerForm.id}
           form={ownerForm}
@@ -554,6 +553,13 @@ export function CollectPage() {
           mode="ws"
           ownerToken={ownerToken}
           onExit={backToList}
+        />
+        <OwnerTransferGenerator
+          kind="collect"
+          id={ownerForm.id}
+          ownerToken={ownerToken}
+          compact
+          buttonLabel="生成转移码"
         />
       </div>
     )
@@ -573,7 +579,9 @@ export function CollectPage() {
   if (activeCode) {
     return (
       <div className="collect-page collect-state-page">
+        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="collect-state-card">
+          <AppIcon kind="collect" size={54} />
           <h1>收集表</h1>
           <p className="collect-muted" role="status">正在加载收集表 {activeCode}…</p>
         </section>

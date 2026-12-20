@@ -13,7 +13,7 @@ import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
-import { REPO_URL } from './SiteFooter.tsx'
+import { PeerAvatar, WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
@@ -83,6 +83,7 @@ export function App() {
     const v = new URLSearchParams(location.search).get('observe')
     return v === '1' || v === 'true'
   })
+  const [toolsVisible, setToolsVisible] = useState(true)
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
   const protectedP2p = mode === 'p2p' && !!(target?.active ? target.password : target?.requiresPassword)
 
@@ -287,12 +288,12 @@ export function App() {
   const loading = collab.persistence === 'loading' && !collab.status.synced
 
   return (
-    <div className="app-shell">
+    <div className="app-shell workspace-shell" data-sidebar={toolsVisible ? 'open' : 'closed'}>
       <header className="app-header">
         <div className="app-header-left">
           <a className="app-title" href={withBackendQuery('/')} title="返回主页"
             onClick={(e) => { e.preventDefault(); void goHome() }}>
-            <BrandMark size={22} />
+            <BrandMark size={30} />
             <span>coLANwrite</span>
           </a>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
@@ -302,25 +303,31 @@ export function App() {
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
             serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
-          <input
-            className="name-input"
-            value={userName}
-            maxLength={16}
-            onChange={(e) => setName(e.target.value)}
-            aria-label="我的显示名"
-            aria-invalid={nameEmpty ? 'true' : 'false'}
-            title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
-          />
-          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
-            title="GitHub 开源仓库">
-            GitHub <span aria-hidden="true">↗</span>
-          </a>
+          <label className="workspace-user">
+            <PeerAvatar name={effectiveName} color={userColor} />
+            <input
+              className="name-input"
+              value={userName}
+              maxLength={16}
+              onChange={(e) => setName(e.target.value)}
+              aria-label="我的显示名"
+              aria-invalid={nameEmpty ? 'true' : 'false'}
+              title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
+            />
+          </label>
         </div>
       </header>
 
-      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={() => { void requestLeave() }}
-        serverOrigin={collab.backend?.origin}
-        onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
+      <div className="workspace-status">
+        <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={() => { void requestLeave() }}
+          serverOrigin={collab.backend?.origin}
+          onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
+        <button type="button" className="workspace-toggle" aria-expanded={toolsVisible}
+          title={toolsVisible ? '收起侧栏' : '展开侧栏'} onClick={() => setToolsVisible(visible => !visible)}>
+          <WorkspaceIcon name="sidebar" />
+          <span>{toolsVisible ? '收起侧栏' : '展开侧栏'}</span>
+        </button>
+      </div>
 
       {target.kind === 'sheet' ? (
         <SheetWorkspace

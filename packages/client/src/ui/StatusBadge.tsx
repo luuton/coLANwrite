@@ -1,3 +1,4 @@
+import { Icon } from './LobbyIcons.tsx'
 import { useEffect, useState } from 'react'
 import type { CollabMode, CollabStatus } from '@colanwrite/shared'
 import { ServerCheck } from './ServerCheck.tsx'
@@ -60,7 +61,7 @@ export function StatusBadge({ status, mode, serverOrigin, onReconnect, onLeave, 
       </span>
 
       {phase !== 'auth-failed' && (synced && phase === 'connected' ? (
-        <span className="sync-chip is-synced" title="数据已完成同步">已同步</span>
+        <span className="sync-chip is-synced" title="数据已完成同步"><Icon name="check" size={14} /> 已同步</span>
       ) : (
         <span className="sync-chip" title={synced ? '等待重新连接' : '尚未完成首次同步'}>{synced ? '等待重连' : '同步中'}</span>
       ))}

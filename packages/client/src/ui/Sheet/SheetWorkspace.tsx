@@ -1,3 +1,5 @@
+import { Icon } from '../LobbyIcons.tsx'
+import { WorkspaceIcon } from '../WorkspaceIcon.tsx'
 import {
   useEffect,
   useMemo,
@@ -724,15 +726,9 @@ export function SheetWorkspace({
   const sidebar = (
     <aside className="app-sidebar">
       <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} mode={collab.provider?.mode} />
-      <BackendPanel backend={collab.backend} />
-      <TrafficPanel
-        lastUpdateBytes={collab.lastUpdateBytes}
-        totalUpdateBytes={collab.totalUpdateBytes}
-        persistence={collab.persistence}
-      />
       <section className="export-panel" aria-label="导入导出电子表格">
         <header className="panel-header">
-          <h2>导入 / 导出</h2>
+          <h2><WorkspaceIcon name="transfer" size={17} /> 导入 / 导出</h2>
         </header>
         <div className="export-group">
           <span className="export-group-label">导出</span>
@@ -781,9 +777,15 @@ export function SheetWorkspace({
             : '导出为只读副本，观察者同样可用。'}
         </p>
       </section>
+      <BackendPanel backend={collab.backend} />
+      <TrafficPanel
+        lastUpdateBytes={collab.lastUpdateBytes}
+        totalUpdateBytes={collab.totalUpdateBytes}
+        persistence={collab.persistence}
+      />
       <PwaPanel />
       <section className="help-panel">
-        <header className="panel-header"><h2>提示</h2></header>
+        <header className="panel-header"><h2><Icon name="guide" size={17} /> 提示</h2></header>
         <ul>
           <li>电子表格支持导入与导出 Excel，观察者可以查看但不能修改。</li>
           <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
@@ -842,7 +844,7 @@ export function SheetWorkspace({
             aria-label="添加行"
             onClick={handleAddRow}
           >
-            添加行
+            <WorkspaceIcon name="rowAdd" size={16} /> 添加行
           </button>
           <button
             type="button"
@@ -852,7 +854,7 @@ export function SheetWorkspace({
             aria-label="添加列"
             onClick={handleAddColumn}
           >
-            添加列
+            <WorkspaceIcon name="colAdd" size={16} /> 添加列
           </button>
           <button
             type="button"
@@ -862,7 +864,7 @@ export function SheetWorkspace({
             aria-label="删除行"
             onClick={() => void handleDeleteRow()}
           >
-            删除行
+            <WorkspaceIcon name="rowRemove" size={16} /> 删除行
           </button>
           <button
             type="button"
@@ -872,7 +874,7 @@ export function SheetWorkspace({
             aria-label="删除列"
             onClick={() => void handleDeleteColumn()}
           >
-            删除列
+            <WorkspaceIcon name="colRemove" size={16} /> 删除列
           </button>
         </div>
 
@@ -886,7 +888,7 @@ export function SheetWorkspace({
             aria-label="新建工作表"
             onClick={handleAddSheet}
           >
-            新建工作表
+            <Icon name="add" size={16} /> 新建工作表
           </button>
           <button
             type="button"
@@ -896,7 +898,7 @@ export function SheetWorkspace({
             aria-label="重命名当前工作表"
             onClick={() => { if (active) startRename(active) }}
           >
-            重命名
+            <Icon name="edit" size={16} /> 重命名
           </button>
           <button
             type="button"
@@ -906,7 +908,7 @@ export function SheetWorkspace({
             aria-label="删除当前工作表"
             onClick={() => void handleDeleteSheet()}
           >
-            删除工作表
+            <WorkspaceIcon name="trash" size={16} /> 删除工作表
           </button>
         </div>
 
@@ -936,7 +938,9 @@ export function SheetWorkspace({
             onPaste={handlePaste}
             onBlur={() => { if (editingRef.current?.inBar) commitEditing() }} />
           <button type="button" className="sheet-btn" disabled={!canEditCells}
-            title="为当前列设置下拉选项和行范围" onClick={configureRule}>数据验证</button>
+            title="为当前列设置下拉选项和行范围" onClick={configureRule}>
+            <WorkspaceIcon name="☑" size={16} /> 数据验证
+          </button>
         </div>
       )}
 
@@ -998,7 +1002,7 @@ export function SheetWorkspace({
               disabled={!canEdit}
               onClick={handleCreateFirstSheet}
             >
-              新建工作表
+              <Icon name="add" size={16} /> 新建工作表
             </button>
           )}
         </div>

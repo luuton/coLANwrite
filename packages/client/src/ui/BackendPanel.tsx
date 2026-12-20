@@ -6,9 +6,11 @@ import {
 import { useDialog } from './Dialog.tsx'
 import { Capacitor } from '@capacitor/core'
 import { useBackendCapabilities, MODE_LABEL } from '../hooks/useBackendCapabilities.ts'
+import { Icon } from './LobbyIcons.tsx'
 
 interface BackendPanelProps {
   backend: ResolvedBackend | null
+  compact?: { online: boolean | null; onOpen: () => void }
 }
 
 const SOURCE_TEXT: Record<ResolvedBackend['source'], string> = {
@@ -34,7 +36,7 @@ function openBackendForTrust(origin: string): void {
  * 安全约束：HTTPS 页面只能连 HTTPS 后端（浏览器强制），
  * 这里提前校验并提示，避免用户填了却连不上还找不到原因。
  */
-export function BackendPanel({ backend }: BackendPanelProps) {
+export function BackendPanel({ backend, compact }: BackendPanelProps) {
   const dialog = useDialog()
   const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:'
   const capabilities = useBackendCapabilities(backend?.origin ?? null)
@@ -47,6 +49,7 @@ export function BackendPanel({ backend }: BackendPanelProps) {
   }
 
   const openSettings = async (): Promise<void> => {
+    compact?.onOpen()
     let choice: { action: 'save'; origin: string } | { action: 'reset' } | null = null
     await dialog.custom({
       title: '服务地址',
@@ -84,10 +87,25 @@ export function BackendPanel({ backend }: BackendPanelProps) {
     reloadWithServer(selected.origin)
   }
 
+  if (compact) {
+    const { online } = compact
+    return (
+      <section className="service-mini" aria-label="服务地址">
+        <button type="button" onClick={() => void openSettings()} title={backend?.origin} aria-label="服务设置">
+          <span className="service-summary">
+            <span className="service-title"><i className={online === true ? 'is-up' : online === false ? 'is-down' : ''}/>
+              {online === true ? '服务已连接' : online === false ? '服务未连接' : '服务设置'}</span>
+            <span className="service-host">{backend ? new URL(backend.origin).host : '未设置地址'}</span>
+          </span>
+          <Icon name="settings" size={18}/>
+        </button>
+      </section>
+    )
+  }
   return (
     <section className="backend-panel" aria-label="服务地址">
       <header className="panel-header">
-        <h2>服务</h2>
+        <h2><Icon name="server" size={17} /> 服务</h2>
         <button
           type="button"
           className="btn-ghost"

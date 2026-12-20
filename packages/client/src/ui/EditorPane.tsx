@@ -1,3 +1,4 @@
+import { Icon } from './LobbyIcons.tsx'
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
@@ -106,7 +107,7 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
           disabled={!editor}
           onClick={() => setFindOpen(true)}
         >
-          查找
+          <Icon name="search" size={15} /> 查找
         </button>
         {editor && doc && (
           <CommentPanel editor={editor} doc={doc} author={author}

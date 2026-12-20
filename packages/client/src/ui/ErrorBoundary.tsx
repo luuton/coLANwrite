@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { clientLog } from "../log.ts"
+import { BrandMark } from "./BrandMark.tsx"
+import { Icon } from "./LobbyIcons.tsx"
 import { withBackendQuery } from "./navigation.ts"
 
 interface Props { children: ReactNode }
@@ -23,14 +25,15 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <div className="crash-page">
         <div className="crash-card">
+          <div className="crash-brand"><BrandMark size={30} />coLANwrite</div>
           <h1>页面遇到问题</h1>
-          <p>已保存的内容不会被清空。可以先重新加载；若仍失败，请复制下方信息反馈。</p>
+          <p>可以先重新加载页面。已保存的内容会保留。若问题仍在，请复制下方信息反馈给管理员。</p>
           <pre className="crash-detail">{this.state.error.message}</pre>
           <div className="crash-actions">
             <button type="button" className="btn-primary" onClick={() => location.reload()}>
-              重新加载
+              <Icon name="refresh" size={16} />重新加载
             </button>
-            <a className="btn-secondary" href={withBackendQuery("/")}>返回首页</a>
+            <a className="btn-secondary" href={withBackendQuery("/")}><Icon name="home" size={16} />返回工作台</a>
           </div>
           <p className="crash-note">
             更多日志可在 <a href={withBackendQuery("/status")}>连接诊断</a> 页面查看。

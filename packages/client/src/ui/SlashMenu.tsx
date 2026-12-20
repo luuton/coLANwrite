@@ -1,3 +1,4 @@
+import { ToolGlyph } from './WorkspaceIcon.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/react'
@@ -272,7 +273,7 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
           onMouseEnter={() => setActive(index)}
           onClick={() => applyItem(item)}
         >
-          <span className="slash-menu-icon" aria-hidden="true">{item.icon}</span>
+          <span className="slash-menu-icon" aria-hidden="true"><ToolGlyph label={item.icon} size={15} /></span>
           <span className="slash-menu-label">{item.label}</span>
           {item.detail && <span className="slash-menu-detail">{item.detail}</span>}
         </button>

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { TEMPLATES, type TemplateId } from './templates.ts'
+import { AppIcon, Icon } from './LobbyIcons.tsx'
 
 /** 新建房间的选项：文档模板或局域网应用 */
 export type NewRoomChoice = TemplateId | 'tool:collect' | 'tool:enroll' | 'tool:sheet'
@@ -12,6 +13,8 @@ export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
 
 interface TemplatePickerProps {
   initial: NewRoomChoice
+  password: string
+  onPassword: (password: string) => void
   /** 收集表/选课系统依赖服务端，P2P 模式下禁用 */
   allowServerApps?: boolean
   onChange: (id: NewRoomChoice) => void
@@ -51,8 +54,9 @@ const APP_TOOLS: readonly AppToolOption[] = [
  * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
  * 默认停在「空白」，与旧行为一致。
  */
-export function TemplatePicker({ initial, allowServerApps = true, onChange, onCancel, onConfirm }: TemplatePickerProps) {
+export function TemplatePicker({ initial, password, onPassword, allowServerApps = true, onChange, onCancel, onConfirm }: TemplatePickerProps) {
   const [selected, setSelected] = useState<NewRoomChoice>(initial)
+  const [secret, setSecret] = useState(password)
   const choose = (choice: NewRoomChoice): void => {
     setSelected(choice)
     onChange(choice)
@@ -74,6 +78,8 @@ export function TemplatePicker({ initial, allowServerApps = true, onChange, onCa
 
   return (
     <div className="template-picker">
+      <button type="button" className="picker-close" aria-label="关闭模板选择" onClick={onCancel}><Icon name="close" /></button>
+      <span className="template-tool-heading">文档模板</span>
       <div className="template-grid" role="radiogroup" aria-label="文档模板">
         {TEMPLATES.map((template) => (
           <button
@@ -84,7 +90,7 @@ export function TemplatePicker({ initial, allowServerApps = true, onChange, onCa
             className={selected === template.id ? 'template-card is-selected' : 'template-card'}
             onClick={() => choose(template.id)}
           >
-            <span className="template-name">{template.name}</span>
+            <span className="template-name"><Icon name={template.id === 'blank' ? 'add' : template.id === 'minutes' ? 'guide' : template.id === 'todo' ? 'collect' : 'pulse'} />{template.name}</span>
             <span className="template-summary">{template.summary}</span>
             <span className="template-sections">
               {template.sections.length > 0 ? template.sections.join(' · ') : '不写入任何内容'}
@@ -110,7 +116,7 @@ export function TemplatePicker({ initial, allowServerApps = true, onChange, onCa
                 className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
                 onClick={() => { if (!disabled) choose(tool.id) }}
               >
-                <span className="template-name">{tool.name}{disabled ? '（仅服务器模式）' : ''}</span>
+                <span className="template-name"><AppIcon kind={tool.id === 'tool:collect' ? 'collect' : tool.id === 'tool:enroll' ? 'enroll' : 'sheet'} size={28} />{tool.name}{disabled ? '（仅服务器模式）' : ''}</span>
                 <span className="template-summary">{tool.summary}</span>
                 <span className="template-sections">{tool.sections}</span>
               </button>
@@ -119,6 +125,13 @@ export function TemplatePicker({ initial, allowServerApps = true, onChange, onCa
         </div>
       </div>
       <p className="dialog-desc">{description}</p>
+      {(isTemplateChoice(selected) || selected === 'tool:sheet') && (
+        <label className="create-secret">
+          <Icon name="lock" size={16} />新房间口令
+          <input type="password" className="dialog-input" value={secret} autoComplete="new-password"
+            onChange={event => { setSecret(event.target.value); onPassword(event.target.value) }} placeholder="可选，留空即创建公开房间" />
+        </label>
+      )}
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={onCancel}>取消</button>
         <button type="button" className="btn-primary" onClick={onConfirm}>{confirmLabel}</button>
