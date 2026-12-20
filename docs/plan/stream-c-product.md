@@ -1,4 +1,6 @@
-# 工作流 C · 产品与业务形态
+# 工作流 C · 产品与业务形态（历史归档）
+
+> **历史归档，不再维护为现行契约或状态源。** 文中的功能状态、身份 token 描述与待办记录的是当时快照（例如 identityToken 已在 ADR-020 改为 HMAC 签名）；现行状态以 [README.md](../../README.md)、[project.llm.md](../../project.llm.md) 与 issue #7 为准，详见 [plan/README.md](./README.md)。
 
 > **主责**：界面、PWA、WebDAV 存储、收集表、选课配额裁决（前端部分）
 > **主目录**：`packages/client/src/{ui,storage,pwa,api}`、`packages/client/public`
@@ -238,3 +240,5 @@ PWA 验证（唯一有意义的方式）：
 - 2026-12-18 · wula-Jin · 新增「删除收集表」（创建者）：服务端 `DELETE /api/forms/:id`（`authorizeFormOwner` 鉴权，401/403/404；`CollectService.deleteForm` 删除记录并压实，清理全部分片连接/`.ydoc`（`FeatureApiContext.dropDocument` 由 stack 注入 `collab.dropDocument`），审计 `collect-form-deleted`）；客户端 `api/forms.ts#deleteForm`；`CollectWorkspace` 操作区新增危险按钮「删除收集表」（二次确认 → 删除 → 清本机凭证 → 返回列表）；大厅房间列表的收集表行新增「删除」按钮（二次确认）。服务端单测 +1（无凭证 401/错凭证 403/删除后公开表头、提交、分片、汇总均 404）；回归脚本加 ⑩c（大厅删除收集表）。 · feature
 - 2026-12-18 · wula-Jin · C 线「真机扫码验证」完成：用户手机（OnePlus Ace 3 Pro + Edge）真机复测五项通过（UDP 通告/大厅二维码、扫码进房、短码手输兜底、只读观察者、P2P 等「已同步」后关服务继续协同）——手机端完整编辑按 2026-12-18 决定不做（仅保留只读查看/观察者、扫码第二端等只读/轻量角色）。README C 线进行中清零。 · test
 - 2026-12-18 · lead · 平板真机复测（OPPO OPD2506，Android 17，3000×2120 / 400dpi，系统浏览器，USB 经 adb reverse 到 https://localhost:8443）：选课学生端可完成身份识别（软键盘可弹出、可输入学号）→ 选课成功显示座位号 1 → 服务端 admin 快照 roster 含 20260001；收集表可填写文本、数字、原生 select 并提交成功，服务端 summary totalRows=1（人数合计 2，现场 1）；文档房间能连接并显示「已同步」，键盘打开时编辑区仍可滑动并输入多行。平板横屏 1200×848dp 下页面排版正常、未见横向溢出；手机端「不承诺完整编辑」的定位不变。
+- 2026-12-18 · lead · PC+平板双设备复测（PC Edge + OPPO OPD2506 / Android 17 系统浏览器，USB adb reverse tcp:8443）：① 文档：PC 写首段后平板显示，在线人数变为 2 并显示远端光标「电脑端」；平板输入 TabletEdit777 后约 0.5 秒 PC 编辑器收到。② 选课：平板学生选课，PC 管理后台无需点刷新约 0.6 秒自动出现 20260001、已选 1/10；平板确认退课后约 0.6 秒 PC 名单与名额自动回到 0/10。③ 收集表：平板提交 TabletDual / 3 / 现场，PC 创建者工作区自动变为「共 1 行 · 1 位填写人」、人数合计 3、现场 1。
+- 2026-12-18 · lead · 学生端「空位提醒」Phase 0（根据 waitlist-design.md 的推荐，先不做候补队列）：新增 `ui/Enroll/enrollSeatAlerts.ts` 纯函数比较相邻两份权威公开快照，满员→有空位（open、同系统、本人未选）时在 EnrollPage 显示可关闭的 `role=status` 提示条「《课程》出现 N 个空位，可以立即选课」；不读 pending 乐观状态，初次加载/新课程/非 open/已选不误报，名额变动或本人选上后自动 prune，合并去重。新增 7 条单测、全部 564 测试通过；无服务端/契约变更。

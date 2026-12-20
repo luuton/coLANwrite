@@ -1,9 +1,12 @@
+import { Icon } from '../LobbyIcons.tsx'
+import { WorkspaceIcon } from '../WorkspaceIcon.tsx'
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
   type JSX,
   type KeyboardEvent as ReactKeyboardEvent,
   type UIEvent,
@@ -23,28 +26,43 @@ import {
   ensureDefaultSheet,
   appendSheets,
   listSheets,
-  readSheetGrid,
+  readSheetEntries,
+  readSheetRules,
+  setSheetRule,
+  listOptions,
   renameSheet,
   replaceSheets,
-  setCell,
+  writeSheetRange,
   sheetColumnName,
   type SheetCell,
-  type SheetGrid,
+  type SheetEntry,
+  type SheetListRule,
   type SheetInfo,
 } from '@colanwrite/shared/sheet'
 import { XLSX_MIME } from '@colanwrite/shared/xlsx'
 import type { CollabSession } from '../../collab/useCollab.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
+import { useDialog } from '../Dialog.tsx'
 import { PresencePanel } from '../PresencePanel.tsx'
 import { BackendPanel } from '../BackendPanel.tsx'
 import { TrafficPanel } from '../TrafficPanel.tsx'
 import { PwaPanel } from '../PwaPanel.tsx'
 import { REPO_URL } from '../SiteFooter.tsx'
+import { withBackendQuery } from '../navigation.ts'
 import { buildWorkbookXlsxAsync, loadXlsxWorkbook } from './xlsxIo.ts'
+import { calculateSheet, entryText, parseCellInput, parseSheetPaste } from './calculation.ts'
+import { SheetRuleEditor } from './SheetRuleEditor.tsx'
+import './sheetCalculation.css'
 
 const ROW_HEIGHT = 28
 const HEADER_HEIGHT = 28
 const OVERSCAN_ROWS = 6
+const ROW_HEADER_WIDTH = 44
+const COL_WIDTH = 96
+
+function isComposing(event: ReactKeyboardEvent): boolean {
+  return event.nativeEvent.isComposing || event.keyCode === 229
+}
 
 export interface SheetWorkspaceProps {
   collab: CollabSession
@@ -64,6 +82,8 @@ interface Selection {
 }
 
 interface EditState {
+  inBar: boolean
+  original: string
   row: number
   col: number
   value: string
@@ -86,19 +106,6 @@ function cellToText(cell: SheetCell): string {
   return String(cell)
 }
 
-/** 用户输入的单元格文本转存储值：空为 null，规范数字/布尔按原生类型保存，其余保持文本原样 */
-function parseCellInput(text: string): SheetCell {
-  if (text.trim() === '') return null
-  if (text !== text.trim()) return text
-  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text)) {
-    const parsed = Number(text)
-    if (Number.isFinite(parsed)) return parsed === 0 ? 0 : parsed
-  }
-  if (text.toUpperCase() === 'TRUE') return true
-  if (text.toUpperCase() === 'FALSE') return false
-  return text
-}
-
 /** 只展示面向用户的中文错误，避免把浏览器内部英文异常直接暴露出去 */
 function userMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && /[一-鿿]/.test(error.message)) return error.message
@@ -116,6 +123,7 @@ export function SheetWorkspace({
   seedInitial = false,
   onSeedApplied,
 }: SheetWorkspaceProps): JSX.Element {
+  const dialog = useDialog()
   const doc = collab.doc
   const editable = !isReadOnly
   const [version, setVersion] = useState(0)
@@ -171,8 +179,13 @@ export function SheetWorkspace({
   const colCount = active?.colCount ?? 0
   const hasSheets = sheets.length > 0
 
-  const grid = useMemo<SheetGrid>(
-    () => (doc && activeId ? readSheetGrid(doc, activeId) : []),
+  const entries = useMemo(
+    () => (doc && activeId ? readSheetEntries(doc, activeId) : []),
+    [doc, activeId, version]
+  )
+  const grid = useMemo(() => calculateSheet(entries), [entries])
+  const rules = useMemo(
+    () => doc && activeId ? readSheetRules(doc, activeId) : new Map<number, SheetListRule>(),
     [doc, activeId, version]
   )
 
@@ -188,6 +201,40 @@ export function SheetWorkspace({
   const canEditCells = canEdit && !!active
   const canImport = canEdit && !loading && !exporting
   const canExport = !!doc && !loading && !importing && !exporting
+  const editScope = useRef({ doc, activeId, editable, canEditCells })
+  useEffect(() => {
+    editScope.current = { doc, activeId, editable, canEditCells }
+    if (!canEditCells) {
+      editingRef.current = null
+      setEditing(null)
+      renamingRef.current = null
+      setRenaming(null)
+    }
+    return () => {
+      editScope.current.editable = false
+      editScope.current.canEditCells = false
+    }
+  }, [doc, activeId, editable, canEditCells])
+
+  const configureRule = () => {
+    if (!doc || !canEditCells) return
+    void dialog.custom({
+      title: `数据验证 · ${sheetColumnName(selCol)} 列`,
+      description: '每列可设置一段下拉列表。允许留空，已有内容需符合选项。起止行相同时只验证一格。',
+      render: ({ close }) => (
+        <SheetRuleEditor initial={rules.get(selCol)} row={selRow} rows={rowCount} close={close}
+          apply={rule => {
+            const current = editScope.current
+            if (current.doc !== doc || current.activeId !== activeId || !current.canEditCells) {
+              throw new Error('工作表或编辑权限已变化，请重新打开')
+            }
+            setSheetRule(doc, activeId, selCol, rule)
+            setError(null)
+            setNote(rule ? '已应用下拉列表' : '已移除验证规则')
+          }} />
+      ),
+    })
+  }
 
   // 首次进入空白电子表格时种一个默认工作表；已有工作表则不覆盖
   useEffect(() => {
@@ -252,17 +299,30 @@ export function SheetWorkspace({
     if (element) element.focus({ preventScroll: true })
   }
 
-  const ensureRowVisible = (row: number): void => {
+  const ensureCellVisible = (row: number, col: number): void => {
     const element = scrollRef.current
-    if (!element || element.clientHeight <= 0) return
-    const contentTop = HEADER_HEIGHT + row * ROW_HEIGHT
-    const contentBottom = contentTop + ROW_HEIGHT
-    const visibleTop = element.scrollTop + HEADER_HEIGHT
-    const visibleBottom = element.scrollTop + element.clientHeight
-    if (contentTop < visibleTop) {
-      element.scrollTop = Math.max(0, contentTop - HEADER_HEIGHT)
-    } else if (contentBottom > visibleBottom) {
-      element.scrollTop = contentBottom - element.clientHeight
+    if (!element) return
+    if (element.clientHeight > 0) {
+      const contentTop = HEADER_HEIGHT + row * ROW_HEIGHT
+      const contentBottom = contentTop + ROW_HEIGHT
+      const visibleTop = element.scrollTop + HEADER_HEIGHT
+      const visibleBottom = element.scrollTop + element.clientHeight
+      if (contentTop < visibleTop) {
+        element.scrollTop = Math.max(0, contentTop - HEADER_HEIGHT)
+      } else if (contentBottom > visibleBottom) {
+        element.scrollTop = contentBottom - element.clientHeight
+      }
+    }
+    if (element.clientWidth > 0) {
+      const contentLeft = ROW_HEADER_WIDTH + col * COL_WIDTH
+      const contentRight = contentLeft + COL_WIDTH
+      const visibleLeft = element.scrollLeft + ROW_HEADER_WIDTH
+      const visibleRight = element.scrollLeft + element.clientWidth
+      if (contentLeft < visibleLeft) {
+        element.scrollLeft = Math.max(0, contentLeft - ROW_HEADER_WIDTH)
+      } else if (contentRight > visibleRight) {
+        element.scrollLeft = contentRight - element.clientWidth
+      }
     }
   }
 
@@ -271,10 +331,14 @@ export function SheetWorkspace({
     if (!editingRef.current) focusGrid()
   }
 
-  const beginEdit = (row: number, col: number): void => {
+  const inList = (row: number, col: number): boolean => !!listOptions(rules.get(col), row)
+  const editorText = (row: number, col: number): string =>
+    entryText(entries[row]?.[col] ?? null, inList(row, col))
+
+  const beginEdit = (row: number, col: number, inBar = false, replacement?: string): void => {
     if (!canEditCells) return
-    const cell = grid[row]?.[col] ?? null
-    const next: EditState = { row, col, value: cellToText(cell) }
+    const original = editorText(row, col)
+    const next: EditState = { row, col, original, inBar, value: replacement ?? original }
     editingRef.current = next
     setEditing(next)
     setSelection({ row, col })
@@ -294,11 +358,15 @@ export function SheetWorkspace({
     editingRef.current = null
     setEditing(null)
 
-    if (doc && activeId && canEditCells) {
+    if (doc && activeId && canEditCells && current.value !== current.original) {
       try {
-        setCell(doc, activeId, current.row, current.col, parseCellInput(current.value))
+        const value = parseCellInput(current.value, inList(current.row, current.col))
+        writeSheetRange(doc, activeId, current.row, current.col, [[value]])
+        clearStatus()
       } catch (cause) {
         setError(userMessage(cause, '保存单元格失败'))
+        if (move) window.setTimeout(focusGrid, 0)
+        return
       }
     }
 
@@ -323,7 +391,7 @@ export function SheetWorkspace({
     nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), nextRow))
     nextCol = Math.max(0, Math.min(Math.max(0, colCount - 1), nextCol))
     setSelection({ row: nextRow, col: nextCol })
-    ensureRowVisible(nextRow)
+    ensureCellVisible(nextRow, nextCol)
     window.setTimeout(focusGrid, 0)
   }
 
@@ -334,6 +402,7 @@ export function SheetWorkspace({
   }
 
   const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (isComposing(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -357,11 +426,36 @@ export function SheetWorkspace({
     const nextRow = Math.max(0, Math.min(Math.max(0, rowCount - 1), row))
     const nextCol = Math.max(0, Math.min(Math.max(0, colCount - 1), col))
     setSelection({ row: nextRow, col: nextCol })
-    ensureRowVisible(nextRow)
+    ensureCellVisible(nextRow, nextCol)
+  }
+
+  const writeValue = (row: number, col: number, value: SheetEntry) => {
+    if (!doc || !canEditCells) return
+    try {
+      writeSheetRange(doc, activeId, row, col, [[value]])
+      clearStatus()
+    } catch (cause) {
+      setError(userMessage(cause, '保存单元格失败'))
+    }
+  }
+
+  const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
+    if (!doc || !canEditCells) return
+    const text = event.clipboardData.getData('text/plain')
+    if (!text || (event.target instanceof HTMLInputElement && !/[\r\n\t]/.test(text))) return
+    event.preventDefault()
+    try {
+      const values = parseSheetPaste(text, (r, c) => inList(selRow + r, selCol + c))
+      writeSheetRange(doc, activeId, selRow, selCol, values)
+      if (editingRef.current) cancelEditing()
+      clearStatus()
+    } catch (cause) {
+      setError(userMessage(cause, '粘贴失败'))
+    }
   }
 
   const handleGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!active || editingRef.current) return
+    if (!active || editingRef.current || event.target instanceof HTMLSelectElement || isComposing(event)) return
     if (event.key === 'ArrowUp') {
       event.preventDefault()
       moveSelection(selRow - 1, selCol)
@@ -375,7 +469,6 @@ export function SheetWorkspace({
       event.preventDefault()
       moveSelection(selRow, selCol + 1)
     } else if (event.key === 'Tab') {
-      event.preventDefault()
       const step = event.shiftKey ? -1 : 1
       let nextRow = selRow
       let nextCol = selCol + step
@@ -386,12 +479,21 @@ export function SheetWorkspace({
         nextCol = Math.max(0, colCount - 1)
         nextRow -= 1
       }
+      // 已在网格首/末边界时放行默认 Tab，避免键盘焦点被困在网格中。
+      if (nextRow < 0 || nextRow >= rowCount) return
+      event.preventDefault()
       moveSelection(nextRow, nextCol)
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      writeValue(selRow, selCol, null)
     } else if (event.key === 'Enter' || event.key === 'F2') {
       if (canEditCells) {
         event.preventDefault()
         beginEdit(selRow, selCol)
       }
+    } else if (canEditCells && !event.altKey && !event.metaKey && !event.ctrlKey && event.key.length === 1) {
+      event.preventDefault()
+      beginEdit(selRow, selCol, false, event.key)
     }
   }
 
@@ -458,8 +560,15 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteSheet = (): void => {
+  const handleDeleteSheet = async (): Promise<void> => {
     if (!doc || !active || !canEdit || sheets.length <= 1) return
+    const ok = await dialog.confirm({
+      title: `删除工作表「${active.name}」？`,
+      description: '该工作表的全部单元格会立即同步删除，且没有撤销按钮；此操作不可恢复。',
+      confirmText: '删除工作表',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
       const index = sheets.findIndex((sheet) => sheet.id === active.id)
@@ -500,11 +609,18 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteRow = (): void => {
+  const handleDeleteRow = async (): Promise<void> => {
     if (!doc || !active || !canEditCells || active.rowCount <= 1) return
+    const removedRow = selRow + 1
+    const ok = await dialog.confirm({
+      title: `删除第 ${removedRow} 行？`,
+      description: '该行内容会立即同步删除，下方行整体上移；此操作不可恢复。',
+      confirmText: '删除行',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
-      const removedRow = selRow + 1
       deleteRows(doc, active.id, selRow, 1)
       setSelection({
         row: Math.max(0, Math.min(selRow, active.rowCount - 2)),
@@ -516,11 +632,18 @@ export function SheetWorkspace({
     }
   }
 
-  const handleDeleteColumn = (): void => {
+  const handleDeleteColumn = async (): Promise<void> => {
     if (!doc || !active || !canEditCells || active.colCount <= 1) return
+    const removedCol = sheetColumnName(selCol)
+    const ok = await dialog.confirm({
+      title: `删除 ${removedCol} 列？`,
+      description: '该列内容会立即同步删除，右侧列整体左移；此操作不可恢复。',
+      confirmText: '删除列',
+      danger: true,
+    })
+    if (!ok) return
     clearStatus()
     try {
-      const removedCol = sheetColumnName(selCol)
       deleteColumns(doc, active.id, selCol, 1)
       setSelection({
         row: selRow,
@@ -545,9 +668,14 @@ export function SheetWorkspace({
     setImporting(true)
     try {
       const inputs = await loadXlsxWorkbook(file)
+      // 解析期间切换房间、卸载或失去编辑权限后，不能继续写入。
+      if (editScope.current.doc !== doc || !editScope.current.editable) {
+        throw new Error('工作表或编辑权限已变化，请重新导入')
+      }
       if (inputs.length === 0) throw new Error('文件中没有可导入的工作表')
 
-      const currentEmpty = countNonEmptyCells(doc) === 0
+      const currentEmpty = countNonEmptyCells(doc) === 0 &&
+        !listSheets(doc).some(sheet => readSheetRules(doc, sheet.id).size > 0)
       let imported: SheetInfo[]
       if (currentEmpty) {
         imported = replaceSheets(doc, inputs)
@@ -597,16 +725,10 @@ export function SheetWorkspace({
 
   const sidebar = (
     <aside className="app-sidebar">
-      <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} />
-      <BackendPanel backend={collab.backend} />
-      <TrafficPanel
-        lastUpdateBytes={collab.lastUpdateBytes}
-        totalUpdateBytes={collab.totalUpdateBytes}
-        persistence={collab.persistence}
-      />
+      <PresencePanel peers={collab.status.peers} selfName={selfName} selfColor={selfColor} selfReadOnly={isReadOnly} mode={collab.provider?.mode} />
       <section className="export-panel" aria-label="导入导出电子表格">
         <header className="panel-header">
-          <h2>导入 / 导出</h2>
+          <h2><WorkspaceIcon name="transfer" size={17} /> 导入 / 导出</h2>
         </header>
         <div className="export-group">
           <span className="export-group-label">导出</span>
@@ -655,18 +777,24 @@ export function SheetWorkspace({
             : '导出为只读副本，观察者同样可用。'}
         </p>
       </section>
+      <BackendPanel backend={collab.backend} />
+      <TrafficPanel
+        lastUpdateBytes={collab.lastUpdateBytes}
+        totalUpdateBytes={collab.totalUpdateBytes}
+        persistence={collab.persistence}
+      />
       <PwaPanel />
       <section className="help-panel">
-        <header className="panel-header"><h2>提示</h2></header>
+        <header className="panel-header"><h2><Icon name="guide" size={17} /> 提示</h2></header>
         <ul>
           <li>电子表格支持导入与导出 Excel，观察者可以查看但不能修改。</li>
           <li>使用 P2P 直连时，请等状态显示“已同步”后再停止服务。</li>
           <li>超过 13 人建议切回服务器模式。</li>
           <li>断网后仍可继续编辑，恢复网络会自动合并。</li>
           <li>
-            <a className="inline-link" href="/guide">使用指南</a>
+            <a className="inline-link" href={withBackendQuery('/guide')}>使用指南</a>
             <span aria-hidden="true"> · </span>
-            <a className="inline-link" href="/status">连接诊断</a>
+            <a className="inline-link" href={withBackendQuery('/status')}>连接诊断</a>
             <span aria-hidden="true"> · </span>
             <a className="inline-link" href={REPO_URL} target="_blank" rel="noreferrer noopener">
               GitHub
@@ -716,7 +844,7 @@ export function SheetWorkspace({
             aria-label="添加行"
             onClick={handleAddRow}
           >
-            添加行
+            <WorkspaceIcon name="rowAdd" size={16} /> 添加行
           </button>
           <button
             type="button"
@@ -726,7 +854,7 @@ export function SheetWorkspace({
             aria-label="添加列"
             onClick={handleAddColumn}
           >
-            添加列
+            <WorkspaceIcon name="colAdd" size={16} /> 添加列
           </button>
           <button
             type="button"
@@ -734,9 +862,9 @@ export function SheetWorkspace({
             disabled={!canEditCells || rowCount <= 1}
             title="删除当前选中的行"
             aria-label="删除行"
-            onClick={handleDeleteRow}
+            onClick={() => void handleDeleteRow()}
           >
-            删除行
+            <WorkspaceIcon name="rowRemove" size={16} /> 删除行
           </button>
           <button
             type="button"
@@ -744,9 +872,9 @@ export function SheetWorkspace({
             disabled={!canEditCells || colCount <= 1}
             title="删除当前选中的列"
             aria-label="删除列"
-            onClick={handleDeleteColumn}
+            onClick={() => void handleDeleteColumn()}
           >
-            删除列
+            <WorkspaceIcon name="colRemove" size={16} /> 删除列
           </button>
         </div>
 
@@ -760,7 +888,7 @@ export function SheetWorkspace({
             aria-label="新建工作表"
             onClick={handleAddSheet}
           >
-            新建工作表
+            <Icon name="add" size={16} /> 新建工作表
           </button>
           <button
             type="button"
@@ -770,7 +898,7 @@ export function SheetWorkspace({
             aria-label="重命名当前工作表"
             onClick={() => { if (active) startRename(active) }}
           >
-            重命名
+            <Icon name="edit" size={16} /> 重命名
           </button>
           <button
             type="button"
@@ -778,9 +906,9 @@ export function SheetWorkspace({
             disabled={!canEdit || !active || sheets.length <= 1}
             title="删除当前工作表（至少保留一个）"
             aria-label="删除当前工作表"
-            onClick={handleDeleteSheet}
+            onClick={() => void handleDeleteSheet()}
           >
-            删除工作表
+            <WorkspaceIcon name="trash" size={16} /> 删除工作表
           </button>
         </div>
 
@@ -796,6 +924,25 @@ export function SheetWorkspace({
       )}
       {note && <p className="sheet-note" role="status">{note}</p>}
       {error && <p className="sheet-error" role="alert">{error}</p>}
+
+      {active && (
+        <div className="sheet-formula-bar">
+          <span className="sheet-address">{colNames[selCol]}{selRow + 1}</span>
+          <span aria-hidden="true" className="sheet-fx">ƒx</span>
+          <input aria-label="单元格内容或公式" placeholder="输入内容或公式，如 =SUM(A1:A5)"
+            value={editing?.value ?? editorText(selRow, selCol)}
+            readOnly={!canEditCells}
+            onFocus={() => beginEdit(selRow, selCol, true)}
+            onChange={event => updateEditingValue(event.target.value)}
+            onKeyDown={handleEditorKeyDown}
+            onPaste={handlePaste}
+            onBlur={() => { if (editingRef.current?.inBar) commitEditing() }} />
+          <button type="button" className="sheet-btn" disabled={!canEditCells}
+            title="为当前列设置下拉选项和行范围" onClick={configureRule}>
+            <WorkspaceIcon name="☑" size={16} /> 数据验证
+          </button>
+        </div>
+      )}
 
       {hasSheets && (
         <div className="sheet-tabbar" role="tablist" aria-label="工作表">
@@ -814,6 +961,7 @@ export function SheetWorkspace({
                     onFocus={(event) => event.currentTarget.select()}
                     onBlur={commitRename}
                     onKeyDown={(event) => {
+                      if (isComposing(event)) return
                       if (event.key === 'Enter') {
                         event.preventDefault()
                         commitRename()
@@ -854,7 +1002,7 @@ export function SheetWorkspace({
               disabled={!canEdit}
               onClick={handleCreateFirstSheet}
             >
-              新建工作表
+              <Icon name="add" size={16} /> 新建工作表
             </button>
           )}
         </div>
@@ -867,6 +1015,7 @@ export function SheetWorkspace({
           aria-label={`工作表 ${active.name} 网格`}
           onScroll={handleScroll}
           onKeyDown={handleGridKeyDown}
+          onPaste={handlePaste}
         >
           <table
             className="sheet-table"
@@ -906,16 +1055,24 @@ export function SheetWorkspace({
                 for (let col = 0; col < colCount; col++) {
                   const cell = row?.[col] ?? null
                   const isSelected = rowIndex === selRow && col === selCol
-                  const isEditingCell = editing !== null && editing.row === rowIndex && editing.col === col
+                  const isEditingCell = editing !== null && !editing.inBar && editing.row === rowIndex && editing.col === col
+                  const options = listOptions(rules.get(col), rowIndex)
+                  const text = cellToText(cell)
+                  const expression = entries[rowIndex]?.[col]
+                  const formula = expression && typeof expression === 'object' ? expression.formula : undefined
+                  const invalid = options && (!!formula || (text !== '' && !options.includes(text)))
                   cells.push(
                     <td
                       key={col}
                       role="gridcell"
                       aria-selected={isSelected}
                       data-cell={`${rowIndex}:${col}`}
+                      data-formula={formula ? 'true' : undefined}
+                      title={invalid ? '内容不符合当前下拉列表' : formula}
+                      aria-invalid={invalid || undefined}
                       className={`sheet-cell${isSelected ? ' is-selected' : ''}${isEditingCell ? ' is-editing' : ''}`}
-                      onClick={() => { if (!isEditingCell) selectCell(rowIndex, col) }}
-                      onDoubleClick={() => { if (canEditCells) beginEdit(rowIndex, col) }}
+                      onClick={() => { if (!isEditingCell && !options) selectCell(rowIndex, col) }}
+                      onDoubleClick={() => { if (canEditCells && !options) beginEdit(rowIndex, col) }}
                     >
                       {isEditingCell && editing ? (
                         <input
@@ -929,8 +1086,17 @@ export function SheetWorkspace({
                           onClick={(event) => event.stopPropagation()}
                           onDoubleClick={(event) => event.stopPropagation()}
                         />
+                      ) : options ? (
+                        <select className="sheet-cell-select" value={text} disabled={!canEditCells}
+                          aria-label={`${colNames[col]}${rowIndex + 1} 下拉选项`}
+                          onFocus={() => setSelection({ row: rowIndex, col })}
+                          onChange={event => writeValue(rowIndex, col, event.target.value || null)}>
+                          <option value=""></option>
+                          {invalid && !options.includes(text) && <option disabled value={text}>{text}</option>}
+                          {options.map(option => <option key={option}>{option}</option>)}
+                        </select>
                       ) : (
-                        <span className="sheet-cell-text">{cellToText(cell)}</span>
+                        <span className="sheet-cell-text">{text}</span>
                       )}
                     </td>
                   )
@@ -962,7 +1128,7 @@ export function SheetWorkspace({
       ) : null}
 
       <p className="sheet-hint">
-        公式只保留导入时得到的结果值，当前版本不计算公式；文本按原样保存。
+        输入 = 开始计算，支持四则运算、SUM、AVERAGE、MIN、MAX 和 COUNT。用单引号开头可保留文本。Excel 导入与导出只保留公式结果。
       </p>
     </section>
     {sidebar}

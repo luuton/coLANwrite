@@ -8,7 +8,6 @@ packages/client/dist
 packages/*/test
 docs
 project.md
-project.original.md
 project.llm.md
 README.md
 CONTRIBUTING.md

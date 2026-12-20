@@ -1,7 +1,9 @@
 import { createRequire } from 'node:module'
 import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
-import type { CollectRowData } from '@colanwrite/shared/collect'
+import { looksLikeCollectDocumentName, type CollectRowData } from '@colanwrite/shared/collect'
 import { authThrottle } from './authThrottle.ts'
+import { storeCollectDocument } from './collect-rows.ts'
+import { CollectPersistenceError } from './forms-store.ts'
 import { logger } from './logger.ts'
 import { ipFromForwarded } from './request.ts'
 import { wsCompressionOptions } from './wsCompression.ts'
@@ -84,6 +86,9 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     join(DATA_DIR, `${encodeURIComponent(name)}.ydoc`)
   // 管理端彻底删除应用文档后，禁止延迟落盘把旧内容重新写回磁盘
   const suppressedStores = new Set<string>()
+  // DirectConnection.disconnect() 即使事务失败也会触发保存。只跳过已落盘的
+  // 文档，任何来自创建者 WebSocket 的后续修改都要重新进入常规保存流程。
+  const cleanShards = new WeakSet<InstanceType<typeof Y.Doc>>()
 
   const instance = new Server({
     port: opts.internalPort ?? 0,
@@ -100,20 +105,32 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     async onLoadDocument({ documentName, document }) {
       if (!persist) return
       const file = fileOf(documentName)
-      if (!existsSync(file)) return
+      const collect = looksLikeCollectDocumentName(documentName)
       try {
-        Y.applyUpdate(document, new Uint8Array(readFileSync(file)))
-      } catch (e) {
-        log.error('document-load-failed', { room: documentName, error: e })
+        Y.applyUpdate(document, readFileSync(file))
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+          log.error('document-load-failed', { room: documentName, error: cause })
+          if (collect) throw new CollectPersistenceError('无法加载收集表分片', { cause })
+        }
+      }
+      if (collect) {
+        cleanShards.add(document)
+        document.on('update', () => cleanShards.delete(document))
       }
     },
 
     async onStoreDocument({ documentName, document }) {
       if (suppressedStores.has(documentName)) return
       if (!persist) return
-      const file = fileOf(documentName)
       try {
-        writeFileSync(file, Y.encodeStateAsUpdate(document))
+        if (looksLikeCollectDocumentName(documentName)) {
+          if (cleanShards.has(document)) return
+          storeCollectDocument(documentName, document)
+          cleanShards.add(document)
+        } else {
+          writeFileSync(fileOf(documentName), Y.encodeStateAsUpdate(document))
+        }
       } catch (e) {
         log.error('document-store-failed', { room: documentName, error: e })
       }
@@ -225,6 +242,36 @@ export async function createCollaboration(opts: CollabOptions = {}) {
   // 对外一律由 stack 的 TLS 服务转发，避免额外暴露一个明文端口。
   await instance.listen()
 
+  /**
+   * Hocuspocus 会捕获存储钩子的异常，disconnect() 完成不能证明已写盘。
+   * 在分片副本上执行一次事务，先保存，再把同一增量发布给在线创建者。
+   * 从取快照到发布之间保持同步，避免并发编辑插入这段操作。
+   */
+  async function changeCollectRows<T>(
+    name: string,
+    change: (rows: InstanceType<typeof Y.Array>) => T,
+  ): Promise<T> {
+    const connection = await instance.hocuspocus.openDirectConnection(name, {})
+    const draft = new Y.Doc()
+    try {
+      const live = connection.document
+      if (!live || suppressedStores.has(name)) throw new CollectPersistenceError('收集表分片不可用')
+      Y.applyUpdate(draft, Y.encodeStateAsUpdate(live))
+      let delta: Uint8Array | undefined
+      draft.once('update', update => { delta = update })
+      const result = draft.transact(() => change(draft.getArray('rows')))
+      if (delta) {
+        if (persist) storeCollectDocument(name, draft)
+        Y.applyUpdate(live, delta, { source: 'local', skipStoreHooks: true })
+        cleanShards.add(live)
+      }
+      return result
+    } finally {
+      draft.destroy()
+      await connection.disconnect()
+    }
+  }
+
   return {
     instance,
     /** 转发普通 HTTP 请求 */
@@ -249,103 +296,54 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       return instance.hocuspocus.documents.get(documentName)
     },
 
-    /** 供收集表填写者 HTTP 提交写入：经 DirectConnection 追加一行并广播/落盘 */
+    /** 填写者 HTTP 提交：写入分片后广播新增行。 */
     async appendCollectRow(documentName: string, row: CollectRowData): Promise<void> {
-      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
-      try {
-        await connection.transact((document: unknown) => {
-          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
-          const rows = doc.getArray('rows')
-          const rowMap = new Y.Map<unknown>()
-          rows.push([rowMap])
-          rowMap.set('_id', row.id)
-          rowMap.set('_createdAt', row.createdAt)
-          rowMap.set('_author', row.author)
-          rowMap.set('_deleted', false)
-          for (const [key, value] of Object.entries(row.cells)) {
-            if (value === null || value === undefined) continue
-            rowMap.set(key, value)
-          }
-        })
-      } finally {
-        await connection.disconnect()
-      }
+      return changeCollectRows(documentName, rows => {
+        const rowMap = new Y.Map<unknown>()
+        rows.push([rowMap])
+        rowMap.set('_id', row.id)
+        rowMap.set('_createdAt', row.createdAt)
+        rowMap.set('_author', row.author)
+        rowMap.set('_deleted', false)
+        for (const [key, value] of Object.entries(row.cells)) {
+          if (value !== null && value !== undefined) rowMap.set(key, value)
+        }
+      })
     },
 
-    /**
-     * 创建者编辑/删除单条收集表记录（经 DirectConnection 写入 Y.Doc，自动广播并落盘）。
-     * - update：按列 ID 覆盖给出的单元格；null 表示清除该单元格
-     * - delete：标记 `_deleted=true` 墓碑（与协同端删除语义一致，后续可压实）
-     * 返回 'not-found' 表示分片中不存在该存活行。
-     */
+    /** 创建者改删单行，null 清除单元格，删除只标记墓碑。 */
     async mutateCollectRow(
       documentName: string,
       rowId: string,
       op: { type: 'update'; cells: Record<string, string | number | null> } | { type: 'delete' },
     ): Promise<'ok' | 'not-found'> {
-      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
-      try {
-        let outcome: 'ok' | 'not-found' = 'not-found'
-        await connection.transact((document: unknown) => {
-          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
-          const rows = doc.getArray('rows')
-          for (let index = 0; index < rows.length; index++) {
-            const item = rows.get(index)
-            if (!item || typeof item !== 'object') continue
-            const rowMap = item as {
-              get?: (key: string) => unknown
-              set?: (key: string, value: unknown) => void
-              delete?: (key: string) => void
+      return changeCollectRows(documentName, rows => {
+        for (const row of rows) {
+          if (!(row instanceof Y.Map) || row.get('_deleted') === true || row.get('_id') !== rowId) continue
+          if (op.type === 'delete') {
+            row.set('_deleted', true)
+          } else {
+            for (const [key, value] of Object.entries(op.cells)) {
+              if (value === null || value === undefined) row.delete(key)
+              else row.set(key, value)
             }
-            if (typeof rowMap.get !== 'function' || rowMap.get('_deleted') === true) continue
-            if (rowMap.get('_id') !== rowId) continue
-            if (op.type === 'delete') {
-              rowMap.set?.('_deleted', true)
-            } else {
-              for (const [key, value] of Object.entries(op.cells)) {
-                if (value === null || value === undefined) rowMap.delete?.(key)
-                else rowMap.set?.(key, value)
-              }
-            }
-            outcome = 'ok'
-            break
           }
-        })
-        return outcome
-      } finally {
-        await connection.disconnect()
-      }
+          return 'ok'
+        }
+        return 'not-found'
+      })
     },
 
-    /**
-     * 压实收集表分片的墓碑行：把 `_deleted === true` 的行从 Y.Array 物理移除（并发协作安全，
-     * 已删除行本来就对读取/统计不可见）。返回移除与剩余行数。
-     */
+    /** 压实收集表分片，物理移除已标记删除的行。 */
     async compactCollectRows(documentName: string): Promise<{ removed: number; remaining: number }> {
-      const connection = await instance.hocuspocus.openDirectConnection(documentName, {})
-      try {
-        let removed = 0
-        let remaining = 0
-        await connection.transact((document: unknown) => {
-          const doc = document as { getArray: (name: string) => InstanceType<typeof Y.Array> }
-          const rows = doc.getArray('rows')
-          const length = rows.length
-          for (let index = length - 1; index >= 0; index--) {
-            const item = rows.get(index)
-            const isDeleted = !!item && typeof item === 'object' &&
-              typeof (item as { get?: (key: string) => unknown }).get === 'function' &&
-              (item as { get: (key: string) => unknown }).get('_deleted') === true
-            if (isDeleted) {
-              rows.delete(index, 1)
-              removed += 1
-            }
-          }
-          remaining = rows.length
-        })
-        return { removed, remaining }
-      } finally {
-        await connection.disconnect()
-      }
+      return changeCollectRows(documentName, rows => {
+        const length = rows.length
+        for (let index = length - 1; index >= 0; index--) {
+          const row = rows.get(index)
+          if (row instanceof Y.Map && row.get('_deleted') === true) rows.delete(index, 1)
+        }
+        return { removed: length - rows.length, remaining: rows.length }
+      })
     },
 
     /**

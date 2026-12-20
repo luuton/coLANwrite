@@ -282,7 +282,9 @@ export function exportEnrollCsv(
   )
 }
 
-async function postOnce(systemId: string, action: 'enroll' | 'drop', input: EnrollActionRequest): Promise<EnrollResponse> {
+type EnrollAction = 'enroll' | 'drop' | 'waitlist' | 'waitlist/cancel'
+
+async function postOnce(systemId: string, action: EnrollAction, input: EnrollActionRequest): Promise<EnrollResponse> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
@@ -326,7 +328,7 @@ async function postOnce(systemId: string, action: 'enroll' | 'drop', input: Enro
  */
 async function postAdjudication(
   systemId: string,
-  action: 'enroll' | 'drop',
+  action: EnrollAction,
   input: EnrollActionRequest,
 ): Promise<EnrollResponse> {
   try {
@@ -344,6 +346,21 @@ export function enrollCourse(systemId: string, input: EnrollActionRequest): Prom
 
 export function dropCourse(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
   return postAdjudication(systemId, 'drop', input)
+}
+
+export function joinWaitlist(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'waitlist', input)
+}
+
+export function cancelWaitlist(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'waitlist/cancel', input)
+}
+
+export async function removeWaitlistedStudent(
+  systemId: string, ownerToken: string, courseId: string, studentId: string,
+): Promise<void> {
+  await requestJson(`/api/enroll/systems/${encodeId(systemId)}/waitlist/remove`,
+    ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ courseId, studentId }) }))
 }
 
 /** 名额变更推送 WebSocket 地址；按选课系统隔离，只广播脱敏公开快照 */

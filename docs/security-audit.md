@@ -1,7 +1,8 @@
 # 安全审计记录
 
-> 对房间与管理功能的系统性检查。每条都经过实测，不靠代码阅读推断。
-> 标注「已修复」的项有对应回归测试。
+> 对房间、管理与业务功能的系统性检查。**最后核对：2026-12-19，v0.4.0（dev @ `2e8ab0d`）**。
+> 第一、二节为早期实测快照；第三节为 2026-12-18/19 加固后的控制与剩余限制（来自实现、自动化测试与审计记录，不再逐项称“实测”）。
+> 标注「已修复」的项有对应回归测试。决策背景见 [decisions.md](./decisions.md)（ADR-020）。
 
 ---
 
@@ -24,7 +25,7 @@ GET /api/rooms/924T9D → 200（返回新房间）
 
 **根因**：详情接口用了 `registry.ensure(code)`，而 `ensure` 的语义是「取或创建」。
 
-**修复**：改为 `registry.get(code)` 只查询；已关闭房间返回 410 而非 200。
+**修复**：改为 `registry.get(code)` 只查询；`GET /api/rooms/:code` 对已关闭房间返回 410（其他写操作/成员接口按各自语义返回 409/denied）。
 
 **验证**：删除后 GET 返回 404，管理列表不再出现该码。
 
@@ -128,34 +129,51 @@ GET /api/rooms/924T9D → 200（返回新房间）
 
 **应对**：管理面板定期清理长期关闭的房间。
 
-### 6. 审计日志（已实现应用层基础审计）
+### 6. 审计日志（已实现持久化审计与查询）
 
-应用层已记录以下事件，默认写 stdout（error 写 stderr），设置 `LOG_FILE` 时可写入文件并按大小轮转：
+应用层已记录以下事件，默认写 stdout（error 写 stderr），并持久化到数据目录 `audit.jsonl`（NDJSON，按大小轮转保留历史文件：
+`GET /api/admin/audit` 与创建者单系统审计接口，`/admin`、`/enroll/admin` 提供只读筛选视图）；设置 `LOG_FILE` 时审计/运行日志写入文件并按大小轮转：
 
 - `app.audit`：建房、关房（创建者/管理员）、改名、删除、选课识别成功/失败（只记录 reason/provider/IP，不含学号或 credential）、
-  收集表设置/列/单行修改与删除/压实、创建者凭证失败、一次性转移码签发与兑换
+  收集表设置/列/单行修改与删除/压实、创建者凭证失败、一次性转移码签发与兑换、后台导出任务创建/完成/失败/下载
 - `app.auth`：鉴权通过、口令错误、房间关闭/不存在、限流封禁
 - `app.api`：管理令牌失败/冷却、管理入口来源拒绝、创建者凭证失败/冷却、应用层限流、导出占用、非法请求体、持久化失败
-- 口令、令牌、转移码明文、正文、请求体、学号与认证票据一律不记录
+- 口令、令牌、转移码明文、正文、请求体、学号与认证票据一律不记录；审计接口返回前对来源 IP 做脱敏展示（管理/查询权限仍受令牌与来源限制）
+- 审计持久化写入失败不阻塞主流程，但会产生结构化错误日志；审计日志不是外部不可篡改审计平台
 
 **配置**：`LOG_LEVEL=error|warn|info|debug`（默认 `info`），`LOG_FORMAT=text|json`；
 可选 `LOG_FILE` 文件输出与 `LOG_MAX_BYTES`/`LOG_MAX_FILES` 轮转（文件默认 `0600`，写失败回退 stderr）。
 公网部署仍建议保留 Nginx access log，两者互补；也可继续交给 journald 或外部日志系统。
+
+### 7. 后台导出任务与持久化文件（2026-12-19 新增攻击面）
+
+- 任务创建/查询/下载路由全部要求对应资源的创建者 Bearer；任务按资源短码绑定，跨资源或非法 jobId 返回 404；
+  下载与创建共用 `export` 限流及同资源 `exportGate` 互斥（409）；未就绪/失败 409，成功文件缺失 410。
+- 任务元数据 `export-jobs/jobs.json` 与生成文件 `export-jobs/<id>.bin` 落在服务端数据目录：不保存创建者凭证、学生名单或行数据；
+  成功文件保留 24 小时并自动清理，启动时清理孤儿/临时文件；文件写入采用临时文件 + fsync + 原子替换，目录/文件权限尽力设为 `0600`。
+- 任务失败/过期后需重新创建；数据目录本身仍是高敏感备份对象（含生成结果），不要公开目录或提交到仓库。
+
+### 8. 其他已知残留风险
+
+- **API CORS 仍较宽**：`feature-api.ts`/`http-api.ts` 统一返回 `Access-Control-Allow-Origin: *` 且允许 `Authorization` 请求头；
+  鉴权依赖 Bearer 凭证而非 Cookie，但公网多源部署时建议将 Origin 收紧为可配置白名单并复核预检请求。
+- **WebDAV 凭据在 `localStorage`**：云备份用户名/密码仅存本机浏览器 `localStorage`，需 HTTPS 下使用；可评估改为 `sessionStorage` 或用户显式“记住”策略。
+- **单实例内存态**：限流、失败冷却、转移码与幂等令牌不跨实例共享；多实例部署需外部共享存储并重新审计并发语义。
 
 ---
 
 ## 四、复现方式
 
 ```bash
-# 1. 起服务
-ADMIN_TOKEN=test12345678 npm run dev:full
+# 1. 起服务（令牌用环境变量占位符）
+ADMIN_TOKEN=<admin-token> npm run dev:full
 
 # 2. 建房间并写入数据，然后删除
 curl -sk -X POST https://127.0.0.1:8443/api/rooms \
   -H 'Content-Type: application/json' -d '{"title":"t"}'
 # 删除（用返回的 code）
 curl -sk -X DELETE https://127.0.0.1:8443/api/admin/rooms/<code> \
-  -H 'Authorization: Bearer test12345678'
+  -H 'Authorization: Bearer <admin-token>'
 
 # 3. 验证磁盘文件已清理
 ls packages/server/data/

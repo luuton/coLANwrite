@@ -1,8 +1,8 @@
-# coLANwrite 技术设计文档
+# coLANwrite 技术设计与实测记录
 
-> **局域网 P2P 多人在线协作文档编辑器**
-> 本文档是全项目唯一的技术基准，包含可行性结论、架构决策、逐功能实现路径、实测约束与验收标准。
-> 标注 ✅ 的结论均在本机（Windows 11 / Node 22.19 / Edge）用真实浏览器实例实测通过；⚠️ 为已知限制；⏳ 为尚待验证项。
+> **局域网 / 课堂场景的多人协作工具（文档、电子表格、收集表、选课）**
+> 本文档记录架构设计、关键技术实测依据与约束；功能现状速查见 [README.md](./README.md) 与 [project.llm.md](./project.llm.md)，决策记录见 [docs/decisions.md](./docs/decisions.md)，文档索引见 [docs/README.md](./docs/README.md)。
+> 标注 ✅ 的结论曾在 Windows 11 / Node 22 / Edge 用真实浏览器实例实测通过（部分为早期设计阶段数据，已注明）；⚠️ 为已知限制；历史课程排期与演示章节已移除。
 
 ---
 
@@ -19,7 +19,7 @@
 | 传输 | WebRTC 直连（全连接网格） | WebSocket 经服务器中转（星型） |
 | 服务器 | 只做信令介绍，**可退场** | 页面 + 协同 + 信令 + 裁决，全程在线 |
 | 实测人数 | 2-14 人（20 人可连但延迟 885ms） | **20-500 人**（500 并发实测全通过） |
-| 配额业务（选课） | 不支持 | 支持 |
+| 配额业务（选课/收集表） | 不支持（仅文档/表格协作） | 支持 |
 | 权限控制 | 仅房间口令 | 服务端可鉴权、只读、踢人 |
 | 演示亮点 | 关服务器协作继续 | 一个班同时在线填表 |
 
@@ -41,11 +41,11 @@
 | ✅ 可行 | 版本历史回放（F10） | update 日志重放实测重建成功 |
 | ✅ 可行 | 流量统计（F11） | doc.on('update') 字节计数，实测 22 字节/单字 |
 | ✅ 可行 | 只读观察者（F12） | 无需 CRDT 支持，靠服务端拦截写操作 |
-| ⏳ 待验证 | Word/WPS 桥接（F13） | 非主线，暂不投入 |
-| ✅ 可行 | 在线收集表（F14） | Y.Array<Y.Map> 实测：1000 行 146KB，单格改 43B，20 人 18ms 同步 |
+| ✅ 可行 | Word/WPS 文档桥接（F13） | 已实现：`.docx` 导入（mammoth）与导出（docx）在客户端完成，见 `ui/docxImport.ts`、`ui/export/docx.ts` |
+| ✅ 可行 | 在线收集表（F14） | 已实现（仅服务器模式）：分片存储 + 服务端汇总 + 生命周期/行改删/压实/后台导出 |
 | ⚠️ 需服务端裁决 | 选课系统（F15） | **CRDT 无法保证名额**，实测并发会超额，必须服务端权威裁决，见 §4.5.2 |
-| ✅ 可行 | 服务能力声明（F16） | 新增 `GET /api/info`，返回版本、协议与能力；旧客户端忽略即可 |
-| ✅ 可行 | 文档导出（F17） | 编辑器侧读取 ProseMirror JSON/HTML，生成 MD / HTML / PDF |
+| ✅ 可行 | 服务能力声明（F16） | `GET /api/info` 返回版本、协议、模式与能力；`GET /api/health` 健康检查 |
+| ✅ 可行 | 文档导出（F17） | 客户端导出 Markdown / HTML / 打印 PDF / `.docx`；服务端负责选课与收集表 Excel/CSV |
 
 ### 0.3 必须先接受的架构级结论
 
@@ -60,24 +60,18 @@
 
 ### 1.1 一句话定义
 
-一个不依赖公网、不托管用户数据的网页版多人在线协作文档编辑器：同一局域网内打开页面即可协作，基于 CRDT 自动合并冲突，支持 P2P 直连（服务器可退场）与用户自带 WebDAV 存储备份。
+一个不依赖公网、不托管用户数据的局域网多人协作工具：同一局域网内打开页面即可协作编辑文档与电子表格，基于 CRDT 自动合并冲突，支持 P2P 直连（服务器可退场）与用户自带 WebDAV 存储备份；服务器模式下还提供收集表、选课与本地 MCP 等课堂业务能力。
 
-### 1.2 目标（按优先级）
+### 1.2 目标与范围
 
-| 优先级 | 目标 | 验收方式 |
-| --- | --- | --- |
-| P0 | 打开页面即可协同编辑，多人实时同步 | 两台设备同编一份文档，内容与光标实时可见 |
-| P0 | 断网可继续编辑，重连自动合并无冲突 | 断网写入 -> 恢复网络 -> 双向内容都在 |
-| P1 | 服务器退场后已建立连接继续协作 | 关闭信令服务，已同步的两端继续互相同步 |
-| P1 | 页面资产本地缓存，服务器关闭后仍可打开 | 关掉 Web 服务后刷新页面仍能加载 |
-| P1 | 文档快照可备份到用户自己的 WebDAV | 备份文件能在网盘中看到并拉回 |
+最初的核心目标为 P0：多人实时协同编辑、断网继续编辑与重连自动合并；P1：服务器退场后继续协作、页面离线壳、WebDAV 云备份。后续迭代在服务器模式增加了电子表格房间、收集表、选课系统、审计与导出任务等（详见 README 与 docs）。
 
 ### 1.3 非目标（明确不做）
 
-- 不做用户注册登录体系（无账号，房间即会话）
-- 不做中心化数据托管（服务端默认不落库，仅在内存中转）
-- 不做 Word/WPS 插件本体（最多做导入导出桥接）
-- 不保证公网可访问（定位局域网）
+- 不做用户注册登录体系（房间无账号，资源创建者用一次性凭证）
+- 不做中心化云托管：默认自托管/局域网部署，业务状态只保存在管理员自己的服务端数据目录或浏览器本地
+- 不做 Word/WPS 插件本体（仅提供 `.docx` 导入导出桥接）
+- 不保证公网可访问（公网部署属于可选运维形态）
 
 ---
 
@@ -99,28 +93,9 @@
 
 ### 2.2 版本锁定（实测通过的组合）
 
-以下组合已在真实浏览器中逐项联调通过，package.json 中使用精确版本号，不要写 ^：
+依赖版本以根目录 `package.json`、各 workspace `package.json` 与 `package-lock.json` 为准（部分客户端依赖使用 `^` 范围）。核心组合包括 Yjs 13、TipTap 3.35、Hocuspocus 4.9、y-webrtc、React 19、Vite 8、TypeScript 5.9；升级时须以真实浏览器回归验证为准。
 
-```json
-{
-  "yjs": "13.6.33",
-  "@tiptap/core": "3.35.0",
-  "@tiptap/react": "3.35.0",
-  "@tiptap/starter-kit": "3.35.0",
-  "@tiptap/extension-collaboration": "3.35.0",
-  "@tiptap/extension-collaboration-caret": "3.35.0",
-  "@tiptap/y-tiptap": "3.3.1",
-  "@hocuspocus/server": "4.9.0",
-  "@hocuspocus/provider": "4.9.0",
-  "y-webrtc": "10.3.0",
-  "y-indexeddb": "9.0.12",
-  "react": "19.x",
-  "vite": "8.x",
-  "typescript": "5.x"
-}
-```
-
-运行时基线：**Node.js >= 22**（@hocuspocus/server@4.9.0 的 engines 强制要求 node >=22），实测使用 Node 22.19.0。
+运行时基线：**Node.js >= 22.6**（`package.json` engines；@hocuspocus/server 4.x 与 `--experimental-strip-types` 均要求 Node 22+）。
 
 ### 2.3 分层职责
 
@@ -142,37 +117,41 @@
 
 ## 3. 工程结构
 
-采用 npm workspaces 单仓多包，目的是让三人共用一套类型定义（这是 A/B 并行的前提）：
+采用 npm workspaces 单仓多包，client / server / shared / mcp 共用类型定义与共享纯函数。
 
 ```text
 coLANwrite/
 ├─ package.json                 # workspaces 根
 ├─ packages/
-│  ├─ shared/                   # 第 2 周前必须冻结
-│  │  ├─ src/types.ts           # CollabProvider 接口、消息类型、房间元数据
-│  │  ├─ src/createProvider.ts  # ws / p2p 双实现 + 事件归一化
-│  │  └─ src/protocol.ts        # 短码规则、房间命名、API DTO
-│  │
-│  ├─ client/                   # React + Vite 前端（成员 A 主导）
-│  │  ├─ src/editor/            # TipTap 配置、工具栏、协作插件
-│  │  ├─ src/collab/            # provider 生命周期、重连策略
-│  │  ├─ src/ui/                # 布局、在线列表、状态灯、设置页
-│  │  ├─ src/storage/           # y-indexeddb、WebDAV 客户端
-│  │  └─ src/pwa/               # service worker 注册
-│  │
-│  └─ server/                   # Node 服务（成员 B 主导）
-│     ├─ src/index.ts           # 单端口 TLS 服务启动
-│     ├─ src/collab.ts          # Hocuspocus 挂载
-│     ├─ src/signaling.ts       # wss 信令中继
-│     ├─ src/discovery.ts       # UDP 广播 + 房间 API
-│     ├─ src/room.ts            # 短码 <-> 房间映射
-│     ├─ src/tls.ts             # 证书加载/生成
-│     └─ certs/                 # 自签名证书（gitignore）
-│
-└─ scripts/
+│  ├─ shared/src/               # 共享契约层（服务端只导入轻量入口，避免 Yjs 双实例）
+│  │  ├─ types.ts / createProvider.ts / provider/  # Provider 接口与 ws/p2p 适配器
+│  │  ├─ backend.ts / protocol.ts / roomAuth.ts / roomOwner.ts / ownerTransfer.ts
+│  │  ├─ xlsx.ts / csv.ts / sheet.ts / collect.ts / enroll.ts / exportJobs.ts / history.ts
+│  │  └─ ownedFeatures.ts / awareness.ts
+│  ├─ client/src/               # React + Vite 前端
+│  │  ├─ editor/                # TipTap 配置、工具栏、协作插件、扩展
+│  │  ├─ collab/                # provider 生命周期、离线持久化、历史恢复
+│  │  ├─ ui/                    # 大厅、文档/表格工作区、收集表、选课、导出面板等
+│  │  ├─ ui/{Sheet,Collect,Enroll,export}/ # 业务子界面
+│  │  ├─ api/                   # rooms/forms/enroll/audit/exportJobs/ownerTransfer 客户端
+│  │  ├─ storage/webdav.ts      # WebDAV 备份客户端
+│  │  └─ pwa/                   # service worker 注册
+│  ├─ server/src/               # Node 服务
+│  │  ├─ index.ts / cli.ts / stack.ts  # 单端口 TLS 服务启动与模式
+│  │  ├─ collab-factory.ts / signaling.ts # Hocuspocus 与自建 wss 信令
+│  │  ├─ http-api.ts / feature-api.ts # 房间/管理/业务/导出/任务路由
+│  │  ├─ forms.ts / forms-store.ts / collect-rows.ts # 收集表
+│  │  ├─ enroll.ts / enroll-store.ts / enroll-identity.ts / enroll-ws.ts # 选课
+│  │  ├─ excel-export.ts / csv-export.ts / export-jobs.ts # 导出与后台任务
+│  │  ├─ audit-store.ts / adminAuth.ts / adminGuard.ts / rateLimit.ts / ownerTransfer.ts
+│  │  ├─ discovery.ts / room.ts / room-store.ts / tls.ts / logger.ts / data-dir.ts
+│  │  └─ certs/                 # 自签名证书（gitignore）
+│  └─ mcp/src/                  # 本地 stdio MCP 服务（零第三方依赖）
+└─ scripts/                     # 启动器与工具
    ├─ gen-cert.ts               # 按本机 IP 生成 SAN 证书
-   ├─ serve-p2p.ts              # 方案 A：只起 信令 + 静态页（无协同服务）
-   └─ serve-full.ts             # 方案 B：页面 + /collab + /signaling + /api 单端口
+   ├─ serve-p2p.ts              # 方案 A：信令(+静态/API) / --signaling-only
+   ├─ serve-full.ts             # 方案 B：页面 + /collab + /signaling + /api
+   └─ check-*.ts / package-portable.ps1 / build-android.ps1 等
 ```
 
 ---
@@ -207,24 +186,23 @@ coLANwrite/
 ### 4.2 客户端内部分层
 
 ```text
-UI 层（React）
-  ├─ EditorPane      <- 只依赖 CollabProvider 接口
-  ├─ PresencePanel   <- 读 provider.status.peers
-  ├─ StatusBadge     <- 读 provider.status.phase
-  └─ SettingsPane    <- WebDAV 配置、模式切换
+UI 层（React，packages/client/src/ui/）
+  ├─ EditorPane / DocWorkspace / SheetWorkspace <- 只依赖 CollabProvider 接口
+  ├─ PresencePanel / StatusBadge / TrafficPanel  <- 读 provider.status 与流量统计
+  └─ BackupPanel / BackendPanel / ModeSwitch      <- WebDAV、服务地址、协作模式
         |
-CollabProvider 抽象层   <- 全项目唯一协作入口
-  ├─ WsAdapter   -> HocuspocusProvider
-  └─ P2pAdapter  -> WebrtcProvider
+CollabProvider 抽象层   <- 全项目唯一协作入口（packages/shared）
+  ├─ WsProvider  -> HocuspocusProvider
+  └─ P2pProvider -> WebrtcProvider
         |
 Y.Doc（唯一真相源）
-  ├─ y-indexeddb（离线持久化）
+  ├─ y-indexeddb（离线持久化，在 useCollab 中挂载）
   └─ TipTap（y-prosemirror 绑定）
 ```
 
-### 4.3 Provider 抽象层接口（第 2 周前冻结）
+### 4.3 Provider 抽象层接口（公共契约）
 
-这是 A/B 并行的契约。两套 provider 的事件名和载荷不一样，必须在适配器里归一化：
+这是 client 与 shared/server 之间的公共契约。两套 provider 的事件名和载荷不一样，必须在适配器里归一化：
 
 | 能力 | Hocuspocus | y-webrtc | 抽象层归一化为 |
 | --- | --- | --- | --- |
@@ -235,25 +213,29 @@ Y.Doc（唯一真相源）
 | 销毁 | destroy() | destroy() | destroy() |
 
 ```ts
-// packages/shared/src/types.ts
+// packages/shared/src/types.ts（节选，完整字段以源码为准）
 export type CollabMode = 'ws' | 'p2p'
 
 export interface PeerInfo {
   clientId: number
   name: string
   color: string
+  readOnly: boolean
 }
 
-export type CollabPhase = 'connecting' | 'connected' | 'reconnecting' | 'offline'
+export type CollabPhase =
+  | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'auth-failed'
 
 export interface CollabStatus {
   phase: CollabPhase
   synced: boolean
   peers: PeerInfo[]          // 不含自己
+  access: 'read-write' | 'readonly'
 }
 
 export interface CollabProvider {
   readonly mode: CollabMode
+  readonly access: 'read-write' | 'readonly'
   readonly awareness: Awareness
   readonly status: CollabStatus
   on(event: 'status', cb: (s: CollabStatus) => void): () => void
@@ -263,10 +245,17 @@ export interface CollabProvider {
   destroy(): void
 }
 
+export interface CreateProviderOptions {
+  room: string
+  user: { name: string; color: string }
+  serverUrl?: string       // ws 模式
+  signalingUrl?: string    // p2p 模式
+  password?: string        // ws 房间口令 / p2p 端到端加密密钥
+  readOnly?: boolean       // p2p 仅客户端软约束
+}
+
 export function createProvider(
-  mode: CollabMode,
-  doc: Y.Doc,
-  opts: { room: string; user: PeerInfo; serverUrl: string; signalingUrl: string }
+  mode: CollabMode, doc: Y.Doc, opts: CreateProviderOptions
 ): CollabProvider
 ```
 
@@ -453,15 +442,17 @@ P3 加入: webrtcConns=2      -> 三角完全图
 **协议设计**
 
 ```text
-1. 客户端提交 POST /api/enroll { courseId, studentId, nonce }
-2. 服务端串行处理（单进程内一个队列，或用 Redis 分布式锁）：
+1. 客户端调用 POST /api/enroll/systems/:id/identify 获得短期 identityToken（HMAC 签名，绑定系统与实例）
+2. 客户端提交 POST /api/enroll/systems/:id/enroll（或 /drop）
+     body: { identityToken, courseId, nonce }
+3. 服务端按系统串行处理并原子持久化（enroll.json + enroll.wal）：
      if (used < capacity && !alreadyEnrolled(studentId)) {
        used++; roster.add(studentId)
        return { ok: true, seat: used, version: ++v }
      }
-     return { ok: false, reason: 'FULL' | 'DUPLICATE' }
-3. 客户端收到 ok:true 后，才把该行写入协同文档（A 类数据）
-4. 收到 ok:false 则撤销本地乐观展示
+     return { ok: false, reason: 'FULL' | 'DUPLICATE' | ... }
+4. 服务端通过 /enroll-ws?system=<id> 广播脱敏公开快照与学生个人状态；学生端只展示权威结果，不写入协同文档
+5. 失败时客户端回滚本地乐观展示
 ```
 
 **为什么必须这样做**：实测已证明 CRDT 合并会出现"两人都以为成功、计数只加 1"。裁决服务是唯一能保证"容量不被突破"的位置。
@@ -502,7 +493,7 @@ collect-<formId>-shard-<n>     每片 500 行
 
 | 人数 | 推荐模式 | 理由 |
 | --- | --- | --- |
-| 2 - 8 | P2P 全连接 | 建连快（实测 5 人 6 秒内），无服务器依赖，是答辩亮点 |
+| 2 - 8 | P2P 全连接 | 建连快（实测 5 人 6 秒内），无服务器依赖，适合无服务端场景 |
 | 9 - 15 | **ws 为主，P2P 作为演示模式** | P2P 建连成本上升（10 人 25 秒），全连接边数 90 |
 | 16 - 50 | 仅 ws | 20 人实测 18ms 同步，服务器无压力 |
 | > 50 | ws + 多实例分片 | 单实例内存与快照上行成为瓶颈，需按房间分片 |
@@ -642,31 +633,28 @@ Cloudflare 只承担静态资源与真证书。
 | 15 - 20 | **切换方案 B** | P2P 延迟已达 1 秒，且接近 maxConns 上限 |
 | 20 - 500 | **方案 B** | 实测全部通过 |
 
-**切换触发条件（写进 UI）**：
+**切换提示（当前实现）**：
 
-```text
-if (onlinePeers > 12) {
-  提示："当前人数较多，建议切换到服务器模式以获得更好体验"
-  提供一键切换（复用同一 Y.Doc，见 §5.3 运行时切换）
-}
-```
+- 表格房间在人数较多（超过 13 人）时显示“建议切回服务器模式”的静态提示；
+- 大厅提供模式开关（`ModeSwitch`），可手动选择协作模式；
+- 未实现根据 onlinePeers 自动切换模式或一键无损切换。
 
 #### 4.6.4 同一代码库如何承载两套方案
 
 ```text
 packages/
-  shared/          <- 完全共用：createProvider(mode)、类型、协议
-  client/          <- 完全共用：编辑器、UI、存储
-  server/
-    index.ts       <- 方案 B 必需（HTTPS + 协同 + 信令 + 裁决）
-    signaling.ts   <- 方案 A 只需这一个（也可被 B 复用）
+  shared/          <- 完全共用：createProvider(mode)、类型、协议与业务纯函数
+  client/          <- 完全共用：编辑器、界面、存储、业务页面
+  server/          <- 方案 B：stack.ts / collab-factory.ts / feature-api.ts / signaling.ts 等
+  mcp/             <- 本地 stdio MCP 服务
 
 部署形态：
-  方案 A：node scripts/serve-p2p.ts     起 信令 + 静态页（无协同服务）
-  方案 B：node scripts/serve-full.ts    起 完整服务（页面 + /collab + /signaling + /api）
+  方案 A：npm run dev:p2p（scripts/serve-p2p.ts）起 信令 + 静态页 + /api（无 /collab），
+          --signaling-only 时仅信令
+  方案 B：npm run dev:full（scripts/serve-full.ts）起 完整服务（页面 + /collab + /signaling + /api）
 ```
 
-**前端构建产物完全相同**，差异只在于启动脚本与 `mode` 默认值。这样答辩时可以现场演示"同一份代码，两种部署"。
+**前端构建产物完全相同**，差异只在于启动脚本与 `mode` 默认值。可在同一台机器上先后启动两种形态，演示"同一份代码，两种部署"。
 
 #### 4.6.5 功能在各方案下的可用性
 
@@ -680,9 +668,9 @@ packages/
 | F9 WebDAV 备份 | ✅ | ✅ | 浏览器直传 |
 | F5 局域网发现 | ⚠️ 受限 | ✅ | P2P 无服务端，房间靠短码/口令 |
 | F6 短码房间 | ✅（本地生成） | ✅（服务端分配） | |
-| F14 收集表 | ✅（8 人内） | ✅ | |
+| F14 收集表 | ❌（仅服务器模式） | ✅ | 客户端强制服务器模式 |
 | F15 选课配额 | ❌ | ✅ | **必须权威裁决** |
-| F12 只读观察者 | ❌ 无法强制 | ✅ | 服务端可拦截写 |
+| F12 只读观察者 | ⚠️ 仅客户端只读约束，无法强制 | ✅ | 服务端可拦截写操作 |
 | PWA 离线壳 | ✅ 已实现 | ✅ 已实现 | 两者都需 HTTPS + 可信证书 |
 
 **这张表是选方案时的决策依据**：只要涉及配额、权限、大群，就必须选 B。
@@ -703,7 +691,7 @@ packages/
 2. 引入 Redis 做 awareness 与裁决的跨实例同步；
 3. 静态资源上 CDN 或独立反向代理。
 
-课设范围内**不需要做这些**，但答辩时可作为"如果规模再大"的展开点。
+单机部署**不需要做这些**；若未来规模继续增长，可按此方向扩展。
 
 ---
 
@@ -727,7 +715,7 @@ packages/
 - 服务端必须提供 HTTPS（见 §7.1 的 tls.ts）。
 - 证书必须包含本机局域网 IP 的 SAN（见 §5.6 的 gen-cert.ts 自动生成）。
 - 演示机必须把证书导入系统信任库（Windows：certutil -addstore），否则 PWA 演示无法进行。
-- **保底模式**：若现场 HTTPS 无法就绪，退化为纯 HTTP 局域网模式，此时 F2/F3/F7/F8（不加密）仍可用，但没有 PWA 离线、没有剪贴板、没有 P2P 加密，答辩时需明确说明。
+- **保底模式**：若现场 HTTPS 无法就绪，退化为纯 HTTP 局域网模式，此时 F2/F3/F7/F8（不加密）仍可用，但没有 PWA 离线、没有剪贴板、没有 P2P 加密；降级时必须明确告知这些限制。
 
 ### 5.2 混合内容：HTTPS 页面不能连 ws://
 
@@ -786,7 +774,7 @@ packages/
 | B | 服务端启动时在终端打印 URL 二维码，手机扫码即进 | 完全无需输入 | 极低 |
 | C | 提供 lan-scan 小 CLI（Node），在加入方机器上广播探测并打印发现的地址 | 一条命令 | 中 |
 
-**建议 A + B 一起做。** 答辩话术改为"服务端自动通告 + 扫码/房间列表，无需手动输入 IP"，而不是"浏览器自动发现"。实测 Node dgram 广播与自身过滤均正常。
+**建议 A + B 一起做。** 对外说明改为"服务端自动通告 + 扫码/房间列表，无需手动输入 IP"，而不是"浏览器自动发现"。实测 Node dgram 广播与自身过滤均正常。
 
 ### 5.5 单端口多路复用（已实测）
 
@@ -910,7 +898,7 @@ new WebrtcProvider(room, doc, {
 #### F2 多端实时同步
 
 - **做什么**：多人同时编辑同一文档，内容实时收敛。
-- **在哪做**：packages/shared/src/createProvider.ts + packages/server/src/collab.ts
+- **在哪做**：packages/shared/src/createProvider.ts + packages/server/src/collab-factory.ts
 - **怎么做**：
   1. 服务端：Hocuspocus 挂到自建 HTTPS（§5.5），onLoadDocument/onStoreDocument 可选接入持久化。
   2. 客户端：new Y.Doc() 是唯一真相源，TipTap 通过 Collaboration.configure({ document: doc }) 绑定。
@@ -947,7 +935,7 @@ new WebrtcProvider(room, doc, {
 #### F5 局域网自动发现（方案已改）
 
 - **做什么**：同网段用户无需手动输入 IP 即可发现可加入的房间；服务端自动通告自身。
-- **在哪做**：packages/server/src/discovery.ts + src/room.ts；前端 src/ui/RoomList.tsx
+- **在哪做**：packages/server/src/discovery.ts + src/room.ts；前端 src/ui/Lobby.tsx
 - **怎么做**：
   1. 服务端 dgram 定时向 255.255.255.255:PORT 广播 {service:'colanwrite', host, port, rooms}（实测广播与自身过滤均正常）。
   2. 服务端提供 GET /api/rooms -> [{ code, title, users, updatedAt }]。
@@ -955,7 +943,7 @@ new WebrtcProvider(room, doc, {
   4. 服务端启动时终端打印访问二维码（内容为 https://<lan-ip>:8443/?room=<code>）。
   5. 广播失败时降级为"手动输入地址 / 短码"。
 - **验收**：手机扫码直接进房间；首页能看到同服务器所有活跃房间及人数。
-- **坑**：不要承诺"浏览器能自动发现"，答辩口径改为"服务端自动通告 + 扫码/房间列表"。
+- **坑**：不要承诺"浏览器能自动发现"，对外说明改为"服务端自动通告 + 扫码/房间列表"。
 
 #### F6 短码房间
 
@@ -972,7 +960,7 @@ new WebrtcProvider(room, doc, {
 #### F7 离线编辑与重连合并
 
 - **做什么**：断网继续写，恢复后双向自动合并。
-- **在哪做**：packages/client/src/storage/indexeddb.ts；服务端可选持久化
+- **在哪做**：packages/client/src/collab/useCollab.ts（new IndexeddbPersistence(room, doc)）；服务端可选持久化（collab-factory.ts）
 - **怎么做**：
   1. 客户端 new IndexeddbPersistence(room, doc)，监听 synced 事件后再认为本地就绪。
   2. 网络断开时 provider 断开，但 doc 仍在，编辑照常。
@@ -999,9 +987,9 @@ new WebrtcProvider(room, doc, {
 #### F9 用户自带存储（WebDAV）云备份
 
 - **做什么**：把当前文档快照 PUT 到用户自己的 WebDAV，也能从远端拉回。
-- **在哪做**：packages/client/src/storage/webdav.ts + src/ui/SettingsPane.tsx
+- **在哪做**：packages/client/src/storage/webdav.ts + src/ui/BackupPanel.tsx
 - **怎么做**：
-  1. 设置页收集：地址、用户名、密码（或 token）、目标路径。
+  1. 设置页（侧栏「云备份」）收集：地址、用户名、密码（或 token）、目标路径。
   2. **凭据只存 localStorage，永不发往本项目服务端**。
   3. 备份：fetch(url, { method: 'PUT', headers: { Authorization: 'Basic ' + btoa(u+':'+p) }, body: Y.encodeStateAsUpdate(doc) })。
   4. 恢复：GET 回字节后 Y.applyUpdate(doc, bytes)（CRDT 合并语义，不做覆盖式还原）。
@@ -1014,18 +1002,18 @@ new WebrtcProvider(room, doc, {
 #### F10 版本历史回放
 
 - **做什么**：按时间轴回放文档演进。
-- **在哪做**：packages/client/src/collab/history.ts
+- **在哪做**：packages/client/src/collab/historyRestore.ts + src/ui/HistoryPanel.tsx
 - **怎么做**：
-  1. 监听 doc.on('update', (u, origin) => log.push({ t: Date.now(), u }))。
-  2. 回放时新建一个空 Y.Doc，按序 applyUpdate，每一步导出渲染。
-  3. 实测：5 次编辑重放，快照序列正确，最终结构与实时文档一致。
+  1. 通过历史帧读取文档演进（`historyRestore.ts` 将历史帧还原为可预览快照）。
+  2. 恢复时把选定历史快照内容经 `setContent` 覆盖写回当前文档（会记录一次新的编辑）。
+  3. 早期实测：5 次编辑重放，快照序列正确，最终结构与实时文档一致。
 - **验收**：拖动时间轴能看到文档逐步成形。
 - **坑**：日志要在会话开始时清零；长会话需要设上限（如 2000 条）防内存膨胀。
 
 #### F11 流量统计面板
 
 - **做什么**：展示单次编辑产生的网络字节数与累计量。
-- **在哪做**：packages/client/src/collab/metrics.ts
+- **在哪做**：packages/client/src/ui/TrafficPanel.tsx
 - **怎么做**：
   1. doc.on('update', u => bytes += u.length) 得到"产生量"。
   2. provider 层若能拿到原始帧大小则统计"实际传输量"；拿不到时就展示"产生量"并注明口径。
@@ -1044,90 +1032,73 @@ new WebrtcProvider(room, doc, {
 - **验收**：观察者能看到实时光标，但输入被拒。
 - **坑**：只在客户端禁用是可绕过的，必须服务端拦截写操作。
 
-#### F13 Word/WPS 桥接（低优先）
+#### F13 Word/WPS 桥接（已实现）
 
-- **做什么**：导入/导出 docx 的桥，非协作主战场。
-- **建议**：时间不足时不做。若要做，用 mammoth（docx->HTML）与 docx（HTML->docx）在客户端转换，转成 ProseMirror JSON 后写入 Y.Doc。
+- **现状**：`.docx` 导入（mammoth 转 HTML/ProseMirror）与导出（docx 库生成 `.docx`）已在客户端实现，入口在文档页导出/导入面板。
+- **在哪做**：`packages/client/src/ui/docxImport.ts`、`ui/export/docx.ts`、`ui/ExportPanel.tsx`。
+- **边界**：转换在浏览器本地完成，不支持宏、复杂域代码与公式引擎；复杂排版可能与原 Word 有差异。
 
 ### 业务形态扩展（收集表 / 选课）
 
 > 以下两项是"文档协同"之上的业务形态。它们的关键约束见 §4.5，尤其是配额裁决不能交给 CRDT。
 
-#### F14 在线收集表
+#### F14 在线收集表（已实现，仅服务器模式）
 
-- **做什么**：一张表多人同时填写，逐行提交，实时看到他人填写进度；支持列类型（文本/数字/选项/时间）。
-- **在哪做**：packages/shared/src/table.ts + packages/client/src/editor/table/
-- **数据结构**：Y.Doc 下挂 Y.Array('rows')，每行是一个 Y.Map，key 为列名。
-- **怎么做**：
-  1. 单元格编辑用 row.set(colKey, value)，实测单格修改仅 43 字节。
-  2. 新增行用 rows.push([new Y.Map()])，实测 108-114 字节。
-  3. UI 用虚拟列表，只渲染可视区域（3000 行时全量快照 444 KB）。
-  4. 超过 3000 行改为分片多文档（§4.5.6），前端按需订阅。
-  5. 汇总统计交给服务端聚合，不要在前端遍历全部分片。
-- **验收**：20 人同时填写 1000 行表格，18ms 内全部同步；并发各写一行 98ms 内收敛（均为实测值）。
-- **坑**：
-  - 行顺序：Y.Array 的并发插入顺序是确定的，但不等于"提交时间顺序"，展示时需另加时间戳排序。
-  - 整表快照随行数线性增长，是首屏慢的主因，不是写入慢。
-  - 删除行用 rows.delete(index, 1)，但并发删除可能误删相邻行，建议标记删除而非物理删除。
+- **做什么**：一张表多人填写，创建者管理表头、分片、记录与导出；填写者只拿最小公开表头并通过 HTTP 提交，不直接连接 Y.Doc。
+- **在哪做**：`packages/shared/src/collect.ts`、`server/src/forms.ts` / `forms-store.ts` / `collect-rows.ts`、`feature-api.ts`、`client/src/ui/Collect/*`、`client/src/api/forms.ts`。
+- **关键设计**：
+  1. 创建者/填写者分离且默认私有：创建者凭证 `ownerToken` 只返回一次，本机 `localStorage` 保存，服务端只存摘要；支持 10 分钟一次性转移码与轮换。
+  2. 服务端按分片串行处理 HTTP 提交，经 Hocuspocus `DirectConnection` 写入分片；客户端按需加载分片并虚拟渲染。
+  3. 跨分片汇总忽略墓碑；支持生命周期（开放/关闭/归档与截止时间）、受控列、单行改删、幂等提交令牌、单表行数上限与墓碑压实。
+  4. 元数据快照 `forms.json` 带校验和 + `forms.wal` 增量日志（重放/压实/失败回滚）；大导出走持久化后台任务（见 `docs/excel-export.md`）。
+- **验收**：20 人并发提交全员看到一致汇总；创建者可按阈值导出压缩 `.xlsx` 或显式 `.csv`。
+- **坑**：收集表强制服务器协同模式；保留墓碑行在汇总时必须跳过；分片文档与元数据写入需保持失败回滚。
 
-#### F15 选课系统（配额型）
+#### F15 选课系统（配额型，已实现）
 
-- **做什么**：课程容量有限，学生选课不能超额；支持退课、名额公示。
-- **在哪做**：packages/server/src/enroll.ts（权威裁决）+ packages/client/src/ui/Enroll/（展示）
+- **做什么**：课程容量有限，学生选课不能超额；支持退课、名额公示、生命周期（未开始/进行中/已结束与定时开始/关闭）、创建者管理后台与学生端分离。
+- **在哪做**：`packages/server/src/enroll.ts`（权威裁决）、`enroll-store.ts`（快照 + WAL）、`enroll-identity.ts`（HMAC identityToken 与密钥环）、`enroll-ws.ts`（脱敏广播）、`feature-api.ts`；`packages/client/src/ui/Enroll/*`、`api/enroll.ts`。
 - **关键前提**：名额不能放在 CRDT 里。实测证明并发选课会"两人都成功、计数只加 1"（§4.5.2）。
-- **怎么做**：
-  1. 服务端维护权威状态：courseId、capacity、roster（Set）、version。
-  2. 选课请求进单课程串行队列，原子判断 used < capacity 且 roster 无该学生。
-  3. 通过 WebSocket 推送裁决结果；客户端收到 ok:true 后才写入协同文档的展示行。
-  4. 客户端用 nonce 保证幂等，防重复提交。
-  5. 裁决状态定期落盘，服务重启后恢复（否则违反 §5.3）。
-  6. 退课走同一队列，释放名额后递增 version 并广播。
-- **验收**：
-  - 容量 10、50 人同时抢，最终恰好 10 人成功，无超额。
-  - 同一学生重复提交，仅记 1 次。
-  - 服务端重启后名额状态不丢。
-- **坑**：
-  - 离线不能直接占名额。允许离线填写"意向"（走 CRDT），联网后提交正式请求。
-  - 多实例部署时内存态会失效，必须换 Redis 原子操作或数据库行锁。
-  - 客户端乐观展示必须可回滚，否则失败提示与界面不一致。
+- **当前实现**：
+  1. 服务端维护多系统隔离的权威状态：课程、容量、名单、非互斥 nonce、生命周期；按系统串行队列裁决。
+  2. 学生先经 `/identify` 获取短期 HMAC identityToken（绑定系统与实例、默认 2 小时），再提交选课/退课；不信任客户端自报学号。
+  3. 结果通过 `/enroll-ws?system=<id>` 推送脱敏快照，不写入协同文档；客户端乐观展示失败后回滚。
+  4. 状态快照 `enroll.json` 带校验和并追加 `enroll.wal`；重启后可恢复并校验旧 token。支持允许名单、学生标识正则安全子集、空位提醒 Phase 0（非候补队列）。
+  5. 大导出走后台导出任务，结束后支持一键归档 ZIP。
+- **验收**：容量 10、50 人同时抢，最终恰好 10 人成功且无超额；重复提交同一 nonce 仅记 1 次；服务重启后名额状态不丢。
+- **坑**：离线不能直接占名额；多实例部署需额外共享状态/锁（当前单实例权威）；客户端乐观展示必须可回滚。
 
 #### F16 服务能力声明（已实现）
 
-- **状态**：`GET /api/info` 与 `/api/health` 已实现；full / backend / p2p / signaling 四种模式返回一致结构。
+- **状态**：`GET /api/info` 与 `/api/health` 已实现（位于 `packages/server/src/stack.ts`），full / backend / p2p / signaling 模式按实际能力返回；未实现 `/.well-known/colanwrite.json` 别名。
 - **做什么**：让服务端明确声明"我是谁、提供哪些能力、协议版本是多少"，供前端、部署检查与第三方工具发现。
-- **在哪做**：`packages/server/src/http-api.ts`，可选 `/.well-known/colanwrite.json` 别名。
 - **怎么做**：
-  1. `GET /api/info` 无需鉴权，返回固定结构，不包含在线人数、磁盘路径、令牌等敏感信息。
-  2. 字段至少包含：`service`、`protocol`、`version`、`capabilities`（collab / signaling / rooms / password / readonly / export）、`endpoints`。
-  3. 旧服务端没有该接口时，客户端收到 404 后按"基础能力"降级。
-  4. UDP 通告可附加 `protocol` 与能力摘要，便于 `npm run discover` 显示版本。
-  5. `/api/health` 保持最小响应，避免监控探针依赖能力字段。
+  1. `GET /api/info` 无需鉴权，返回 `service`、`protocol`、`version`（读取根 package.json）、`mode`、`capabilities`、`endpoints`、`auth`、`limits` 等字段，不包含在线人数、磁盘路径、令牌等敏感信息。
+  2. 旧服务端没有该接口时，客户端收到 404 后按"基础能力"降级。
+  3. UDP 通告可附加版本与能力摘要，便于 `npm run discover` 显示。
+  4. `/api/health` 保持最小响应，避免监控探针依赖能力字段；signal 模式下 `/api/info`、`/api/health` 仍可用。
 - **验收**：
   - `curl /api/info` 返回稳定 JSON，重启后 `version` 不变、能力与启动模式一致。
   - 以 `--no-static` 启动时，能力中明确标记 `static: false`。
   - 日志与响应中不出现管理令牌、口令、数据目录。
-- **坑**：能力声明只能描述"服务端支持什么"，不能作为安全边界；真正的写权限仍由 Hocuspocus 鉴权强制。
+- **坑**：能力声明只能描述"服务端支持什么"，不能作为安全边界；真正的写权限仍由服务端鉴权强制。
 
-#### F17 文档导出
+#### F17 文档导出（已实现）
 
-- **做什么**：把当前房间正文导出为 Markdown、HTML 或 PDF，供提交作业、归档与打印。
-- **在哪做**：`packages/client/src/export/`（C 线），读取 TipTap 编辑器与 Y.Doc，不改协议。
-- **分阶段**：
-  1. P1：Markdown、HTML、打印 / PDF。纯客户端，不经过服务端。
-  2. P2：docx 导出（与 F13 的导入桥接共用转换库）、大文档服务端导出。
-- **怎么做**：
-  1. Markdown：遍历 ProseMirror JSON，映射标题、列表、引用、代码块、表格、任务项、链接。
-  2. HTML：取 `editor.getHTML()`，内联一份最小打印样式，避免依赖页面 CSS。
-  3. PDF：独立打印样式表 + `window.print()`；分页避免截断表格行。
-  4. 文件名：`房间标题-短码-YYYYMMDD.ext`，清理路径分隔符。
-  5. 观察者可以导出；历史回放只导出当前快照，不导出"回放视图"。
+- **做什么**：把当前房间正文导出为 Markdown、HTML、打印/PDF 或 `.docx`，供提交作业、归档与打印。
+- **在哪做**：`packages/client/src/ui/ExportPanel.tsx`、`ui/markdownImport.ts`、`ui/docxImport.ts`、`ui/export/docx.ts`；纯客户端读取编辑器与 Y.Doc，不改协议。
+- **已实现**：
+  1. Markdown、HTML、打印 / PDF 导出；导出前读取只读快照，不修改 Y.Doc。
+  2. `.docx` 导入导出通过 mammoth 与 docx 库在浏览器本地转换。
+  3. 文件名：`房间标题-短码-YYYYMMDD.ext`，清理路径分隔符。
+  4. 观察者可以导出；历史回放只导出当前快照，不导出"回放视图"。
 - **验收**：
   - 标题、列表、代码块、表格、任务项、链接往返可读。
   - 中文与 emoji 不乱码；HTML 导出不包含脚本，避免 XSS。
-  - 3000 字以上文档导出不阻塞主线程超过 200ms（可放到 `requestIdleCallback`）。
+  - 3000 字以上文档导出不阻塞主线程过久。
 - **坑**：
   - 不要用 `innerHTML` 直接拼未转义内容。
-  - 任务项与表格是 TipTap 扩展节点，Markdown 映射需要显式处理。
+  - 任务项与表格是 TipTap 扩展节点，Markdown/HTML 映射需要显式处理。
   - 导出期间不要修改 Y.Doc；只读快照，避免把导出操作记进历史。
 
 ---
@@ -1169,8 +1140,8 @@ new WebrtcProvider(room, doc, {
 
 | 场景 | ws 模式 | p2p 模式 |
 | --- | --- | --- |
-| 网络短暂中断 | provider 自动重试（maxAttempts: 0 无限） | 自动重连信令与对端 |
-| 服务端重启 | **自动重试会卡死，必须销毁重建** | 无需处理，自动恢复 |
+| 网络短暂中断 | 库默认自动重连 | 自动重连信令与对端 |
+| 服务端重启/长时卡死 | 显式 `destroy()` 后重建 `WsProvider`（`reconnect()`） | 无需处理，自动恢复 |
 | 从 p2p 切回 ws | 新建 provider | 销毁 p2p provider |
 
 实现：reconnect() 内对 ws 做 old.destroy() 后再 newAdapter(sameDoc)，对 p2p 检查 webrtcConns 是否为空再决定是否重建。
@@ -1185,164 +1156,36 @@ connecting --synced--> online --断网--> reconnecting --恢复--> online
 
 ---
 
-## 8. 团队分工（按实测工作量校准）
+## 8. 附录
 
-| 成员 | 角色 | 核心职责 | 交付物 |
-| --- | --- | --- | --- |
-| A | 协同核心与编辑器 | Provider 抽象层、TipTap 绑定、远程光标、在线列表、状态机、y-indexeddb、冲突与重连测试 | packages/shared、client/src/editor、client/src/collab |
-| B | 传输与服务器 | **单端口 TLS 服务**、Hocuspocus 挂载、**自建 wss 信令**、UDP 广播、短码房间、PWA 配置、证书工具 | packages/server、scripts/ |
-| C | 存储、界面与交付 | 页面布局与 UI、WebDAV 客户端与设置页、流量面板、版本回放（可选）、本地 WebDAV 演示环境、报告/视频/PPT | client/src/ui、client/src/storage |
+### 8.1 实测环境
 
-**若实现 F14/F15（收集表/选课）的额外分工**：F15 的权威裁决服务归 B（服务端串行与落盘），F14 的数据结构与虚拟列表归 A，选课 UI 与名额公示归 C。**注意 F15 不是纯 CRDT 任务，排期时不要按"加个表"估工**。
-
-**关键变化**：原分工低估了传输层。B 的交付不是"跑起 Hocuspocus 默认端口"，而是 **HTTPS + 端口复用 + 自建 wss 信令 + 证书工具**这一整套。建议把"TLS 与端口复用"单列为第 2 周独立交付物。
-
-### 8.1 协作规则
-
-1. 第 1 周全员一起完成 §10 的验收清单，任一硬项不通过则集体换方案。
-2. 第 2 周前冻结 packages/shared 的 CollabProvider 接口与 createProvider 签名。
-3. 每人独立分支，每周合 dev；第 9 周冻结功能只修 bug。
-4. 每周 30 分钟同步会，卡点当场定支援人。
-5. 保底顺序：P0 > F5/F7 > F8/F9 > P2，第 7 周 F8/F9 未通即砍。
-
----
-
-## 9. 进度计划（10 周）
-
-| 周 | A | B | C | 里程碑 |
-| --- | --- | --- | --- | --- |
-| 1 | 跑通 TipTap+Yjs+Hocuspocus | **HTTPS + 证书 + 单端口复用跑通**，实测两台机器 | 定页面结构与视觉 | §10 验收清单全绿 |
-| 2 | 冻结抽象层接口，接 Editor | Hocuspocus 挂载 + wss 信令 + 短码 | 页面骨架 | 局域网 HTTPS 协同跑通 |
-| 3 | 工具栏 + 实时同步 | 房间 API + UDP 广播 | 编辑页 UI | 核心编辑闭环 |
-| 4 | 远程光标 + 在线列表 + 状态机 | 发现联调 + 降级路径 | 在线面板 + 设置页 | **P0 完成** |
-| 5 | y-indexeddb 离线持久化 | PWA 配置 + 离线壳验证 | 流量面板 | 离线可用 |
-| 6 | 断网重连与合并测试 | P2P 模式 + 信令 + 空 ICE 配置 | WebDAV 设置页 + 备份 | 离线重连可演示 |
-| 7 | 冲突边界 + 重连策略打磨 | **退场演示**（等待 synced 再关服务） | WebDAV 拉取 + CORS 联调 | P2P/WebDAV 定型或砍 |
-| 8 | 联调 | 联调 + 性能检查 | 版本回放（可选）+ 报告 | 功能冻结 |
-| 9 | 修 bug | 修 bug | 报告、视频、PPT、**全流程彩排** | 交付物就绪 |
-| 10 | 答辩 | 答辩 | 答辩 | 结题 |
-
----
-
-## 10. 第 1 周可行性验收清单（硬门槛）
-
-任一未通过，需在周会上决策是否调整路线：
-
-- [ ] 两台设备（不同浏览器**进程**）经局域网 HTTPS 打开页面
-- [ ] 同一文档双向实时同步，延迟肉眼无感（实测约 15ms）
-- [ ] 远程光标与在线列表正确显示（含颜色与名字）
-- [ ] collaboration-carets__caret 样式生效（v3 class 名）
-- [ ] Service Worker 注册成功（证书被系统信任后）
-- [ ] 关闭 Web 服务后刷新页面仍能加载（PWA 壳）
-- [ ] 断网写入 -> 恢复网络 -> 双向合并成功
-- [ ] 两端切 P2P -> **等待已同步** -> 关闭信令 -> 仍可互编
-- [ ] 新节点在信令关闭后无法加入（符合预期）
-- [ ] WebDAV 备份 PUT 返回 2xx（已配置 CORS 的服务）
-- [ ] 流量面板显示单字约 20-30 字节
-- [ ] 收集表：20 人并发填写，全员在 200ms 内看到一致内容
-- [ ] 选课：容量 10、50 人并发抢，最终恰好 10 人成功且无超额（服务端裁决）
-- [ ] 选课：同一学生重复提交仅记 1 次
-- [ ] 方案 B：50 人并发连接，全部同步完成（实测 173ms 内）
-- [ ] 方案 B：多房间并行隔离正确（20 房间 × 10 人）
-- [ ] 方案 A：8 人全连接，单点写入 300ms 内全员可见
-
----
-
-## 11. 演示脚本（约 6 分钟）
-
-> 与实测约束严格对齐，顺序不可调换。
-
-1. **打开即用**：两台设备扫码进入同一房间，展示房间列表与在线用户（F5/F6）。
-2. **实时协同**：同时编辑，展示双方光标与富文本格式（F1/F2/F3）。
-3. **增量带宽**：打开流量面板，输入一个字，展示 20-30 字节（F11）。
-4. **断网续写**：拔掉一台的网络，继续写，面板显示"重连中"；恢复后内容自动合并（F7/F4）。
-5. **P2P 退场**（核心亮点）：
-   - 两端切到 P2P 模式；
-   - **等待状态灯出现"已同步"**（关键，§5.3）；
-   - 关闭信令服务；
-   - 继续互编，展示同步仍然正常；
-   - 新开一个页面，展示无法加入（说明"新节点需要信令"）。
-6. **存储自主**：配置 WebDAV -> 备份 -> 网盘查看文件 -> 另一设备拉取恢复（F9）。
-7. **页面存活**：关闭 Web 服务，刷新已打开的页面仍能加载（PWA）。
-
-### 11.1 双方案演示切换
-
-在演示开始时用一张对照表说明两套方案（§0.1），然后按场景选择：
-
-- **方案 A 演示**（2-3 台设备）：用 `npm run serve:p2p` 启动，只跑信令；演示 P2P 直连与"关服务器协作继续"。
-- **方案 B 演示**（全班）：用 `npm run serve:full` 启动完整服务；演示大规模并发、收集表、选课裁决。
-
-两者的前端产物完全相同，可在同一台机器上先后启动，直观体现"同一份代码，两种形态"。
-
-### 11.2 业务形态演示（若已实现 F14/F15）
-
-8. **收集表**：全员同时填写一张表，各自行实时出现，展示他人正在填写的单元格高亮。
-9. **选课名额**（体现架构取舍）：
-   - 展示课程容量 10，全班同时点选课；
-   - 结果恰好 10 人成功，其余收到"已满"；
-   - 讲解要点：**名额由服务端串行裁决，CRDT 只负责展示**，因为并发选课在纯 CRDT 下会超额（可现场说明实测数据）。
-
----
-
-## 12. 风险登记
-
-| 风险 | 等级 | 触发条件 | 应对 |
-| --- | --- | --- | --- |
-| 证书未受信任导致 SW 失败 | 高 | 现场未导入根证书 | 演示前统一导入；备用 --ignore-certificate-errors |
-| HTTPS 未就绪 | 高 | 第 1 周未打通 | 退化为纯 HTTP，砍掉 PWA 演示与 P2P 加密，明确告知 |
-| 校园网 AP 隔离 | 高 | 客户端之间无法直连 | 主线走 WebSocket；P2P 仅作增强 |
-| Hocuspocus 客户端不自动重连 | 中 | 服务端重启 | 实现 reconnect() 销毁重建（§5.3） |
-| 退场演示时机错误 | 中 | 未等 synced 就关服务 | 演示脚本强制等"已同步"指示 |
-| WebDAV CORS 配不通 | 中 | 用第三方网盘 | 用本地 Docker WebDAV；仍不行则标记实验性 |
-| UDP 广播被隔离 | 中 | 网络设备过滤广播 | 降级为扫码 / 手动短码 |
-| Node 版本不一致 | 中 | 队友用 Node 20 | .nvmrc + engines 校验，统一 Node 22 |
-| TipTap v2 参考项目误导 | 中 | 照抄 v2 代码 | §5.9 三条差异提前同步给全员 |
-| 同标签页误判 P2P 成功 | 中 | 测试方式错误 | 强制用两个独立浏览器实例测试 |
-| 用 CRDT 做名额导致超额 | 高 | 选课/投票直接写 Y.Map 计数 | 名额走服务端串行裁决，CRDT 只存展示数据（§4.5.2） |
-| P2P 人数过多建连过慢 | 中 | 课堂 20+ 人用 P2P | 超过 8 人切 ws；10 人 P2P 实测需 25 秒建连（§4.5.7） |
-| 收集表过大首屏卡顿 | 中 | 单文档超过 3000 行 | 按片分文档 + 虚拟列表（§4.5.6） |
-
----
-
-## 13. 附录
-
-### 13.1 实测环境
+早期实测记录（用于本文 §5 的实测数据）：
 
 - OS：Windows 11
-- Node：22.19.0
+- Node：22.19.0（当前要求 Node.js >= 22.6）
 - 浏览器：Microsoft Edge（Chromium），Playwright 驱动
-- 网络：单机多网卡，含 <局域网IP> / <局域网IP> / <局域网IP>
+- 网络：单机多网卡，含 <局域网IP> 等占位示例
 
-### 13.2 命令备忘
+### 8.2 命令备忘
 
 ```bash
 # 生成证书（自动枚举本机 IP 写入 SAN）
-node scripts/gen-cert.ts
+npm run cert
 
-# 信任证书（Windows，演示机需执行）
-certutil -user -addstore Root packages/server/certs/cert.pem
+# 信任本地 CA（Windows 当前用户，无需管理员）
+certutil -user -addstore Root packages/server/certs/ca.pem
 
-# 启动（单端口）
-npm run dev:server     # https://0.0.0.0:8443
+# 启动完整服务（单端口 8443）
+npm run dev:full
+
+# 仅 P2P 信令 + 静态页 + /api
+npm run dev:p2p
+
+# 全量检查
+npm run typecheck && npm test && npm run build:client
 
 # 测试 P2P 必须用两个独立浏览器实例，不能是同浏览器的两个标签页
 ```
 
-### 13.3 与原始交接文档的差异摘要
-
-| 项 | 原文档 | 本文档 |
-| --- | --- | --- |
-| HTTPS | 列为"中等风险，可选" | **提升为前置必做**，并给出信任证书的具体步骤 |
-| 信令 | 用 y-webrtc 官方服务 | **必须自建 wss 中继**（官方无 TLS） |
-| 局域网发现 | 浏览器 UDP | **服务端 UDP + 房间 API + 扫码** |
-| P2P 退场 | 关闭服务器即可 | **必须在 synced 之后**，且用独立浏览器实例验证 |
-| 服务端重启 | 未提及 | Hocuspocus 需**销毁重建 provider** |
-| STUN | 未提及 | **清空 ICE 服务器**以做到真正无公网依赖 |
-| Node 版本 | 未提及 | **>= 22** |
-| TipTap | 未提版本差异 | v2->v3 三处破坏性差异 |
-| 语言 | 未明确 | **全栈 TypeScript**，含理由与版本锁定 |
-| 握手流程 | 未描述 | 新增 §4.4，含实测报文序列与拓扑差异 |
-| 大规模 | 未涉及 | 新增 §4.5，含实测容量基线、CRDT 边界、三层架构 |
-| 选课/收集表 | 未涉及 | 新增 F14/F15；**名额必须服务端裁决**，CRDT 不能保证 |
-| 交付形态 | 单一形态 | **明确两套方案**：A(P2P 小规模) / B(单机服务端大规模)，同一代码库 |
-| 容量数据 | 无 | §4.6.2 实测：单机 500 并发 / P2P 20 节点，含内存与延迟 |
+原始交接报告（`project.original.md`）已删除，其历史内容可从 git 历史查看。

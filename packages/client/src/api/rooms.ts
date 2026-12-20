@@ -1,4 +1,5 @@
 import { isRoomKind, resolveBackend, type RoomKind, type RoomSummary } from '@colanwrite/shared'
+import { probeApi } from './connectionProbe.ts'
 
 /**
  * API 基地址。
@@ -57,11 +58,12 @@ function normalizeRoomSummary(raw: RawRoomSummary): RoomSummary {
 }
 
 /** 保留 HTTP 状态码，让界面区分房间不存在、已关闭和网络暂时不可用。 */
-class RoomApiError extends Error {
+export class RoomApiError extends Error {
   readonly status: number
 
   constructor(status: number, message: string) {
     super(message)
+    this.name = 'RoomApiError'
     this.status = status
   }
 }
@@ -141,16 +143,7 @@ export async function checkRoomAccess(code: string): Promise<RoomAccess> {
 
 /** 只验证 HTTP 接口。静态站回退到首页或请求超时，都不能判定服务可用。 */
 export async function checkServer(origin = apiBase()): Promise<boolean> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 3000)
-  try {
-    const res = await fetch(`${origin}/api/health`, { signal: controller.signal, cache: 'no-store' })
-    return res.ok && (await res.json())?.ok === true
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
-  }
+  return (await probeApi(origin)).state === 'ok'
 }
 
 /** 关闭自己创建的房间。token 来自创建时的响应。 */
@@ -231,13 +224,14 @@ function adminHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` }
 }
 
-/** 校验管理令牌是否有效 */
+/** 校验管理令牌是否有效；401/403 返回 false，其他服务/网络错误抛出带状态码的异常。 */
 export async function verifyAdminToken(token: string): Promise<boolean> {
   try {
     await getJson<{ ok: boolean }>('/api/admin/verify', { headers: adminHeaders(token) })
     return true
-  } catch {
-    return false
+  } catch (error) {
+    if (error instanceof RoomApiError && (error.status === 401 || error.status === 403)) return false
+    throw error
   }
 }
 
@@ -269,7 +263,7 @@ export async function adminRemoveRoom(code: string, token: string): Promise<void
   if (!res.ok) {
     let detail = `${res.status}`
     try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
-    throw new Error(detail)
+    throw new RoomApiError(res.status, detail)
   }
 }
 
@@ -281,7 +275,7 @@ async function adminDelete(path: string, token: string): Promise<void> {
   if (!res.ok) {
     let detail = `${res.status}`
     try { const b = await res.json() as { error?: string }; if (b.error) detail = b.error } catch { /* ignore */ }
-    throw new Error(detail)
+    throw new RoomApiError(res.status, detail)
   }
 }
 

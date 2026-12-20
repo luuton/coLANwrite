@@ -13,7 +13,7 @@ import { ModeSwitch } from './ModeSwitch.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
-import { REPO_URL } from './SiteFooter.tsx'
+import { PeerAvatar, WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { Guide } from './Guide.tsx'
 import { clientLog } from '../log.ts'
 import { StatusPage } from './StatusPage.tsx'
@@ -21,8 +21,16 @@ import { EnrollPage } from './Enroll/EnrollPage.tsx'
 import { EnrollAdminPage } from './Enroll/EnrollAdminPage.tsx'
 import { CollectPage } from './Collect/CollectPage.tsx'
 import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
+import { useDialog } from './Dialog.tsx'
+import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
 const MODE_KEY = 'colanwrite:mode'
+const STANDALONE_PATHS = new Set(['/admin', '/guide', '/status', '/enroll', '/enroll/admin', '/collect', '/collect/new'])
+
+function normalizePathname(pathname: string): string {
+  const normalized = pathname.replace(/\/+$/, '')
+  return normalized || '/'
+}
 
 function readInitialMode(): CollabMode {
   // 支持 ?mode=p2p 直接指定，便于演示时快速切换
@@ -41,11 +49,11 @@ type RoomTarget =
   | { code: string; active: true; kind: RoomKind; password?: string; template?: TemplateId }
 
 function readInitialRoom(): RoomTarget | null {
-  if (location.pathname === '/admin' || location.pathname === '/guide' || location.pathname === '/status'
-    || location.pathname === '/enroll' || location.pathname === '/enroll/admin' || location.pathname === '/collect') return null
+  const pathname = normalizePathname(location.pathname)
+  if (STANDALONE_PATHS.has(pathname)) return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
-  const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(location.pathname)?.[1]
+  const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(pathname)?.[1]
   const raw = (fromUrl ?? fromPath ?? '').toUpperCase()
   if (!raw) return null
 
@@ -61,6 +69,9 @@ function readInitialRoom(): RoomTarget | null {
 }
 
 export function App() {
+  const dialog = useDialog()
+  const pathname = normalizePathname(location.pathname)
+  const standaloneRoute = STANDALONE_PATHS.has(pathname)
   // name 是输入框原值（可为空），displayName 是实际用于协作的名字
   const { name: userName, displayName: effectiveName, color: userColor, setName } = useUserName()
   // 已经在房间里时不能强制踢出（会丢失编辑状态），只做视觉提示
@@ -72,6 +83,7 @@ export function App() {
     const v = new URLSearchParams(location.search).get('observe')
     return v === '1' || v === 'true'
   })
+  const [toolsVisible, setToolsVisible] = useState(true)
   const [mode, setMode] = useState<CollabMode>(readInitialMode)
   const protectedP2p = mode === 'p2p' && !!(target?.active ? target.password : target?.requiresPassword)
 
@@ -104,17 +116,20 @@ export function App() {
   const sheetReady = collab.persistence === 'ready'
     && (collab.status.synced || (mode === 'p2p' && p2pReady))
 
-  const activeRoomKind = target?.active ? target.kind : null
+  // 邀请态也要保留房间类型：未入房前刷新页面时不能把电子表格邀请退化为文档。
+  const routeRoomKind = target?.kind ?? null
 
-  // 把模式写进 URL，刷新后保持；便于分享链接
+  // 把模式写进 URL，刷新后保持；便于分享链接。
+  // 只作用于房间/大厅路由，不能污染 /status、/guide、/collect 等独立页面地址。
   useEffect(() => {
+    if (standaloneRoute) return
     const url = new URL(location.href)
     // 旧的 /r/短码 统一转为查询参数，离开房间再刷新时不会重新进入。
     if (url.pathname.startsWith('/r/')) url.pathname = '/'
     if (room) url.searchParams.set('room', room)
     else url.searchParams.delete('room')
     url.searchParams.set('mode', mode)
-    if (activeRoomKind === 'sheet') url.searchParams.set('type', 'sheet')
+    if (routeRoomKind === 'sheet') url.searchParams.set('type', 'sheet')
     else url.searchParams.delete('type')
     if (observeOnly) url.searchParams.set('observe', '1')
     else url.searchParams.delete('observe')
@@ -122,7 +137,7 @@ export function App() {
     else url.searchParams.delete('protected')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode, protectedP2p, observeOnly, activeRoomKind])
+  }, [room, mode, protectedP2p, observeOnly, routeRoomKind, standaloneRoute])
 
   const enterRoom = useCallback(
     (code: string, password?: string, readOnly = false, template?: TemplateId, kind: RoomKind = 'doc') => {
@@ -141,6 +156,35 @@ export function App() {
     setTarget(null)
     setObserveOnly(false)
   }, [])
+
+  // synced 记录是否曾经同步，断线后仍为 true。退出提醒与顶部的当前状态保持一致。
+  const needsLeaveWarning = target?.active && collab.status.phase !== 'auth-failed'
+    && (collab.status.phase !== 'connected' || !collab.status.synced)
+  const requestLeave = useCallback(async (): Promise<void> => {
+    if (needsLeaveWarning) {
+      const ok = await dialog.confirm({
+        title: '离开当前房间？',
+        description: '当前协作尚未显示“已同步”，离开会断开连接；未同步到其他成员的内容可能只保留在本机缓存。',
+        confirmText: '离开房间',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    leaveRoom()
+  }, [needsLeaveWarning, dialog, leaveRoom])
+
+  const goHome = useCallback(async (): Promise<void> => {
+    if (needsLeaveWarning) {
+      const ok = await dialog.confirm({
+        title: '返回主页？',
+        description: '当前协作尚未显示“已同步”，返回主页会离开房间并重新加载页面。',
+        confirmText: '返回主页',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    assignWithBackend('/')
+  }, [needsLeaveWarning, dialog])
 
   const reenterP2pPassword = (): void => {
     if (!target?.active) return
@@ -170,7 +214,7 @@ export function App() {
   }, [target, collab.status.phase])
 
   // 极简路由：/admin 显示后端管理面板，/guide 显示使用指南
-  if (location.pathname === '/admin') {
+  if (pathname === '/admin') {
     return (
       <div className="app-shell">
         <AdminPanel />
@@ -178,7 +222,7 @@ export function App() {
     )
   }
 
-  if (location.pathname === '/guide') {
+  if (pathname === '/guide') {
     return (
       <div className="app-shell">
         <Guide />
@@ -186,7 +230,7 @@ export function App() {
     )
   }
 
-  if (location.pathname === '/status') {
+  if (pathname === '/status') {
     return (
       <div className="app-shell">
         <StatusPage />
@@ -195,7 +239,7 @@ export function App() {
   }
 
   // 管理后台与选课前端分开：/enroll/admin 独立路由，仅创建者凭证可用
-  if (location.pathname === '/enroll/admin') {
+  if (pathname === '/enroll/admin') {
     return (
       <div className="app-shell">
         <EnrollAdminPage />
@@ -204,7 +248,7 @@ export function App() {
   }
 
   // 收集表 / 选课系统是独立页面，不进入房间或协同编辑器流程
-  if (location.pathname === '/enroll') {
+  if (pathname === '/enroll') {
     return (
       <div className="app-shell">
         <EnrollPage />
@@ -212,7 +256,7 @@ export function App() {
     )
   }
 
-  if (location.pathname === '/collect') {
+  if (pathname === '/collect' || pathname === '/collect/new') {
     return (
       <div className="app-shell">
         <CollectPage />
@@ -244,38 +288,46 @@ export function App() {
   const loading = collab.persistence === 'loading' && !collab.status.synced
 
   return (
-    <div className="app-shell">
+    <div className="app-shell workspace-shell" data-sidebar={toolsVisible ? 'open' : 'closed'}>
       <header className="app-header">
         <div className="app-header-left">
-          <h1 className="app-title">
-            <BrandMark size={22} />
+          <a className="app-title" href={withBackendQuery('/')} title="返回主页"
+            onClick={(e) => { e.preventDefault(); void goHome() }}>
+            <BrandMark size={30} />
             <span>coLANwrite</span>
-          </h1>
+          </a>
           <RoomBar room={target.code} mode={mode} backend={collab.backend} readOnly={isReadOnly}
             requiresPassword={!!target.password} roomKind={target.kind}
-            onJoin={enterRoom} onLeave={leaveRoom} />
+            onJoin={enterRoom} onLeave={() => { void requestLeave() }} />
         </div>
         <div className="app-header-right">
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
             serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
-          <input
-            className="name-input"
-            value={userName}
-            onChange={(e) => setName(e.target.value)}
-            aria-label="我的显示名"
-            aria-invalid={nameEmpty ? 'true' : 'false'}
-            title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
-          />
-          <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
-            title="GitHub 开源仓库">
-            GitHub <span aria-hidden="true">↗</span>
-          </a>
+          <label className="workspace-user">
+            <PeerAvatar name={effectiveName} color={userColor} />
+            <input
+              className="name-input"
+              value={userName}
+              maxLength={16}
+              onChange={(e) => setName(e.target.value)}
+              aria-label="我的显示名"
+              aria-invalid={nameEmpty ? 'true' : 'false'}
+              title={nameEmpty ? '名字不能为空' : '你的显示名，会出现在其他人的光标上'}
+            />
+          </label>
         </div>
       </header>
 
-      <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={leaveRoom}
-        serverOrigin={collab.backend?.origin}
-        onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
+      <div className="workspace-status">
+        <StatusBadge status={collab.status} mode={mode} onReconnect={collab.reconnect} onLeave={() => { void requestLeave() }}
+          serverOrigin={collab.backend?.origin}
+          onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
+        <button type="button" className="workspace-toggle" aria-expanded={toolsVisible}
+          title={toolsVisible ? '收起侧栏' : '展开侧栏'} onClick={() => setToolsVisible(visible => !visible)}>
+          <WorkspaceIcon name="sidebar" />
+          <span>{toolsVisible ? '收起侧栏' : '展开侧栏'}</span>
+        </button>
+      </div>
 
       {target.kind === 'sheet' ? (
         <SheetWorkspace

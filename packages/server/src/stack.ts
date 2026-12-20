@@ -13,6 +13,9 @@ import { createEnrollEvents, isEnrollRequest } from './enroll-ws.ts'
 import { CollectService } from './forms.ts'
 import { readCollectRowsSnapshot } from './collect-rows.ts'
 import { AuditStore } from './audit-store.ts'
+import { ExportJobService } from './export-jobs.ts'
+import { streamCollectWorkbook, streamEnrollWorkbook } from './excel-export.ts'
+import { streamCollectCsv, streamEnrollCsv } from './csv-export.ts'
 import { DATA_DIR } from './data-dir.ts'
 import { CERT_DIR, ensureTlsMaterial, loadTls, localIPv4, localIPv4Entries } from './tls.ts'
 import { registry } from './room.ts'
@@ -42,6 +45,8 @@ const MIME: Record<string, string> = {
 
 export interface StackOptions {
   port?: number
+  /** 默认向局域网提供服务。自动化验收只绑定本机回环地址。 */
+  host?: string
   /** 静态资源目录（前端构建产物） */
   staticDir?: string | null
   /** 是否启用协同服务（方案 B 需要；方案 A 只需信令） */
@@ -74,6 +79,8 @@ export interface StackOptions {
   enrollIdentityVerifier?: EnrollIdentityVerifier
   /** 可选注入应用层限流/冷却/导出互斥/转移码存储（测试或嵌入部署用） */
   featureContext?: FeatureApiContext
+  /** 后台导出任务目录；传 null 仅禁用后台任务，省略使用 DATA_DIR/export-jobs */
+  exportJobsDir?: string | null
   /** WebSocket 压缩开关；省略时读取 WS_COMPRESSION（默认开启） */
   wsCompression?: boolean
 }
@@ -165,6 +172,9 @@ export async function startStack(opts: StackOptions = {}) {
   const wantApi = opts.api ?? true
   const staticDir = opts.staticDir === undefined ? null : opts.staticDir
   const wsCompression = opts.wsCompression ?? wsCompressionEnabled()
+  const exportJobsDir = wantApi && opts.exportJobsDir !== null
+    ? (opts.exportJobsDir ?? join(DATA_DIR, 'export-jobs'))
+    : null
   const mode = wantCollab
     ? (staticDir ? 'full' : 'backend')
     : (wantSignaling ? (staticDir ? 'p2p' : 'signaling') : 'api')
@@ -186,6 +196,7 @@ export async function startStack(opts: StackOptions = {}) {
       export: ['md', 'html', 'pdf'],
       enroll: wantApi,
       forms: wantApi,
+      exportJobs: exportJobsDir !== null,
       websocketCompression: wsCompression,
     },
     endpoints: {
@@ -298,6 +309,33 @@ export async function startStack(opts: StackOptions = {}) {
   if (collab) featureContext.compactRows = (documentName) => collab.compactCollectRows(documentName)
   if (collab) featureContext.dropDocument = (documentName) => collab.dropDocument(documentName)
   featureContext.auditStore = auditStore
+  let exportJobs: ExportJobService | null = null
+  if (exportJobsDir) {
+    if (featureContext.exportJobs) {
+      exportJobs = featureContext.exportJobs
+    } else {
+      exportJobs = new ExportJobService({
+        dir: exportJobsDir,
+        guards: featureContext.guards,
+        autoStart: false,
+        generator: (job) => {
+          if (job.kind === 'enroll') {
+            if (!enroll) return null
+            const state = enroll.adminSnapshot(job.resourceId)
+            if (!state) return null
+            return job.format === 'csv' ? streamEnrollCsv(state) : streamEnrollWorkbook(state)
+          }
+          if (!forms) return null
+          const data = forms.exportData(job.resourceId)
+          if (!data) return null
+          return job.format === 'csv'
+            ? streamCollectCsv(data.form, data.rows)
+            : streamCollectWorkbook(data.form, data.rows, { summary: data.summary })
+        },
+      })
+      featureContext.exportJobs = exportJobs
+    }
+  }
   const signaling = wantSignaling ? createSignalingServer({ compression: wsCompression }) : null
   const enrollEvents = enroll ? createEnrollEvents(enroll, { compression: wsCompression }) : null
 
@@ -478,12 +516,14 @@ export async function startStack(opts: StackOptions = {}) {
       log.error('listen-failed', { port, error })
       reject(error)
     })
-    server.listen(port, '0.0.0.0', () => resolve())
+    server.listen(port, opts.host ?? '0.0.0.0', () => resolve())
   })
   log.info('listening', { port, tls: useTls, collab: wantCollab, signaling: wantSignaling, wsCompression })
 
   // 监听起来后再订阅审计日志，避免监听失败时遗留监听器
   let detachAudit: (() => void) | null = auditStore?.attach() ?? null
+  // 已持久化的后台导出任务在审计挂载后再开始处理
+  exportJobs?.start()
 
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
@@ -513,12 +553,13 @@ export async function startStack(opts: StackOptions = {}) {
     })
     signaling?.close()
     enrollEvents?.close()
+    const jobsClosed = exportJobs?.close() ?? Promise.resolve()
     detachAudit?.()
     detachAudit = null
     auditStore?.close()
     enroll?.close()
     forms?.close()
-    await Promise.all([stopped, collab?.destroy()])
+    await Promise.all([stopped, collab?.destroy(), jobsClosed])
     log.info('stopped', { port })
   }
 
@@ -530,6 +571,7 @@ export async function startStack(opts: StackOptions = {}) {
     enroll,
     forms,
     audit: auditStore,
+    exportJobs,
     enrollEvents,
     urls,
     wsUrls: {

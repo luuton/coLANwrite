@@ -1,0 +1,59 @@
+.sheet-formula-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sheet-address {
+  min-width: 4em;
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font: 600 0.78rem/30px var(--font-mono);
+}
+.sheet-fx {
+  font: italic 1.05rem Georgia, serif;
+  color: var(--text-muted);
+}
+.sheet-formula-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  font: 0.8rem var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.sheet-formula-bar input:focus, .sheet-cell-select:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.sheet-cell[data-formula] { color: var(--primary-ink); }
+.sheet-cell[aria-invalid=true] { color: var(--danger); }
+.sheet-cell-select {
+  display: block;
+  width: 100%;
+  height: 27px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  border: 0;
+}
+.sheet-rule-editor, .sheet-rule-editor label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.sheet-rule-range {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sheet-rule-editor .input { width: 100%; min-width: 0; }
+.sheet-rule-editor textarea.input { height: auto; resize: vertical; }
+.sheet-rule-editor .dialog-actions { flex-wrap: wrap; }
+.sheet-rule-editor .sheet-btn-danger { margin-right: auto; }

@@ -1,15 +1,17 @@
 # 运维手册
 
-日常启动、数据、日志与管理令牌。首次部署见 [deploy-server.md](./deploy-server.md)。
+日常启动、数据、日志与管理令牌。部署文档索引见 [docs/README.md](./README.md#部署与运维)；相关部署文档：
+[deploy-server.md](./deploy-server.md)、[deploy-nginx.md](./deploy-nginx.md)、[deploy-docker.md](./deploy-docker.md)、
+[deploy-cloudflare.md](./deploy-cloudflare.md)、[deploy-p2p-relay.md](./deploy-p2p-relay.md)。
 
 ## 一键脚本
 
 | 脚本 | 平台 | 作用 |
 | --- | --- | --- |
 | `start.cmd` | Windows | 检查依赖/证书/构建；缺 Node 时可下载便携版，然后启动完整服务 |
-| `start.cmd p2p` | Windows | 以方案 A（P2P，仅信令）启动 |
+| `start.cmd p2p` | Windows | 以方案 A 启动：静态页 + 信令 + `/api`（无 `/collab`） |
 | `start.sh` | Linux/macOS | 同上；支持 `--no-build`、`--admin-token=值` |
-| `start.sh p2p` | Linux/macOS | P2P 模式 |
+| `start.sh p2p` | Linux/macOS | 方案 A：静态页 + 信令 + `/api`（无 `/collab`） |
 | `start-backend.sh` / `start-backend.cmd` | Linux / Windows | 只启动后端（API + 协同 + 信令） |
 | `stop.cmd` / `stop.sh` | Windows / Linux | 停止服务并清理端口 |
 | `rebuild.cmd` / `rebuild.sh` | Windows / Linux | 重新构建前端 |
@@ -40,18 +42,24 @@ start.cmd backend          # 也等价
 npm run dev:signal
 ```
 
-此时只有 `/signaling` 可用，`/api/*` 返回 404。
-前端用 `?server=https://<主机IP>:8443` 或大厅「服务端」面板指向后端。
+此时只有 `/signaling` 可用；`/api/info` 与 `/api/health` 在 signal 模式下仍始终可用，其余 `/api/*` 返回 404。
+前端用 `?server=https://<主机IP>:8443`，或在「服务」面板的「服务地址」设置中指向后端。
 后端仍使用 HTTPS，页面与后端都必须是 `https/wss`，否则会被混合内容规则拦截。
+
+> 注意：`start.cmd p2p` / `start.sh p2p` / `npm run dev:p2p` 是方案 A（**静态页 + 信令 + `/api`，没有 `/collab`**），
+> 不是仅信令；仅信令请用 `npm run dev:signal`（Docker 对应 `COLANWRITE_MODE=signal`）。
 
 ## 端口与进程
 
 ```bash
-npm run stop                  # 停止占用 8443 的服务
-PORT=8447 npm run stop        # 停止指定端口
-PORT=8443,8447 npm run stop   # 一次停止多个端口
+npm run stop                  # 停止占用 8443 的服务（仅 Windows）
+PORT=8447 npm run stop        # 停止指定端口（仅 Windows）
+PORT=8443,8447 npm run stop   # 一次停止多个端口（仅 Windows）
 PORT=8444 npm run dev:full    # 换端口启动
 ```
+
+> `npm run stop`（`scripts/stop.ts`）内部使用 Windows 的 `netstat`/`taskkill`，**仅适用于 Windows**；
+> Linux/macOS 请使用 `./stop.sh`（等价写法：`./stop.sh --port=8447`、`PORT=8443,8447 ./stop.sh`；端口被非 coLANwrite 进程占用时加 `--force`）。
 
 前端独立开发（热更新）：
 
@@ -82,6 +90,10 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
   内存默认保留最近 2000 条（可配置，硬上限 10000）；追加达到 2000×2 条或文件达到 2 MiB 时原子压实为最近条目；
   重启时跳过损坏/残缺行（不阻止启动）、修复非单调 `seq` 并压实。写入/压实失败只告警一次并降级为内存记录，不影响业务。
   `COLANWRITE_DATA_DIR` 随数据目录一起备份；可用 `StackOptions.auditFile`（`null` 仅内存）、`auditMaxEntries`、`auditMaxFileBytes`、`auditCompactAfterEntries` 调整。
+- `export-jobs/`：后台导出任务目录（默认 `DATA_DIR/export-jobs`；`StackOptions.exportJobsDir` 覆盖，传 `null` 禁用后台任务）。
+  `jobs.json` 原子保存最近任务元数据（全局上限默认 100 条；成功/失败后保留 24 小时并自动清理），`<任务ID>.bin` 为已完成导出文件
+  （写入时先写 `<任务ID>.bin.tmp`、fsync 后原子替换）。不保存创建者凭证或原始请求，但 `.bin` 包含完整导出结果（与对应 `.xlsx`/`.csv` 同敏感级别，备份/权限按导出数据对待）。
+  服务重启后 `queued`/`running` 任务会重新排队，已成功的文件仍可下载；关停时进行中的写盘会中断并回到 `queued`，不记为失败。
 - `forms.json`（v2）：收集表标题、列定义（服务端分配的 `c1…`）、已开放分片数、生命周期状态 `status`（`open`/`closed`/`archived`，旧记录默认 `open`）、
   截止时间 `deadlineAt`（毫秒时间戳或 `null`，旧记录默认 `null`）与 `ownerHash`（创建者凭证摘要）；新写入文件带 SHA-256 校验和 `checksum`
   （旧文件缺少该字段仍兼容读取，校验不匹配会拒绝启动并保留原文件）
@@ -92,12 +104,12 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
   因此 `forms.json` 可能落后于最近尚未压实的元数据变更，直接读取数据目录时需同时考虑 `forms.wal`（备份前停服会自动压实）。
 - `collect-<收集表短码>-shard-<n>.ydoc`：收集表分片行数据快照（删除行默认写入 `_deleted` 墓碑，创建者可通过压实接口物理清理）
 
-重启后恢复登记、正文、收集表元数据与选课名单，在线人数从零统计。备份时先停服（会尽力把 `enroll.wal`/`forms.wal` 压实进快照），再复制整个目录
-（含 `enroll.wal`、`forms.wal` 与可选密钥环）。`COLANWRITE_DATA_DIR` 可指定独立目录，不要让多个实例共写。
+重启后恢复登记、正文、收集表元数据、选课名单与后台导出任务队列，在线人数从零统计。备份时先停服（会尽力把 `enroll.wal`/`forms.wal` 压实进快照，并等待进行中的后台导出回到队列），再复制整个目录
+（含 `enroll.wal`、`forms.wal`、可选密钥环与 `export-jobs/`）。`COLANWRITE_DATA_DIR` 可指定独立目录，不要让多个实例共写。
 
 Windows 上文件被短暂占用时，注册表保存会重试原子替换（最多约 150ms）。
 持续失败会保留旧文件并回滚内存修改，接口返回 503；不要把失败的操作当成已保存。
-`enroll.json`、`enroll.wal`、`forms.json`、`forms.wal` 与密钥环同样使用临时文件/追加 + fsync + 原子替换（Windows 有限重试），
+`enroll.json`、`enroll.wal`、`forms.json`、`forms.wal`、密钥环与 `export-jobs/jobs.json`/`.bin` 同样使用临时文件/追加 + fsync + 原子替换（Windows 有限重试），
 失败会回滚内存状态；选课名额与收集表元数据均为单实例权威，不要让多个实例共写同一数据目录。
 
 ### 应用凭证、旧数据与身份 token
@@ -175,7 +187,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
   并记录审计事件 `enroll-exported`/`collect-exported`（含 `format: xlsx|csv` 与实际写出字节数）。
   收集表导出只包含未删除行并与汇总同口径；选课导出包含系统信息、课程汇总、完整名单（仅创建者；CSV 为每课每生一行的扁平名单，空课程输出空学号行）。
   日期/数字在 `.xlsx` 中带 Excel 语义格式。服务端 `.xlsx` 导出的相关数据表带交互式表格与 AutoFilter（`xl/tables/tableN.xml` + 工作表关系/内容类型），
-  收集表 `select` 列在 `填写数据` 数据区附带列表数据验证下拉（空表/非法表头自动跳过，内联选项含逗号/换行或超 255 字符时跳过验证）。浏览器电子表格房间的本地导出也在表头合法且至少两行的数据表上启用交互式表格（ListObject + AutoFilter，空表/单行/非法或重复表头自动跳过），仍无数据验证。
+  收集表 `select` 列在 `填写数据` 数据区附带列表数据验证下拉（空表/非法表头自动跳过，内联选项含逗号/换行或超 255 字符时跳过验证）。浏览器电子表格房间的本地导出也在表头合法且至少两行的数据表上启用交互式表格（ListObject + AutoFilter，空表/单行/非法或重复表头自动跳过），也会导出房间内配置的下拉验证和当前公式计算结果。
   `/enroll/admin` 与 `/collect` 首页的「我创建的…」列表还可勾选多个资源导出选中 ZIP 或 CSV ZIP：浏览器用本机保存的各自创建者凭证顺序调用对应格式的导出接口（`.xlsx` 或 `.csv`），并在本地打包（两种格式分入口不混装；CSV 条目原样写入外层 ZIP，均带中文条目名 UTF-8 标志）；不新增服务端批量接口，单条失败会继续其余条目并提示失败明细，全部失败不下载。批量 CSV 逐项预检规模，达到单资源确认阈值（选课 2000 条/收集表 5000 行）会先二次确认。实现细节见 [excel-export.md](./excel-export.md)；后续优化建议见 [optimization-roadmap.md](./optimization-roadmap.md)。
 - 电子表格房间：与文档房间共用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘；房间记录以 `kind='sheet'` 区分，邀请链接带 `type=sheet`。表格上限为 20 个工作表、每表 2000 行 × 100 列、非空单元格 20000、单格 32767 字符。Excel 导入/导出均在浏览器本地完成，不经过服务端 API、不上传文件；只读观察者可导出但不可导入。限制与 ZIP 预检见 [excel-export.md](./excel-export.md) 第 5 节。
 - Word（`.docx`）导入/导出：在文档编辑页侧栏「导入 / 导出」由浏览器本地完成，不经过服务端、不上传文件；导入上限 5 MB 并做 ZIP 预检，导出不抓取外链图片；观察者可导出不可导入。`.doc` 旧格式不支持，会提示另存为 `.docx`。详见 [decisions.md](./decisions.md) ADR-019。
@@ -207,13 +219,10 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 
 ### 本地 MCP
 
-`npm run mcp` 启动 `packages/mcp` 本地 stdio MCP 服务，将房间/收集表/选课/导出暴露为工具，
-并提供 `owned_resources` 只读发现、标准 `resources`/`prompts`、可选导出摘要（`includeSummary`）与导出进度通知（`params._meta.progressToken`）；两个导出工具的 `format` 可选 `xlsx`（默认）或 `csv`。
-配置示例（复制为已被忽略的 `.mcp.json` 并填写本机密钥）、环境变量、工具/资源/提示词清单与权限边界见
-[mcp.md](./mcp.md) 与 [.mcp.example.json](../.mcp.example.json)。MCP 不监听额外端口；
-`COLANWRITE_URL` 指向服务根地址（默认 `https://127.0.0.1:8443`），`COLANWRITE_ADMIN_TOKEN` 只用于 `admin_*` 工具，
-创建者凭证可用 `COLANWRITE_OWNER_TOKENS` / `COLANWRITE_OWNER_TOKENS_FILE` 的 `room:短码`、`collect:短码`、`enroll:短码` 或短码映射配置；
-自签证书推荐传 `COLANWRITE_CA_FILE` 指向本地 `ca.pem`。导出工具默认写入 `COLANWRITE_EXPORT_DIR` 或 `savePath`（`.xlsx`/`.csv`），返回本机路径与字节数。
+`npm run mcp` 启动 `packages/mcp` 本地 stdio MCP 服务，将房间/收集表/选课/导出暴露为工具，不监听额外端口。
+配置示例（复制为已被忽略的 `.mcp.json` 并填写本机密钥，参考 [.mcp.example.json](../.mcp.example.json)）、
+环境变量（`COLANWRITE_URL`、`COLANWRITE_ADMIN_TOKEN`、`COLANWRITE_OWNER_TOKENS` / `COLANWRITE_OWNER_TOKENS_FILE`、
+`COLANWRITE_CA_FILE`、`COLANWRITE_EXPORT_DIR` 等）、工具/资源/提示词清单与权限边界见 [mcp.md](./mcp.md)。
 MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入仓库或提交的配置。
 
 ### 服务端后台管理与统一短码
@@ -244,7 +253,8 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
 
 ### 第三方依赖与许可
 
-项目的 `.xlsx` / `.docx` 解析与生成库（`fflate`、`read-excel-file`、`mammoth`、`docx`）均在客户端按需加载，不引入服务端解析依赖；所有第三方组件以 npm 依赖方式使用，未修改源码。版本、许可证、用途与再分发注意事项见 [third-party.md](./third-party.md)。发布便携包、Docker 镜像或静态构建产物时，请保留各组件版权与许可声明；依赖由构建工具打包为本地静态资源，运行时不从公网 CDN 加载。
+所有第三方组件以 npm 依赖方式使用，未修改源码；`.xlsx` / `.docx` 解析与生成库在客户端按需加载，运行时不从公网 CDN 加载。
+版本、许可证、用途与再分发注意事项（发布便携包、Docker 镜像或静态构建产物需保留许可声明）见 [third-party.md](./third-party.md)。
 
 ## 服务能力声明
 
@@ -254,38 +264,51 @@ MCP 日志走 stderr，stdout 仅输出 MCP 协议 JSON；不要把令牌写入�
 curl -sk https://<主机>:8443/api/info
 ```
 
-返回服务名、协议版本、版本号、运行模式、能力与端点：
+返回服务名、协议版本、版本号、运行模式、能力与端点（下面是完整服务 `full` 模式的示例；`mode` 可能是 `full` / `backend` / `p2p` / `signaling`）：
 
 ```json
 {
   "service": "colanwrite",
   "protocol": 1,
-  "version": "0.1.0",
-  "mode": "signaling",
+  "version": "0.4.0",
+  "mode": "full",
   "capabilities": {
-    "static": false,
-    "collab": false,
+    "static": true,
+    "collab": true,
     "signaling": true,
-    "rooms": false,
-    "roomPassword": false,
-    "readonly": false,
-    "persistence": false,
-    "websocketCompression": true,
-    "export": ["md", "html", "pdf"]
+    "rooms": true,
+    "roomPassword": true,
+    "readonly": true,
+    "persistence": true,
+    "export": ["md", "html", "pdf"],
+    "enroll": true,
+    "forms": true,
+    "exportJobs": true,
+    "websocketCompression": true
   },
   "endpoints": {
     "info": "/api/info",
     "health": "/api/health",
-    "api": null,
-    "collab": null,
-    "signaling": "/signaling"
+    "api": "/api",
+    "collab": "/collab",
+    "signaling": "/signaling",
+    "enroll": "/api/enroll",
+    "enrollEvents": "/enroll-ws",
+    "forms": "/api/forms"
+  },
+  "auth": {
+    "roomPassword": true,
+    "admin": true
+  },
+  "limits": {
+    "maxBodyBytes": 1048576
   }
 }
 ```
 
-- `mode`：`full` / `backend` / `p2p` / `signaling`
+- `mode`：`full` / `backend` / `p2p` / `signaling`（例如仅信令时返回 `signaling`；`backend`、`signaling` 等模式下 `static`、`collab` 及对应端点会按实际能力为 `false` / `null`）
 - `/api/health` 与 `/api/info` 始终可用
-- 房间 API 只在 `rooms: true` 时提供
+- 房间 API、选课/收集表接口只在 `rooms` / `enroll` / `forms` 为 `true` 时提供（仅信令时均为 `false`）
 - 不会返回房间、在线人数、令牌、口令或磁盘路径
 - `websocketCompression`：`/collab`、`/signaling` 与 `/enroll-ws` 是否启用 per-message-deflate（RFC 7692）。
   默认开启：小于 1024 字节的消息不压缩，双向关闭上下文接管，同时压缩/解压上限 10；
@@ -303,6 +326,8 @@ LOG_FORMAT=json npm run dev:full              # text | json（默认 text）
 LOG_FILE=logs/app.log npm run dev:full        # 写入文件（自动创建父目录）
 LOG_MAX_BYTES=5242880 LOG_MAX_FILES=3 npm run dev:full   # 5 MiB 轮转、保留 3 个历史文件（默认）
 ```
+
+`LOG_LEVEL` 控制控制台和 `LOG_FILE` 的输出。操作审计独立接收 `app.audit` 的 info、warn 和 error 事件，调高日志级别后仍会记录。
 
 主要 scope：
 
@@ -331,11 +356,6 @@ npm run dev:full -- --admin-token=my-long-admin-token
 - 管理页默认仅允许内网/回环访问；确需公网入口时优先使用 VPN/Tailscale，或通过 `ADMIN_ALLOWED_IPS`/`ADMIN_ALLOWED_CIDRS` 指定来源；
   `ADMIN_ALLOW_PUBLIC=1` 仅作为明确接受风险的兜底
 - 页面只在 `sessionStorage` 保存令牌（关闭标签页失效），并对连续错误令牌执行冷却（429 `Retry-After`）
-
-## Tailscale 管理入口
-
-当前后端只提供 P2P 信令，没有房间 API 与 `/admin`，因此 Tailscale 的 `:8088` 管理入口已移除。
-服务器管理继续使用 Dockge（`:5001`）与 DPanel（`:8807`）。
 
 ## 局域网发现
 

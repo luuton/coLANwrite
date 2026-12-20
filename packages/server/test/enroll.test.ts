@@ -32,6 +32,81 @@ async function memoryService(capacity: number, extra: { id: string; title: strin
   return { service, systemId: system.id }
 }
 
+test('满员后显式候补。同一身份不可重复排队，退课与扩容按顺序递补且无瞬时空位', async t => {
+  const { service, systemId } = await memoryService(1)
+  t.after(() => service.close())
+  const input = (studentId: string) => ({ studentId, courseId: 'c1', nonce: nonce() })
+  const course = () => service.adminSnapshot(systemId)!.courses[0]!
+  assert.equal((await service.joinWaitlist(systemId, input('A'))).reason, 'SEATS_AVAILABLE')
+  assert.equal((await service.enroll(systemId, input('A'))).ok, true)
+  assert.equal((await service.joinWaitlist(systemId, input('A'))).reason, 'DUPLICATE')
+  assert.equal((await service.enroll(systemId, input('B'))).reason, 'FULL')
+  assert.deepEqual(course().waitlist, [])
+  const first = input('B')
+  const [joined, replay, duplicate] = await Promise.all([
+    service.joinWaitlist(systemId, first),
+    service.joinWaitlist(systemId, first),
+    service.joinWaitlist(systemId, input('B')),
+  ])
+  assert.equal(joined.position, 1)
+  assert.deepEqual(replay, { ...joined, idempotent: true })
+  assert.equal(duplicate.reason, 'ALREADY_WAITING')
+  assert.equal((await service.cancelWaitlist(systemId, first)).reason, 'NONCE_REUSED')
+  const next = Array.from({ length: 24 }, (_, i) => 'S' + i)
+  const results = await Promise.all(next.map(id => service.joinWaitlist(systemId, input(id))))
+  assert.deepEqual(results.map(r => r.position), next.map((_, i) => i + 2))
+  assert.deepEqual(course().waitlist, ['B', ...next])
+  course().waitlist!.pop()
+  assert.equal(course().waitlist!.length, 25, '管理快照不可修改服务内存')
+  const events: number[] = []
+  service.subscribe(() => { events.push(course().remaining) })
+  const [dropped, newcomer, staleCancel] = await Promise.all([
+    service.drop(systemId, input('A')),
+    service.enroll(systemId, input('Late')),
+    service.cancelWaitlist(systemId, input('B')),
+  ])
+  assert.equal(dropped.used, 1)
+  assert.equal(newcomer.reason, 'FULL')
+  assert.equal(staleCancel.reason, 'NOT_WAITING')
+  assert.deepEqual(course().roster, ['B'])
+  assert.deepEqual(events, [0])
+  assert.equal((await service.cancelWaitlist(systemId, input('S1'))).position, null)
+  await service.removeWaitlistedStudent(systemId, { studentId: 'S0', courseId: 'c1' })
+  const expanded = await service.updateCourse(systemId, 'c1', { capacity: 4 })
+  assert.deepEqual(expanded.roster, ['B', 'S2', 'S3', 'S4'])
+  assert.deepEqual(expanded.waitlist, next.slice(5))
+  assert.deepEqual(events, [0, 0, 0, 0])
+  await Promise.all(expanded.roster.map(id => service.drop(systemId, input(id))))
+  assert.deepEqual(course().roster, next.slice(5, 9))
+  assert.deepEqual(course().waitlist, next.slice(9))
+})
+
+test('候补遵守生命周期和实时资格，规则收紧时移除失去资格者，结束后冻结队列', async t => {
+  const service = new EnrollService()
+  t.after(() => service.close())
+  const { id } = service.createSystem({
+    title: '班级', courses: [{ id: 'c1', title: '课程', capacity: 1 }],
+  }, OWNER_HASH)
+  const input = (studentId: string) => ({ studentId, courseId: 'c1', nonce: nonce() })
+  assert.equal((await service.joinWaitlist(id, input('S1'))).reason, 'NOT_STARTED')
+  await service.startSystem(id)
+  await service.enroll(id, input('S1'))
+  for (const sid of ['S2', 'X3', 'S4', 'S5']) await service.joinWaitlist(id, input(sid))
+  await service.setStudentIdRule(id, { pattern: '^S[0-9]$' })
+  assert.deepEqual(service.adminSnapshot(id)!.courses[0]!.waitlist, ['S2', 'S4', 'S5'])
+  await service.setStudentIdRule(id, { allowedStudentIds: ['S4', 'S5'] })
+  assert.equal((await service.joinWaitlist(id, input('S2'))).reason, 'NOT_ELIGIBLE')
+  assert.equal((await service.drop(id, input('S1'))).ok, true)
+  assert.deepEqual(service.adminSnapshot(id)!.courses[0]!.roster, ['S4'])
+  await service.closeSystem(id)
+  assert.equal((await service.cancelWaitlist(id, input('S5'))).reason, 'CLOSED')
+  assert.equal((await service.joinWaitlist(id, input('S2'))).reason, 'CLOSED')
+  await assert.rejects(service.removeWaitlistedStudent(id, input('S5')), EnrollConflictError)
+  const changed = await service.updateCourse(id, 'c1', { capacity: 2 })
+  assert.deepEqual(changed.roster, ['S4'])
+  assert.deepEqual(changed.waitlist, ['S5'])
+})
+
 test('F15 验收：容量 10、50 人并发抢课恰好 10 人成功且不超额，公开快照不含名单', async () => {
   const { service, systemId } = await memoryService(10)
   const requests = Array.from({ length: 50 }, (_, i) => service.enroll(systemId, {

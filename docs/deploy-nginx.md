@@ -1,7 +1,8 @@
 # Nginx 反向代理与防护
 
-> 在阿里云 Ubuntu 26.04 上实测通过。解决三件事：
+> 在参考验证环境（Ubuntu 26.04 云服务器）上验证通过。解决三件事：
 > **TLS 终止、限流限连接、不暴露 Node 原始端口**。
+> 下文的请求数、并发数与限流数字均为某次实测结果，会随机器、并发与配置变化，仅作量级参考。
 
 ---
 
@@ -9,13 +10,13 @@
 
 直接对公网暴露 Node 服务有三个问题：
 
-| 问题 | 实测情况 | Nginx 的作用 |
+| 问题 | 某次实测情况 | Nginx 的作用 |
 | --- | --- | --- |
 | 无连接数限制 | 150 个 WebSocket 全部建立成功 | `limit_conn` 每 IP 限 20 |
 | 无请求速率限制 | 可无限请求 API | `limit_req` 每秒 10 次 |
 | Node 直连公网 | 攻击面大 | 只绑 `127.0.0.1` |
 
-部署后实测：**50 个快速请求中 28 个返回 429**，限流生效。
+部署后某次实测：**50 个快速请求中 28 个返回 429**，限流生效。
 
 ---
 
@@ -41,8 +42,10 @@
 | 8443 | Nginx 对外 | 公网（需安全组放行） |
 | 8843 | Node 内部 | 仅回环 |
 
-**为什么不是 80/443**：本机 Tailscale 已占用 80，
-且这两个端口由其他服务使用。8443 空闲，且避开常见扫描。
+**为什么示例用 8443 而不是 80/443**：80/443 是公网 Web 常用端口，常被其他站点或服务占用，且监听 80/443
+往往需要额外权限或与已有站点协调。这里用 8443 作为自定义入口，既避开冲突也避开常见扫描。
+如果云服务器上 80/443 空闲，可以直接让 Nginx 监听 443（配合 Cloudflare 橙云时回源默认走 443）；
+改成其他端口时同步修改安全组放行规则。Node 内部端口仍保持 8843 仅回环。
 
 ---
 
@@ -99,7 +102,7 @@ server {
     limit_conn cw_conn 20;
 
     # WebSocket：不走请求速率限制（长连接），靠 limit_conn 约束
-    location ~ ^/(collab|signaling) {
+    location ~ ^/(collab|signaling|enroll-ws) {
         proxy_pass https://127.0.0.1:8843;
         proxy_ssl_verify off;          # 后端是自签名证书
         proxy_http_version 1.1;
@@ -146,9 +149,18 @@ nginx -t
 systemctl restart nginx
 ```
 
+**关于证书路径**：上面的示例引用项目自签证书
+`/opt/colanwrite/packages/server/certs/cert.pem` 与 `key.pem`，适合公网 IP / 自签演示。
+如果后端域名使用 Let's Encrypt 等外部证书，把 `ssl_certificate` / `ssl_certificate_key` 改为外部证书路径
+（例如 `/etc/letsencrypt/live/<域名>/fullchain.pem` 与 `/etc/letsencrypt/live/<域名>/privkey.pem`），
+不要让 `npm run cert` 覆盖它们；续期成功后在部署钩子或定时任务中执行 `nginx -t && systemctl reload nginx`。
+此时 Nginx 到 Node 的 `proxy_pass https://127.0.0.1:8843` 仍可继续使用项目自签/Origin 证书，
+保留 `proxy_ssl_verify off` 即可（内部回环流量，仅做传输加密）。申请证书时域名需解析到服务器
+（HTTP-01 需临时占用 80，DNS-01 不依赖 80）；若前置 Cloudflare 橙云，回源默认走源站 443，必须监听 443。
+
 ### 4. 放行安全组
 
-```
+```text
 控制台 → ECS → 安全组 → 入方向 → 添加
 协议: 自定义 TCP
 端口: 8443/8443
@@ -174,7 +186,7 @@ for i in $(seq 1 50); do
 done; echo
 ```
 
-实测输出：`22 个 200，28 个 429`。
+某次实测输出：`22 个 200，28 个 429`。
 
 WebSocket 与口令（在项目目录跑，需要依赖）：
 
@@ -280,9 +292,9 @@ journalctl -u colanwrite -n 30 | grep -A 3 "管理面板"
 两层配合可以显著提高 6 位短码 + 弱口令的在线爆破成本。
 
 **单实例部署约束**：后台只能运行**一个** Node 服务进程并独占数据目录（systemd 单进程、PM2 `fork` 模式；不要用 `cluster` 多 worker、
-不要在同一 Nginx `upstream` 里挂多个后端）。房间登记与文档目录、选课名额、收集表元数据、创建者转移码、身份 token、
-限流/冷却与导出互斥状态均为单实例权威或单进程内存，多实例不共享，可能出现 404、重复扣名额、轮换失效或同一数据目录互相覆盖；
-当前不提供共享状态/多实例高可用方案，扩容前需先完成共享存储与按房间路由设计。备份恢复时停服（自动压实 `enroll.wal`/`forms.wal`）后复制整个数据目录即可（含 `enroll.wal`、`forms.wal` 与可选 `enroll.identity-keyring.json`，密钥环/固定签名密钥按密钥材料保护）。
+不要在同一 Nginx `upstream` 里挂多个后端）。房间、选课名额、收集表元数据、创建者转移码、身份 token、限流/冷却与导出互斥状态
+均为单实例权威或单进程内存，多实例不共享，可能出现 404、重复扣名额、凭证失效或同一数据目录互相覆盖。
+数据备份/恢复（含 WAL 压实与身份密钥环）见 [operations.md](./operations.md) 的「数据与备份」，安全审计见 [security-audit.md](./security-audit.md)。
 
 ---
 
@@ -290,12 +302,15 @@ journalctl -u colanwrite -n 30 | grep -A 3 "管理面板"
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
-| `bind() to 0.0.0.0:80 failed` | 80 被占用（本机是 Tailscale） | 用 8443，或关掉占用者 |
+| `bind() to 0.0.0.0:80 failed` | 80 被其他服务占用（Debian/Ubuntu 默认站点也监听 80） | 用 8443/443 等空闲端口，或先释放/停用占用进程 |
 | 502 `upstream prematurely closed connection` | Node 是 HTTPS，Nginx 用了 `http://` | 改 `proxy_pass https://` |
-| 502 且 `proxy_ssl_verify` 报错 | 后端自签名证书 | 加 `proxy_ssl_verify off` |
+| 502 且 `proxy_ssl_verify` 报错 | 后端自签证书 | 加 `proxy_ssl_verify off` |
 | WebSocket 连上就断 | 缺 Upgrade 头或超时太短 | 检查 `map` 与 `proxy_read_timeout` |
+| `/enroll` 实时推送一直重连 | `/enroll-ws` 未走 WebSocket 升级代理 | WebSocket location 加入 `/enroll-ws`（与 `/collab`、`/signaling` 并列）并保留长超时 |
+| Cloudflare 橙云返回 525（SSL Handshake Failed） | 回源 TLS 握手失败：源站证书不被 Full (strict) 信任，或橙云回源端口与源站监听不一致（默认回源 443）；大陆源站还可能因链路/策略触发 525 | 改用 Full，或给源站配 Cloudflare Origin CA / Let's Encrypt 可信证书；确认源站监听 443；若大陆源站橙云仍异常，改用 DNS only（灰云）+ Let's Encrypt 直连 |
+| 证书续期后浏览器仍看到旧证书 | 续期后 Nginx 未重载 | 在续期钩子/定时任务执行 `nginx -t && systemctl reload nginx` |
 | 429 太频繁 | 突发值偏小 | 调大 `burst` |
-| 公网仍不通 | 安全组未放行 | 控制台添加 8443 规则 |
+| 公网仍不通 | 安全组未放行 | 控制台添加入口端口规则 |
 
 ---
 
