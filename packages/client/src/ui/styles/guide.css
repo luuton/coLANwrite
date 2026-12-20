@@ -1,0 +1,353 @@
+/* ========== 使用指南（/guide） ========== */
+.guide {
+  width: 100%;
+  /* 不再单独限宽：跟随 app-shell 的 1400px 上限，宽屏多出的空间给右侧快捷栏 */
+  max-width: none;
+  margin: 0 auto;
+  padding: 21px 0 55px;
+}
+
+.guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary-ink);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+}
+
+.guide-home:hover span {
+  background: linear-gradient(120deg, var(--primary-ink) 0%, var(--primary) 72%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.guide-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 55px 34px 34px;
+  text-align: center;
+  background:
+    radial-gradient(620px 220px at 50% -45%, rgba(59, 130, 246, 0.16), transparent 72%),
+    var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.guide-hero h1 {
+  margin: 0;
+  font-size: clamp(1.625rem, 4.2vw, 2.25rem);
+  line-height: 1.25;
+  letter-spacing: -0.035em;
+}
+
+.guide-lead {
+  max-width: 720px;
+  margin: 13px auto 0;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.guide-cta {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 21px;
+}
+
+.guide-cta a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.guide-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-areas: "toc content";
+  gap: 34px;
+  align-items: start;
+  padding-top: 21px;
+}
+
+.guide-toc { grid-area: toc; position: sticky; top: 21px; }
+
+.guide-toc nav {
+  border-left: 2px solid var(--border);
+  padding-left: 13px;
+}
+
+.guide-toc-title {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.guide-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  counter-reset: guide-toc;
+}
+
+.guide-toc li { counter-increment: guide-toc; }
+
+.guide-toc a {
+  display: block;
+  padding: 2px 0;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.guide-toc a::before {
+  content: counter(guide-toc) ". ";
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.guide-toc a:hover { color: var(--primary); }
+
+.guide-toc a:hover::before { color: var(--primary); }
+
+.guide-content {
+  grid-area: content;
+  min-width: 0;
+  padding: 34px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  counter-reset: guide-section;
+}
+
+.guide-content section {
+  scroll-margin-top: 21px;
+  padding-bottom: 21px;
+  margin-bottom: 34px;
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-content section:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.guide-content h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 13px;
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+  counter-increment: guide-section;
+}
+
+.guide-content h2::before {
+  content: counter(guide-section, decimal-leading-zero);
+  flex-shrink: 0;
+  padding: 1px 7px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 6px;
+}
+
+.guide-content h3 {
+  margin: 21px 0 8px;
+  font-size: 0.9375rem;
+}
+
+.guide-content p,
+.guide-content li {
+  font-size: 0.9063rem;
+  line-height: 1.8;
+  color: var(--text-muted);
+}
+
+.guide-content p { margin: 0 0 13px; }
+.guide-content ul,
+.guide-content ol { margin: 0 0 13px; padding-left: 21px; }
+.guide-content li { margin-bottom: 5px; }
+.guide-content a { color: var(--primary); }
+
+.guide-content code {
+  font-family: var(--font-mono);
+  font-size: 0.8125em;
+  background: #f1f5f9;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.guide-note {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+}
+
+.guide-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-bottom: 13px;
+}
+
+.guide-feature {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+
+.guide-feature:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.guide-feature strong { font-size: 0.875rem; }
+.guide-feature span { font-size: 0.8125rem; color: var(--text-muted); }
+
+.guide-steps {
+  list-style: none;
+  padding-left: 0;
+  counter-reset: guide-step;
+}
+
+.guide-steps li {
+  counter-increment: guide-step;
+  position: relative;
+  padding-left: 34px;
+  margin-bottom: 13px;
+}
+
+.guide-steps li::before {
+  content: counter(guide-step);
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 步骤之间的连接线，让长步骤仍能看出顺序 */
+.guide-steps li::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 29px;
+  bottom: -9px;
+  width: 1px;
+  background: var(--border);
+}
+
+.guide-steps li:last-child::after { display: none; }
+
+.guide-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.guide-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.guide-table th,
+.guide-table td {
+  padding: 8px 13px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-table thead th {
+  background: #f8fafc;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.guide-table tbody th {
+  background: #fcfdff;
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.guide-table tbody tr:last-child th,
+.guide-table tbody tr:last-child td { border-bottom: none; }
+
+.guide-table tbody tr { transition: background 0.15s; }
+.guide-table tbody tr:hover th,
+.guide-table tbody tr:hover td { background: var(--primary-soft); }
+
+.guide-links { list-style: none; padding-left: 0; }
+.guide-links li { margin-bottom: 5px; }
+
+@media (max-width: 760px) {
+  .guide { padding: 13px 0 34px; }
+  .guide-hero { padding: 21px 13px 13px; }
+  .guide-layout {
+    grid-template-columns: 1fr;
+    grid-template-areas: "toc" "content";
+    gap: 21px;
+  }
+  .guide-toc { position: static; }
+  .guide-toc nav { border-left: none; padding-left: 0; }
+  .guide-toc ol { flex-direction: row; flex-wrap: wrap; gap: 5px; }
+  .guide-toc a {
+    padding: 2px 8px;
+    font-size: 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+  .guide-toc a::before { content: none; }
+  .guide-content { padding: 21px; }
+  /* 手机端表格改为横向滚动，避免三列被挤成一条条窄缝 */
+  .guide-table { min-width: 560px; }
+}

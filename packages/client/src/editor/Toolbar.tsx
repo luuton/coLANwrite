@@ -216,6 +216,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
 
   return (
     <div className="toolbar" role="toolbar" aria-label="编辑工具栏">
+      <div className="toolbar-track">
       {buttons.map((b) => {
         if (b.label === '文字颜色') {
           return (
@@ -400,6 +401,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
           </select>
         </div>
       )}
+      </div>
     </div>
   )
 }

@@ -1,0 +1,237 @@
+/* ========== 后端管理面板 ========== */
+.admin-panel { padding: 21px 0; display: flex; flex-direction: column; gap: 13px; }
+
+.admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  flex-wrap: wrap;
+}
+.admin-header h1 { font-size: 1.25rem; margin: 0; color: var(--text); }
+.admin-actions { display: flex; align-items: center; gap: 13px; }
+.admin-auto { font-size: 0.8125rem; color: var(--text-muted); display: flex; align-items: center; gap: 5px; cursor: pointer; }
+
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 13px;
+  margin: 0;
+}
+.admin-stats > div {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px;
+}
+.admin-stats dt { font-size: 0.75rem; color: var(--text-faint); }
+.admin-stats dd {
+  font-family: var(--font-mono);
+  font-size: 1.375rem;
+  font-weight: 600;
+  margin: 5px 0 0;
+}
+.admin-stats dd.is-ok { color: var(--success); }
+.admin-stats dd.is-muted { color: var(--text-faint); }
+
+.admin-table-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+}
+
+.admin-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+.admin-table th {
+  text-align: left;
+  padding: 8px 13px;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.admin-table td {
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.admin-table tbody tr:last-child td { border-bottom: none; }
+.admin-table tbody tr:hover { background: var(--bg); }
+.admin-table tr.is-closed td { color: var(--text-faint); }
+.mono { font-family: var(--font-mono); }
+.admin-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.admin-empty { text-align: center; color: var(--text-faint); padding: 21px; }
+
+.chip {
+  display: inline-block;
+  font-size: 0.75rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+}
+.chip-active { background: #dcfce7; color: #15803d; }
+.chip-closed { background: #f1f5f9; color: var(--text-faint); }
+
+.admin-app-section { display: flex; flex-direction: column; gap: 8px; }
+.admin-app-section h2 { font-size: 1rem; margin: 6px 0 0; color: var(--text); }
+
+.admin-note { font-size: 0.75rem; color: var(--text-faint); margin: 0; }
+
+/* ========== 管理面板操作列 ========== */
+.admin-ops { display: flex; gap: 5px; }
+.admin-op {
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+}
+.admin-op:hover:not(:disabled) { background: var(--bg); }
+.admin-op-danger { color: var(--danger); }
+.admin-op-danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+
+/* 管理面板：可点击的标题 */
+.admin-title-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.admin-title-btn:hover:not(:disabled) { color: var(--primary); text-decoration: underline; }
+.admin-title-btn:disabled { cursor: default; color: var(--text-faint); }
+
+.room-rename {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+.room-rename:hover { background: var(--bg); color: var(--text); }
+
+/* 鉴权失败：与离线区分，用醒目颜色 */
+.phase-auth-failed .status-dot { background: var(--danger); }
+.phase-auth-failed .status-text strong { color: var(--danger); }
+
+/* 名字为空时的高亮提示 */
+.name-input[aria-invalid="true"] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+/* ========== 应用内对话框 ========== */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  /* 遮罩只合成一层颜色，避免整屏模糊和渐变动画叠加。 */
+  background: var(--scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(13px, env(safe-area-inset-top)) max(13px, env(safe-area-inset-right)) max(13px, env(safe-area-inset-bottom)) max(13px, env(safe-area-inset-left));
+  z-index: 2000;
+}
+
+.dialog {
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--surface);
+  box-shadow: 0 14px 40px rgba(34, 30, 90, .18), 0 3px 10px rgba(44, 50, 80, .06);
+  border: 1px solid #fff;
+  border-radius: var(--radius-lg);
+  padding: clamp(18px, 3vw, 26px);
+  width: min(400px, 100%);
+  animation: dialog-rise 100ms ease-out;
+}
+
+@keyframes dialog-rise {
+  from { transform: translateY(4px); opacity: .85; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.dialog-title {
+  font-size: 1.18rem;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.dialog-desc {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin: 0 0 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.dialog-input {
+  width: 100%;
+  font-size: 0.875rem;
+  padding: 8px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 13px;
+  background: var(--surface);
+  color: var(--text);
+}
+.dialog-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.dialog-cancel { padding: 8px 13px; }
+.dialog-confirm { padding: 8px 13px; }
+
+.btn-danger {
+  background: var(--danger);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+  transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
+}
+.btn-danger:hover:not(:disabled) { background: var(--danger-strong); }
+
+.observe-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  color: var(--text);
+  margin-top: 8px;
+  cursor: pointer;
+}
+.observe-toggle input { accent-color: var(--primary); width: 16px; height: 16px; }
+.readonly-chip {
+  margin-left: 6px;
+  font-size: 0.75rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: var(--primary);
+  border: 1px solid #c7d2fe;
+  white-space: nowrap;
+}
+
+/* ========== 小屏适配 ========== */
+@media (max-width: 480px) {
+  .app-shell { padding: 0 8px; }
+  .lobby { padding: 34px 0; }
+  .editor-scroll { padding: 13px 13px; }
+  .header-repo { padding: 3px 8px; }
+}

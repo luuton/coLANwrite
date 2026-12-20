@@ -1,0 +1,251 @@
+/* ========== 基础 ========== */
+:root {
+  --bg: #f6f7fc;
+  --surface: #fff;
+  /* 浅色面板用静态透色，滚动和开窗时无需重复采样背后的页面。 */
+  --glass: rgba(255, 255, 255, .9);
+  --scrim: rgba(27, 29, 61, .36);
+  --border: #e5e6f0;
+  --border-strong: #d3d5e4;
+  --text: #20233d;
+  --text-muted: #62677f;
+  --text-faint: #6b7084;
+  --primary: #6256e9;
+  --primary-hover: #5144d8;
+  --primary-soft: #eeecff;
+  --primary-ink: #4b40c8;
+  --primary-border: #d3ceff;
+  --ring: rgba(98, 86, 233, .19);
+  --success: #077a5a;
+  --success-soft: #f0fdf4;
+  --success-strong: #166534;
+  --success-border: #bbf7d0;
+  --warning: #9a5606;
+  --warning-soft: #fffbeb;
+  --warning-border: #fde68a;
+  --danger: #cd3957;
+  --danger-strong: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --info: #1d4ed8;
+  --info-soft: #eef6ff;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --radius-lg: 20px;
+  --shadow-sm: 0 2px 5px rgba(36, 40, 82, .035), 0 1px 1px rgba(36, 40, 82, .025);
+  --shadow: 0 5px 20px rgba(44, 44, 105, .05), 0 1px 3px rgba(44, 44, 105, .04);
+  --shadow-md: 0 14px 44px rgba(42, 37, 97, .1), 0 3px 10px rgba(42, 37, 97, .05);
+  --font: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+  accent-color: var(--primary);
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  font-family: var(--font);
+  background:
+    radial-gradient(ellipse 80vw 48vh at 10% -12%, #e8e8ff, transparent 88%),
+    radial-gradient(ellipse 64vw 52vh at 108% 6%, #f2ebff, transparent 80%),
+    var(--bg);
+  color: var(--text);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection { background: #d8d5ff; color: var(--text); }
+
+* { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-faint); background-clip: content-box; }
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+button, input, select, textarea { font-family: inherit; }
+button { font-size: 0.875rem; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* ========== 布局 ========== */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 0 13px;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 13px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.app-header-left { display: flex; align-items: center; gap: 13px; flex-wrap: wrap; }
+.app-header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.app-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0;
+  letter-spacing: -0.02em;
+  color: var(--primary-ink);
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
+.app-title:hover { opacity: 0.86; }
+
+.app-title span {
+  background: linear-gradient(120deg, var(--primary-ink) 0%, var(--primary) 72%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-mark { display: block; flex-shrink: 0; }
+
+.header-repo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-decoration: none;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.header-repo:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+
+.app-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 13px;
+  flex: 1;
+  min-height: 0;
+  padding: 13px 0;
+}
+
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+@media (max-width: 860px) {
+  .app-main { grid-template-columns: 1fr; }
+  .app-sidebar { flex-direction: row; overflow-x: auto; }
+  .app-sidebar > * { min-width: 240px; }
+}
+
+/* ========== 通用面板 ========== */
+.presence-panel,
+.traffic-panel,
+.export-panel,
+.backup-panel,
+.help-panel,
+.lobby-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px;
+  box-shadow: var(--shadow-sm);
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.panel-header h2 {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  margin: 0;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* ========== 按钮 ========== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-ghost {
+  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+  border: 1px solid transparent;
+  transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(98, 86, 233, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  box-shadow: 0 4px 14px rgba(98, 86, 233, 0.3);
+}
+.btn-primary:active:not(:disabled),
+.btn-secondary:active:not(:disabled) { transform: translateY(1px); }
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.btn-secondary:hover:not(:disabled) { background: var(--bg); border-color: var(--text-faint); }
+
+.btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border-color: transparent;
+  padding: 5px 8px;
+}
+.btn-ghost:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+
+.btn-block { width: 100%; }

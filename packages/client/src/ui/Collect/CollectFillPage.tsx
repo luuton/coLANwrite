@@ -96,6 +96,10 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors)
       setError('请检查标红的字段后再提交')
+      const firstInvalid = form.columns.find((column) => nextErrors[column.id])
+      if (firstInvalid) {
+        window.setTimeout(() => document.getElementById(`fill-${firstInvalid.id}`)?.focus(), 0)
+      }
       return
     }
     setBusy(true)
@@ -214,7 +218,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
                     </label>
                     {renderField(column)}
                     {errorText && (
-                      <p className="field-error collect-fill-field-error" id={`fill-error-${column.id}`}>
+                      <p className="field-error collect-fill-field-error" id={`fill-error-${column.id}`} role="alert">
                         {errorText}
                       </p>
                     )}

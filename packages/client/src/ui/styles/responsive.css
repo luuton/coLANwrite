@@ -1,0 +1,73 @@
+/* ========== 管理筛选 / 选课倒计时 / 移动端细节 ========== */
+.admin-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.admin-search label {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.admin-search .room-input {
+  flex: 1 1 220px;
+  width: auto;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.enroll-owned-search {
+  margin-bottom: 6px;
+}
+
+.enroll-countdown {
+  margin-top: 4px !important;
+  color: var(--warning);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@supports (padding: max(0px)) {
+  .app-shell {
+    padding-left: max(13px, env(safe-area-inset-left));
+    padding-right: max(13px, env(safe-area-inset-right));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (max-width: 640px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range']),
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+
+  .enroll-identify-fields {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .enroll-identify-fields label { margin-top: 4px; }
+  .enroll-identify-fields button {
+    width: 100%;
+    min-height: 44px;
+    margin-top: 4px;
+  }
+  .enroll-courses { gap: 10px; }
+  .enroll-card {
+    padding: 12px 13px;
+    gap: 8px;
+  }
+  .enroll-card-head { gap: 6px; }
+  .enroll-metrics { gap: 6px 12px; font-size: 0.75rem; }
+  .enroll-card-actions { gap: 6px; }
+  .enroll-card-actions .btn-primary,
+  .enroll-card-actions .btn-secondary {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+  }
+  .enroll-phase-banner { flex-wrap: wrap; }
+}

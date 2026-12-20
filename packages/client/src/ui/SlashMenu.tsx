@@ -34,6 +34,16 @@ function estimatedMenuHeight(items: SlashItem[]): number {
   return items.length === 0 ? EMPTY_HEIGHT : items.length * ITEM_HEIGHT + MENU_PADDING
 }
 
+/** editor 重建期间旧实例可能已关闭视图，取不到 DOM 时跳过本次绑定。 */
+function editorDom(editor: Editor): HTMLElement | null {
+  if (editor.isDestroyed) return null
+  try {
+    return editor.view.dom
+  } catch {
+    return null
+  }
+}
+
 /** 用编辑器视图坐标定位光标；位置失效时回退到编辑器容器。 */
 function anchorAt(editor: Editor, pos: number): { left: number; top: number; bottom: number } {
   try {
@@ -116,7 +126,7 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
 
   // 每次事务 / 选区变化后重算触发与过滤结果
   useEffect(() => {
-    if (!editor || !editable) {
+    if (!editor || !editable || editor.isDestroyed) {
       dismissedRef.current = null
       queryRef.current = null
       setMenu(null)
@@ -162,8 +172,9 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
         }
       })
     }
+    const dom = editorDom(editor)
+    if (!dom) return
     editor.on('transaction', sync)
-    const dom = editor.view.dom
     // IME 组合输入期间不触发；组合结束后再同步一次
     const onCompositionEnd = (): void => {
       window.setTimeout(sync, 0)
@@ -180,8 +191,10 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
     if (!editor || !menu) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing || event.keyCode === 229) return
+      const dom = editorDom(editor)
+      if (!dom) return
       const target = event.target
-      const inEditor = target instanceof Node && editor.view.dom.contains(target)
+      const inEditor = target instanceof Node && dom.contains(target)
       const inMenu = target instanceof Node && !!menuElRef.current?.contains(target)
       if (!inEditor && !inMenu) return
       if (event.key === 'Escape') {
@@ -216,7 +229,8 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
   // 外部点击 / 滚动 / 窗口缩放 / 失焦时关闭
   useEffect(() => {
     if (!editor || !menu) return
-    const dom = editor.view.dom
+    const dom = editorDom(editor)
+    if (!dom) return
     const onPointerDown = (event: MouseEvent): void => {
       if (event.target instanceof Node && menuElRef.current?.contains(event.target)) return
       dismiss(false)
@@ -254,7 +268,8 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
   // 把 listbox 与当前选中项关联到编辑器，方便辅助技术读出菜单状态
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
-    const dom = editor.view.dom
+    const dom = editorDom(editor)
+    if (!dom) return
     if (!menu) {
       dom.removeAttribute('aria-controls')
       dom.removeAttribute('aria-activedescendant')

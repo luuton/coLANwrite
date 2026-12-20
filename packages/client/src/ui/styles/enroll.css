@@ -1,0 +1,153 @@
+/* ========== F15 名额选课 ========== */
+.enroll-page {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 0 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.enroll-main { display: flex; flex-direction: column; gap: 14px; }
+.enroll-intro {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.enroll-intro-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.enroll-intro-head h1 { margin: 0 0 5px; font-size: 1.35rem; letter-spacing: -0.02em; }
+.enroll-intro-head p { margin: 0; max-width: 68ch; font-size: 0.8125rem; color: var(--text-muted); }
+.enroll-identity { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.enroll-identity label { font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.enroll-identity .room-input { width: 210px; max-width: 100%; }
+.enroll-live { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--text-muted); }
+.enroll-live.is-open { color: var(--success); }
+.enroll-live.is-connecting,
+.enroll-live.is-reconnecting { color: var(--warning); }
+.enroll-live.is-open .status-dot { background: var(--success); }
+.enroll-live.is-connecting .status-dot,
+.enroll-live.is-reconnecting .status-dot { background: var(--warning); }
+.enroll-hint { margin: 0; font-size: 0.75rem; color: var(--text-muted); }
+.enroll-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.enroll-notice.is-ok { border-left-color: var(--success); background: var(--success-soft); color: var(--success-strong); }
+.enroll-notice.is-error { border-left-color: var(--danger); background: var(--danger-soft); color: var(--danger-strong); }
+.enroll-notice.is-info { border-left-color: var(--primary); background: var(--primary-soft); color: var(--primary-ink); }
+.enroll-seat-alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.enroll-seat-alert-body { min-width: 0; }
+.enroll-seat-alert-body strong { font-size: 0.8125rem; }
+.enroll-seat-alert-body ul { margin: 4px 0 0; padding-left: 1.25rem; display: grid; gap: 2px; }
+.enroll-seat-alert-dismiss { flex-shrink: 0; padding: 4px 10px; font-size: 0.75rem; }
+.enroll-empty {
+  margin: 0;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.enroll-courses {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.enroll-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.enroll-card.is-pending { border-color: var(--primary); box-shadow: 0 0 0 3px var(--ring); }
+.enroll-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.enroll-card-head h2 { margin: 0 0 2px; font-size: 1.05rem; letter-spacing: -0.01em; }
+.enroll-course-id { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); }
+.enroll-metrics { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; font-size: 0.8125rem; color: var(--text-muted); }
+.enroll-metric strong { color: var(--text); font-size: 1rem; }
+.enroll-metric-sep { margin: 0 2px; color: var(--text-faint); }
+.enroll-metric.is-remaining { color: var(--success); }
+.enroll-metric.is-remaining strong { color: var(--success); }
+.enroll-metric.is-remaining.is-zero,
+.enroll-metric.is-remaining.is-zero strong { color: var(--danger); }
+.enroll-progress { height: 7px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.enroll-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), var(--primary-ink));
+  transition: width 0.25s ease;
+}
+.enroll-roster { min-width: 0; }
+.enroll-roster h3 {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.enroll-roster-empty { margin: 0; font-size: 0.8125rem; color: var(--text-faint); }
+.enroll-roster-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 5px; }
+.enroll-roster-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+.enroll-roster-list li.is-self { border-color: var(--primary); background: var(--primary-soft); }
+.enroll-seat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.enroll-student { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.enroll-me { color: var(--primary); font-weight: 600; font-size: 0.75rem; }
+.enroll-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.enroll-card-actions .btn-primary,
+.enroll-card-actions .btn-secondary { min-width: 88px; padding: 7px 14px; }
+.enroll-pending { flex: 1 1 150px; font-size: 0.75rem; color: var(--warning); line-height: 1.4; }

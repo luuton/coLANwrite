@@ -856,6 +856,7 @@ export function SheetWorkspace({
     <main className="app-main">
     <section className="sheet-workspace" aria-label="电子表格">
       <div className="sheet-toolbar" role="toolbar" aria-label="电子表格工具栏">
+        <div className="sheet-toolbar-track">
         <div className="sheet-tool-group">
           <button
             type="button"
@@ -931,6 +932,7 @@ export function SheetWorkspace({
           >
             <WorkspaceIcon name="trash" size={16} /> 删除工作表
           </button>
+        </div>
         </div>
 
         <span className="sheet-selection" role="status" aria-live="polite">
