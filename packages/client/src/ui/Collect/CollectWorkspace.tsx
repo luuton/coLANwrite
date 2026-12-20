@@ -817,7 +817,7 @@ export function CollectWorkspace({
         </form>
       )}
 
-      <section className="collect-summary" aria-live="polite">
+      <section className="collect-summary">
         <div className="collect-summary-head">
           <strong>填写汇总</strong>
           {summary && (

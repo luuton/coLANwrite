@@ -177,6 +177,7 @@ export function FindBar({ editor, editable, onClose }: FindBarProps) {
 
   return (
     <div
+      id="find-bar"
       className="find-bar"
       role="search"
       aria-label="查找替换"

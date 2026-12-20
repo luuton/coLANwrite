@@ -368,7 +368,7 @@ body > .slash-menu {
 .workspace-shell .sheet-table thead th.sheet-colhead.is-selected,
 .workspace-shell .sheet-rowhead.is-selected { color: var(--primary-ink); background: #e4e1ff; }
 .workspace-shell .sheet-cell.is-selected:not(.is-editing) { background: #f2f1ff; }
-.workspace-shell .sheet-hint { padding: 10px 15px; color: var(--text-muted); font-size: .74rem; }
+.workspace-shell .sheet-hint { padding: 10px 15px; color: var(--text-muted); font-size: .75rem; }
 .workspace-shell :is(.sheet-note, .sheet-error, .sheet-banner) { margin: 6px 12px; }
 
 @media (max-width: 1140px) {
@@ -454,4 +454,26 @@ body > .slash-menu {
   .workspace-shell .sheet-tool-group .sheet-btn svg { display: none; }
   .workspace-shell .room-code { padding-inline: 5px; letter-spacing: .05em; }
   .workspace-shell .highlight-tools .highlight-palette { left: -30px; }
+}
+
+@media (pointer: coarse) {
+  .workspace-shell .tool-btn,
+  .workspace-shell .sheet-tool-group .sheet-btn,
+  .workspace-shell .room-bar button,
+  .workspace-shell .mode-btn,
+  .workspace-toggle,
+  .workspace-shell .editor-find-open,
+  .workspace-shell .outline-jump,
+  .workspace-shell .outline-anchor,
+  .workspace-shell .export-btn,
+  .workspace-shell .export-import,
+  .workspace-shell .peer-follow-btn,
+  .workspace-shell .sheet-tab {
+    min-height: 44px;
+  }
+  .workspace-shell .tool-btn,
+  .workspace-shell .sheet-tool-group .sheet-btn,
+  .workspace-shell .sheet-tab {
+    min-width: 44px;
+  }
 }

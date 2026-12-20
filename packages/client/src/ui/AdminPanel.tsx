@@ -349,11 +349,11 @@ export function AdminPanel() {
       )}
 
       <div className="admin-table-wrap">
-        <table className="admin-table">
+        <table className="admin-table" aria-label="房间列表">
           <thead>
             <tr>
-              <th>短码</th><th>标题</th><th>状态</th><th>在线</th>
-              <th>占用</th><th>口令</th><th>创建</th><th>更新</th><th>操作</th>
+              <th scope="col">短码</th><th scope="col">标题</th><th scope="col">状态</th><th scope="col">在线</th>
+              <th scope="col">占用</th><th scope="col">口令</th><th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -416,11 +416,11 @@ export function AdminPanel() {
       <section className="admin-app-section" aria-label="收集表管理">
         <h2><Icon name="collect" />收集表</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="收集表列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>字段</th><th>占用</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">字段</th><th scope="col">占用</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -454,11 +454,11 @@ export function AdminPanel() {
       <section className="admin-app-section" aria-label="选课系统管理">
         <h2><Icon name="enroll" />选课系统</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="选课系统列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>课程</th><th>已选人数</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">课程</th><th scope="col">已选人数</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>

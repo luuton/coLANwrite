@@ -431,7 +431,7 @@
   .join-go { min-width: 82px; }
   .quick-action { padding: 16px 12px; }
   .quick-action strong { font-size: .91rem; }
-  .quick-action small { font-size: .72rem; }
+  .quick-action small { font-size: .75rem; }
   .quick-grid { gap: 10px; }
 }
 @media (max-width: 900px) {
@@ -476,7 +476,7 @@
   .desk-rooms .room-item { display: grid; grid-template-columns: 32px 1fr; gap: 4px 10px; padding: 8px 3px; }
   .desk-rooms .room-item .app-glyph { grid-row: span 2; }
   .desk-rooms .room-item-title { min-width: 0; }
-  .desk-rooms .room-item-code { justify-self: start; margin: 0; padding: 1px 5px; font-size: .73rem; }
+  .desk-rooms .room-item-code { justify-self: start; margin: 0; padding: 1px 5px; font-size: .75rem; }
   .desk-rooms .room-item-users { grid-column: 2; justify-content: start; min-width: 0; white-space: normal; }
 }
 @media (max-width: 600px) {
@@ -531,7 +531,7 @@
   .template-picker .template-grid { gap: 7px; }
   .template-picker .template-card { padding: 10px; }
   .template-picker .template-name { gap: 5px; font-size: .82rem; }
-  .template-picker .template-summary { font-size: .72rem; }
+  .template-picker .template-summary { font-size: .75rem; }
   .template-picker .template-tool-grid .template-summary { display: none; }
   .template-picker .template-tool-card { align-items: center; justify-content: center; padding: 8px 2px; }
   .template-picker .template-tool-card .template-name { flex-direction: column; text-align: center; }
@@ -539,7 +539,7 @@
   .create-secret input { flex-basis: 100%; }
 }
 @media (max-width: 390px) {
-  .desk-tools .mode-btn { padding: 4px 6px; font-size: .73rem; }
+  .desk-tools .mode-btn { padding: 4px 6px; font-size: .75rem; }
   .desk-profile .name-input { max-width: 19vw; }
   .rooms-query svg { display: none; }
 }
@@ -551,7 +551,26 @@
   .desk-rooms .room-item { grid-template-columns: 1fr; }
   .desk-rooms .room-item-users { grid-column: 1; }
   .desk-rooms .room-item .app-glyph { display: none; }
-  .room-kind { position: static; clip-path: none; font-size: .72rem; color: var(--text-muted); margin-right: 5px; }
+  .room-kind { position: static; clip-path: none; font-size: .75rem; color: var(--text-muted); margin-right: 5px; }
   .quick-action { padding: 14px 8px; }
   .join-banner { padding-inline: 14px; }
+}
+
+@media (pointer: coarse) {
+  .desk-menu,
+  .drawer-heading button,
+  .rooms-refresh,
+  .desk-rooms .room-rename,
+  .desk-rooms .room-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .desk-create-mobile .desk-create,
+  .join-go,
+  .desk-nav a,
+  .desk-nav button,
+  .desk-support a,
+  .mode-btn {
+    min-height: 44px;
+  }
 }

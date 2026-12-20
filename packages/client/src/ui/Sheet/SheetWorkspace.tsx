@@ -1037,8 +1037,8 @@ export function SheetWorkspace({
           id="sheet-grid-panel"
           className="sheet-grid-scroll"
           tabIndex={0}
-          role="region"
-          aria-label={`工作表 ${active.name} 网格`}
+          role="tabpanel"
+          aria-labelledby={`sheet-tab-${activeId}`}
           onScroll={handleScroll}
           onKeyDown={handleGridKeyDown}
           onPaste={handlePaste}
@@ -1047,17 +1047,18 @@ export function SheetWorkspace({
             className="sheet-table"
             role="grid"
             aria-label={`工作表 ${active.name}`}
-            aria-rowcount={rowCount}
-            aria-colcount={colCount}
+            aria-rowcount={rowCount + 1}
+            aria-colcount={colCount + 1}
             style={{ width: tableWidth }}
           >
             <thead>
-              <tr>
-                <th scope="col" className="sheet-corner" aria-label="行号">#</th>
+              <tr aria-rowindex={1}>
+                <th scope="col" className="sheet-corner" aria-label="行号" aria-colindex={1}>#</th>
                 {colNames.map((name, col) => (
                   <th
                     key={col}
                     scope="col"
+                    aria-colindex={col + 2}
                     className={`sheet-colhead${col === selCol ? ' is-selected' : ''}`}
                   >
                     {name}
@@ -1091,6 +1092,7 @@ export function SheetWorkspace({
                     <td
                       key={col}
                       role="gridcell"
+                      aria-colindex={col + 2}
                       aria-selected={isSelected}
                       data-cell={`${rowIndex}:${col}`}
                       data-formula={formula ? 'true' : undefined}
@@ -1128,9 +1130,10 @@ export function SheetWorkspace({
                   )
                 }
                 return (
-                  <tr key={rowIndex} className="sheet-row">
+                  <tr key={rowIndex} className="sheet-row" aria-rowindex={rowIndex + 2}>
                     <th
                       scope="row"
+                      aria-colindex={1}
                       className={`sheet-rowhead${rowIndex === selRow ? ' is-selected' : ''}`}
                     >
                       {rowIndex + 1}

@@ -174,7 +174,7 @@
 .guide-table tbody th { background: #fbfbff; }
 .guide-table td { color: var(--text-muted); }
 .guide-content .guide-steps li { margin-bottom: 16px; }
-.guide-steps li::before { top: 3px; font-size: .715rem; }
+.guide-steps li::before { top: 3px; font-size: .75rem; }
 .guide-content details { border-bottom: 1px solid var(--border); }
 .guide-content details:last-child { border: none; }
 .guide-content summary, .status-report summary {
@@ -271,7 +271,7 @@
 }
 .probe-row dd { margin: 0; }
 .probe-label, .probe-detail, .status-tips li { font-size: .86rem; }
-.probe-badge { font-size: .72rem; font-weight: 550; padding-block: 2px; border-radius: 6px; }
+.probe-badge { font-size: .75rem; font-weight: 550; padding-block: 2px; border-radius: 6px; }
 .probe-badge.is-info { color: var(--primary-ink); background: var(--primary-soft); }
 .probe-badge.is-ok { color: #0b785a; background: #e6f7f2; }
 .probe-badge.is-warn { color: #92551b; background: #fff2dc; }

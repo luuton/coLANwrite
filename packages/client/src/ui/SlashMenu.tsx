@@ -1,5 +1,5 @@
 import { ToolGlyph } from './WorkspaceIcon.tsx'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/react'
 import {
@@ -81,6 +81,13 @@ function runSlashItem(editor: Editor, item: SlashItem, range: SlashRange): boole
  */
 export function SlashMenu({ editor, editable }: SlashMenuProps) {
   const [menu, setMenu] = useState<OpenSlashMenu | null>(null)
+  const baseId = useId()
+  const listboxId = `${baseId}-listbox`
+  const optionId = useCallback((item: SlashItem): string => `${baseId}-option-${item.id}`, [baseId])
+  const activeItem = menu && menu.items.length > 0
+    ? menu.items[clampSlashSelection(menu.activeIndex, menu.items.length)]
+    : undefined
+  const activeOptionId = activeItem ? optionId(activeItem) : undefined
   const menuElRef = useRef<HTMLDivElement | null>(null)
   const dismissedRef = useRef<{ from: number; query: string } | null>(null)
   const queryRef = useRef<string | null>(null)
@@ -244,6 +251,25 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
       ?.scrollIntoView({ block: 'nearest' })
   }, [menu])
 
+  // 把 listbox 与当前选中项关联到编辑器，方便辅助技术读出菜单状态
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return
+    const dom = editor.view.dom
+    if (!menu) {
+      dom.removeAttribute('aria-controls')
+      dom.removeAttribute('aria-activedescendant')
+      return
+    }
+    dom.setAttribute('aria-controls', listboxId)
+    if (activeOptionId) dom.setAttribute('aria-activedescendant', activeOptionId)
+    else dom.removeAttribute('aria-activedescendant')
+    return () => {
+      if (editor.isDestroyed) return
+      dom.removeAttribute('aria-controls')
+      dom.removeAttribute('aria-activedescendant')
+    }
+  }, [editor, menu, listboxId, activeOptionId])
+
   if (!menu || !editor || !editable) return null
 
   const activeIndex = clampSlashSelection(menu.activeIndex, menu.items.length)
@@ -254,9 +280,11 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
   return createPortal(
     <div
       ref={menuElRef}
+      id={listboxId}
       className="slash-menu"
       role="listbox"
       aria-label="插入命令"
+      aria-activedescendant={activeOptionId}
       style={{ left: menu.left, top: menu.top }}
       // 保持编辑器焦点与选区，菜单项点击后仍会在原光标处执行命令
       onMouseDown={(event) => event.preventDefault()}
@@ -266,6 +294,7 @@ export function SlashMenu({ editor, editable }: SlashMenuProps) {
       ) : menu.items.map((item, index) => (
         <button
           key={item.id}
+          id={optionId(item)}
           type="button"
           role="option"
           aria-selected={index === activeIndex}
