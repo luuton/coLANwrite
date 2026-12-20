@@ -39,7 +39,8 @@ function openBackendForTrust(origin: string): void {
 export function BackendPanel({ backend, compact }: BackendPanelProps) {
   const dialog = useDialog()
   const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:'
-  const capabilities = useBackendCapabilities(backend?.origin ?? null)
+  // 工作台的侧栏和移动导航共享大厅状态，不重复查询服务能力。
+  const capabilities = useBackendCapabilities(compact ? null : backend?.origin ?? null)
 
   const reloadWithServer = (origin: string | null): void => {
     const url = new URL(location.href)

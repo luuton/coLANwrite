@@ -66,6 +66,54 @@ async function createDocumentRoom(page: Page, url: string, name: string, templat
   return page.locator('.room-code').innerText()
 }
 
+async function checkWorkbench(page: Page, room: string): Promise<void> {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const query = page.getByLabel('搜索房间')
+  const type = page.getByLabel('筛选房间类型')
+  const rows = page.locator('.room-list .room-item')
+  await rows.filter({ hasText: room }).waitFor()
+  await query.fill(room.toLowerCase())
+  assert.equal(await rows.count(), 1)
+  await type.selectOption('sheet')
+  await page.getByText('没有匹配的房间').waitFor()
+  await type.selectOption('doc')
+  await query.fill('回归甲')
+  assert.ok(await rows.count() > 0)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('打开导航').click()
+  await button('我创建的').click()
+  await page.getByText('还没有创建房间').waitFor()
+  assert.equal(await query.inputValue(), '')
+  assert.equal(await type.inputValue(), 'all')
+  await button('打开导航').click()
+  await button('工作台').click()
+  await rows.filter({ hasText: room }).waitFor()
+  await button('打开导航').click()
+  await button('服务设置').click()
+  await page.getByRole('dialog', { name: '服务地址' }).waitFor()
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: /^电子表格/ }).click()
+  const dialog = page.getByRole('dialog', { name: '新建房间或应用' })
+  assert.notEqual(await page.locator('.dialog-backdrop').evaluate(el => getComputedStyle(el).backdropFilter), 'none',
+    '生产构建应保留弹窗背景模糊样式')
+  const selected = dialog.getByRole('radio', { checked: true })
+  assert.match(await selected.innerText(), /电子表格/)
+  const secret = dialog.getByLabel('新房间口令')
+  await secret.fill('1234567')
+  await button('创建电子表格').click()
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await secret.inputValue(), '1234567')
+  assert.equal(await secret.evaluate(input => input === document.activeElement), true)
+  assert.match(await selected.innerText(), /电子表格/)
+  await secret.fill('')
+  await button('取消').click()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机工作台不应横向溢出')
+  await page.setViewportSize({ width: 1366, height: 900 })
+  log('工作台搜索、类型筛选、移动导航、应用快捷入口及口令校验通过')
+}
+
 async function main(url: string): Promise<void> {
   const page = await newPage('回归甲')
 
@@ -164,6 +212,7 @@ async function main(url: string): Promise<void> {
   const peer = await newPage('回归乙')
   await lobby(peer, url, '回归乙')
   const roomCode = await page.locator('.room-code').innerText()
+  await checkWorkbench(peer, roomCode)
   await peer.getByLabel('房间短码').fill(roomCode)
   await peer.getByRole('button', { name: '加入', exact: true }).click()
   await synced(peer)

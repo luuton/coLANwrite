@@ -5,7 +5,7 @@ import {
   rememberRoomProtection, wasRoomProtected,
 } from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
-import { normalizeShortCode, randomShortCode, validatePassword } from '@colanwrite/shared'
+import { normalizeShortCode, randomShortCode } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
@@ -207,10 +207,6 @@ export function Lobby({
   }, [dialog, refresh, refreshOwned])
 
   const createWithTemplate = useCallback(async (template: TemplateId, secretText: string): Promise<void> => {
-    if (secretText) {
-      const invalid = validatePassword(secretText)
-      if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
-    }
     const secret = secretText || undefined
     setCreating(true)
     setError(null)
@@ -239,19 +235,21 @@ export function Lobby({
       setError('名字不能为空，请先填写名字')
       return
     }
-    // dialog.custom 只能回传「是否确认」，选中的模板/应用先记在闭包里
+    // 仅确认后才从弹窗取回已校验的选择和口令。
     const chosen = { id: initial, password: code.trim() ? '' : password }
     const ok = await dialog.custom({
       title: '新建房间或应用',
       render: ({ close }) => (
         <TemplatePicker
-          initial={chosen.id}
+          initial={initial}
           password={chosen.password}
-          onPassword={value => { chosen.password = value }}
           allowServerApps={mode !== 'p2p'}
-          onChange={(choice) => { chosen.id = choice }}
           onCancel={() => close(false)}
-          onConfirm={() => close(true)}
+          onConfirm={(choice, secret) => {
+            chosen.id = choice
+            chosen.password = secret
+            close(true)
+          }}
         />
       ),
     })
@@ -289,12 +287,7 @@ export function Lobby({
       return
     }
     if (chosen.id === 'tool:sheet') {
-      const secretText = chosen.password.trim()
-      if (secretText) {
-        const invalid = validatePassword(secretText)
-        if (invalid) { setError(`新建房间口令无效：${invalid}`); return }
-      }
-      const secret = secretText || undefined
+      const secret = chosen.password || undefined
       setCreating(true)
       setError(null)
       try {
@@ -315,7 +308,7 @@ export function Lobby({
       }
       return
     }
-    if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id, chosen.password.trim())
+    if (isTemplateChoice(chosen.id)) await createWithTemplate(chosen.id, chosen.password)
   }
 
   // 邀请、刷新、短码和列表共用入房检查。只有服务端能最终判定口令是否正确。
@@ -663,7 +656,9 @@ export function Lobby({
                   <li key={r.code} className="room-row">
                     <button type="button" className="room-item" onClick={() => handleJoin(r.code)} disabled={checking || creating}>
                       <AppIcon kind={r.kind ?? 'doc'} size={32}/>
-                      <span className="room-item-title">{r.title}</span>
+                      <span className="room-item-title">
+                        <span className="room-kind">{r.kind === 'sheet' ? '电子表格' : '协作文档'}</span>{r.title}
+                      </span>
                       <span className="room-item-code">{r.code}</span>
                       <span className="room-item-users">
                         {r.hasPassword && <span title="需要口令" aria-label="需要口令"><Icon name="lock" size={14}/></span>}

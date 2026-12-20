@@ -659,15 +659,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 /* ========== 首页 ========== */
 .lobby {
-  /* width: 100% 不能省。
-     .lobby 是 .app-shell（flex column）的子项，margin: 0 auto 会让它在
-     交叉轴上按内容宽度收缩，而不是撑满 max-width。
-     结果：内容多的状态卡宽 560px，内容少的缩到 350px 左右，切换时会跳变。 */
   width: 100%;
-  /* 377 = 斐波那契第 14 项。
-     377/233 = 1.618026（≈ φ），且 610/φ = 377.00（F15 的黄金分割点）。
-     实测此宽度下副标题与说明文字都恰好单行。 */
-  max-width: 377px;
   margin: 0 auto;
   padding: 55px 0;
   display: flex;
@@ -705,28 +697,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   background-clip: text;
   color: transparent;
   letter-spacing: -0.03em;
-}
-
-.lobby-tagline { color: var(--text-muted); font-size: 0.875rem; margin: 8px 0 0; }
-
-.lobby-badges {
-  list-style: none;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 5px;
-  margin: 13px 0 0;
-  padding: 0;
-}
-
-.lobby-badges li {
-  font-size: 0.6875rem;
-  color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.78);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 1px 8px;
-  box-shadow: var(--shadow-sm);
 }
 
 .site-footer {
@@ -783,17 +753,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .lobby-row { display: flex; gap: 8px; }
 .lobby-row .room-input { flex: 1; width: auto; }
-
-.lobby-divider {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 13px 0;
-  color: var(--text-faint);
-  font-size: 0.75rem;
-}
-.lobby-divider::before,
-.lobby-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
 .lobby-hint { font-size: 0.8125rem; color: var(--text-muted); margin: 8px 0 0; }
 .lobby-hint code {
@@ -1094,8 +1053,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   position: fixed;
   inset: 0;
   background: rgba(29, 29, 57, .28);
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1113,7 +1071,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   max-height: 100%;
   overflow-y: auto;
   background: var(--surface);
-  border-radius: var(--radius);
   box-shadow: 0 24px 90px rgba(34, 30, 90, .19), 0 6px 24px rgba(44, 50, 80, .06);
   border: 1px solid #fff;
   border-radius: var(--radius-lg);
@@ -1603,17 +1560,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   line-height: 1.6;
   color: var(--text-faint);
 }
-
-.lobby-guide { margin: 13px 0 0; font-size: 0.75rem; }
-
-.lobby-guide a {
-  color: var(--text-muted);
-  text-decoration: none;
-  border-bottom: 1px dashed var(--border-strong);
-  padding-bottom: 1px;
-}
-
-.lobby-guide a:hover { color: var(--primary); border-color: var(--primary); }
 
 /* 宽屏：目录 + 正文 + 快捷栏三列，正文仍保持可读行宽 */
 @media (min-width: 1240px) {
@@ -2314,12 +2260,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .template-card.is-selected .template-name { color: var(--primary-ink); }
 
 .template-summary { font-size: 0.6875rem; color: var(--text-muted); }
-
-.template-sections {
-  font-size: 0.625rem;
-  color: var(--text-faint);
-  overflow-wrap: anywhere;
-}
 
 /* ========== 代码块语言与语法着色 ========== */
 .code-tools { display: inline-flex; align-items: center; gap: 4px; }

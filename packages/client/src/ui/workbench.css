@@ -120,7 +120,7 @@
   display: flex;
   align-items: center;
 }
-.desk-top { min-height: 100px; justify-content: space-between; gap: 12px; }
+.desk-top { min-height: clamp(78px, 10.5vh, 100px); justify-content: space-between; gap: 12px; }
 .desk-title h1 { font-size: 1.55rem; letter-spacing: -.04em; }
 .desk-tools { gap: 24px; }
 .desk-tools .mode-switch { padding: 4px; background: #e9eaf5; border-radius: 12px; }
@@ -143,7 +143,6 @@
   font-weight: 600;
   max-width: 150px;
   min-width: 70px;
-  width: 90px;
   width: clamp(70px, 12ch, 150px);
   field-sizing: content;
   padding: 4px 1px;
@@ -172,7 +171,7 @@
   isolation: isolate;
   overflow: hidden;
   border-radius: 22px;
-  padding: clamp(26px, 2.7vw, 42px) clamp(24px, 3.1vw, 52px);
+  padding: clamp(24px, min(2.7vw, 3.9vh), 42px) clamp(24px, 3.1vw, 52px);
   box-shadow: inset 0 0 0 1px #a6a2f42e, 0 6px 26px #353c9407;
 }
 .join-banner::before {
@@ -232,7 +231,7 @@
 .join-copy .field-error { color: #ac2542; margin-top: 9px; }
 .desk-warning { margin-top: 12px; font-size: .85rem; color: var(--warning); }
 
-.quick-section, .desk-rooms { margin-top: clamp(26px, 2.48vw, 40px); }
+.quick-section, .desk-rooms { margin-top: clamp(24px, min(2.48vw, 3.6vh), 40px); }
 .quick-section h2, .rooms-heading h2 { font-size: 1.16rem; font-weight: 650; letter-spacing: -.025em; }
 .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
 .quick-action {
@@ -315,7 +314,7 @@
   justify-content: center;
   gap: 5px;
   color: var(--text-muted);
-  min-height: clamp(192px, 25vh, 280px);
+  min-height: clamp(176px, 22vh, 280px);
   font-size: .83rem;
   text-align: center;
 }
@@ -331,6 +330,7 @@
 }
 .desk-rooms .room-item:hover { background: #f6f6ff; transform: none; box-shadow: none; }
 .desk-rooms .room-item-title { font-size: .91rem; font-weight: 550; }
+.room-kind { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 .desk-rooms .room-item-code {
   font-weight: 500;
   font-size: .8rem;
@@ -386,10 +386,11 @@
 .template-picker .template-card:hover:not(:disabled) { border-color: #a198ff; }
 .template-picker .template-name { font-size: .92rem; display: flex; align-items: center; gap: 8px; }
 .template-picker .template-summary { font-size: .77rem; line-height: 1.55; }
-.template-picker .template-sections { display: none; }
 .template-picker .dialog-desc { margin: 3px 0; }
 .create-secret { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: .84rem; }
 .create-secret input { flex: 1; min-width: 0; margin: 0; padding: 10px; }
+.create-secret input[aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
+.template-picker .field-error { margin: 0; font-size: .82rem; }
 .template-picker .dialog-actions { margin-top: 9px; }
 .template-picker .dialog-actions button { min-height: 39px; min-width: 88px; }
 .invite-lobby { max-width: 460px; gap: 26px; padding-top: clamp(42px, 15vh, 152px); }
@@ -402,11 +403,18 @@
   border-color: white;
 }
 .invite-lobby .lobby-card h2 { font-size: 1.12rem; }
-.invite-lobby .lobby-row { margin-top: 16px; flex-wrap: wrap; }
 .invite-lobby .room-input { width: 100%; padding: 11px; margin-top: 10px; }
 
 
 .invite-lobby .dialog-actions { margin-top: 20px; }
+@media (min-width: 901px) and (max-height: 830px) {
+  .desk-top { min-height: 78px; }
+  .quick-section, .desk-rooms { margin-top: 23px; }
+  .join-banner { padding-block: 23px; }
+  .join-controls { margin-block: 18px 12px; }
+  .quick-action { padding-block: 16px; }
+  .desk-empty { min-height: 166px; }
+}
 @media (max-width: 1180px) {
   .lobby.workbench { --rail-width: 204px; --desk-pad: 28px; }
   .desk-rail { padding-inline: 15px; }
@@ -536,6 +544,7 @@
   .desk-rooms .room-item { grid-template-columns: 1fr; }
   .desk-rooms .room-item-users { grid-column: 1; }
   .desk-rooms .room-item .app-glyph { display: none; }
+  .room-kind { position: static; clip-path: none; font-size: .72rem; color: var(--text-muted); margin-right: 5px; }
   .quick-action { padding: 14px 8px; }
   .join-banner { padding-inline: 14px; }
 }
