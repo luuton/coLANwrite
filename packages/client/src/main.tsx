@@ -5,6 +5,7 @@ import { DialogProvider } from './ui/Dialog.tsx'
 import { ErrorBoundary } from './ui/ErrorBoundary.tsx'
 import { initPwa } from './pwa/register.ts'
 import { installGlobalErrorHandlers } from './log.ts'
+import { initTheme } from './ui/theme.ts'
 import './ui/styles/base.css'
 import './ui/styles/editor.css'
 import './ui/styles/lobby.css'
@@ -23,8 +24,10 @@ import './ui/workbench.css'
 import './ui/workspace.css'
 import './ui/management.css'
 import './ui/reference.css'
+import './ui/styles/touch.css'
 
 // 尽早注册，让页面壳在首次访问后即可离线打开
+initTheme()
 initPwa()
 installGlobalErrorHandlers()
 

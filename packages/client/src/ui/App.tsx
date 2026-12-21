@@ -8,6 +8,7 @@ import type { TemplateId } from './templates.ts'
 import { Lobby } from './Lobby.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
+import { ThemeToggle } from './ThemeToggle.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { PeerAvatar, WorkspaceIcon } from './WorkspaceIcon.tsx'
@@ -310,6 +311,9 @@ export function App() {
   return (
     <div className="app-shell workspace-shell" data-sidebar={toolsVisible ? 'open' : 'closed'}>
       <header className="app-header">
+        <h1 className="sr-only">
+          {target.kind === 'sheet' ? '电子表格' : '协作文档'} · 房间 {target.code}
+        </h1>
         <div className="app-header-left">
           <a className="app-title" href={withBackendQuery('/')} title="返回主页"
             onClick={(e) => { e.preventDefault(); void goHome() }}>
@@ -321,6 +325,7 @@ export function App() {
             onJoin={enterRoom} onLeave={() => { void requestLeave() }} />
         </div>
         <div className="app-header-right">
+          <ThemeToggle />
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
             serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
           <label className="workspace-user">

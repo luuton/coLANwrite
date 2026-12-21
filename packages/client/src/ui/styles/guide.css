@@ -122,7 +122,7 @@
 .guide-content code {
   font-family: var(--font-mono);
   font-size: 0.8125em;
-  background: #f1f5f9;
+  background: var(--editor-code-bg);
   padding: 1px 5px;
   border-radius: 4px;
   color: var(--text);
@@ -171,7 +171,7 @@
   width: 21px;
   height: 21px;
   border-radius: 50%;
-  background: var(--primary);
+  background: var(--primary-solid);
   color: #fff;
   font-weight: 600;
   display: flex;

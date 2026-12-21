@@ -51,14 +51,14 @@
 
 .probe-badge {
   padding: 1px 8px;
-  background: #f1f5f9;
+  background: var(--surface-muted);
   color: var(--text-muted);
   white-space: nowrap;
   justify-self: start;
 }
 
 .probe-badge.is-fail { background: var(--danger-soft); color: var(--danger); }
-.probe-badge.is-running { background: var(--primary-soft); color: var(--primary); animation: pulse 1.4s ease-in-out infinite; }
+.probe-badge.is-running { background: var(--primary-soft); color: var(--primary-ink); animation: pulse 1.4s ease-in-out infinite; }
 
 .status-meta {
   margin: 8px 0 0;

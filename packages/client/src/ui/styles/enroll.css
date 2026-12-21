@@ -84,7 +84,7 @@
 .enroll-metric.is-remaining strong { color: var(--success); }
 .enroll-metric.is-remaining.is-zero,
 .enroll-metric.is-remaining.is-zero strong { color: var(--danger); }
-.enroll-progress { height: 7px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.enroll-progress { height: 7px; border-radius: 999px; background: var(--progress-bg); overflow: hidden; }
 .enroll-progress > span {
   display: block;
   height: 100%;

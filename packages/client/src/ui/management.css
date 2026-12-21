@@ -19,14 +19,14 @@
 :is(.collect-page, .enroll-page, .admin-panel) .btn-danger {
   min-height: 36px;
   padding: 7px 13px;
-  background: #fff5f7;
-  color: #b32845;
-  border: 1px solid #f4d6df;
+  background: var(--danger-surface);
+  color: var(--danger-ink);
+  border: 1px solid var(--danger-border-soft);
 }
 :is(.collect-page, .enroll-page, .admin-panel) .btn-danger:hover:not(:disabled) {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: white;
-  border-color: var(--danger);
+  border-color: var(--danger-solid);
 }
 :is(.collect-page, .enroll-page, .admin-panel) :is(.input, .room-input):focus {
   outline: 0;
@@ -170,6 +170,11 @@
   transform: translate(-18px, 3px) rotate(-15deg);
 }
 .managed-empty-art::after { transform: translate(18px, 3px) rotate(15deg); }
+html[data-theme="dark"] .managed-empty-art::before,
+html[data-theme="dark"] .managed-empty-art::after {
+  background: linear-gradient(155deg, var(--surface-muted) 20%, var(--surface-soft));
+  border-color: var(--border-strong);
+}
 .managed-empty strong { font-weight: 650; font-size: 1.05rem; }
 .managed-empty p { margin: 0; }
 .management-tools, .enroll-access { display: grid; gap: 16px; min-width: 0; }
@@ -195,7 +200,7 @@
 .management-list input[type="checkbox"], .collect-builder input[type="checkbox"] { width: 16px; height: 16px; }
 .management-list .collect-form-list { max-height: max(320px, 51vh); gap: 1px; }
 .management-list .enroll-owned-row { padding: 6px 6px; border-top: 1px solid var(--border); gap: 2px; }
-.enroll-owned-row:hover, .enroll-owned-row:has(input:checked) { background: #f6f5ff; border-radius: 10px; }
+.enroll-owned-row:hover, .enroll-owned-row:has(input:checked) { background: var(--surface-hover); border-radius: 10px; }
 .enroll-owned-row .collect-form-item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -216,7 +221,7 @@
 .collect-builder-title, .collect-builder-columns-head { color: var(--text); font-weight: 600; font-size: .875rem; gap: 8px; }
 .collect-builder-title .input { font-weight: 400; }
 .collect-builder-columns-head small, .builder-preview h2 span { font: 500 .8125rem var(--font); color: var(--text-muted); margin-left: 6px; }
-.collect-builder-col { padding: 10px; gap: 10px; background: #f8f9fd; }
+.collect-builder-col { padding: 10px; gap: 10px; background: var(--surface-soft); }
 .collect-builder-col .input { min-width: 0; }
 .collect-builder-index { border: 0; background: var(--primary-soft); color: var(--primary-ink); font-size: .75rem; }
 .collect-builder-actions { gap: 16px; padding-top: 17px; border-top: 1px solid var(--border); }
@@ -229,6 +234,11 @@
   padding: 21px;
   border-radius: var(--radius-lg);
   border: 1px solid #e0def5;
+}
+html[data-theme="dark"] .builder-preview {
+  background-color: var(--surface-muted-strong);
+  background-image: radial-gradient(var(--border-strong) .85px, transparent .9px);
+  border-color: var(--border);
 }
 .builder-preview h2 { margin: 0 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: .9375rem; }
 .builder-sheet {
@@ -285,8 +295,8 @@
 .collect-workspace .collect-actions { gap: 10px; }
 .collect-actions .collect-more-actions:not([open]) { flex: 0 1 auto; margin-left: auto; }
 .collect-workspace .collect-action-group { border-radius: var(--radius); padding: 16px; }
-.collect-table-header { background: #f1f2fb; }
-.collect-table-row:hover { background: #f7f7ff; }
+.collect-table-header { background: var(--surface-muted-strong); }
+.collect-table-row:hover { background: var(--surface-hover); }
 
 /* Short-code and token sign-in */
 .enroll-entry .enroll-main, .admin-login > .lobby-card {
@@ -438,7 +448,7 @@
 .admin-stats dt { color: var(--text-muted); font-size: .8125rem; }
 .admin-panel .admin-stats dd { font-size: 1.12rem; font-variant-numeric: tabular-nums; margin-top: 8px; overflow-wrap: anywhere; }
 .admin-panel .admin-table-wrap { border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow-sm); overflow-x: auto; }
-.admin-panel .admin-table th { background: #f0f1fa; color: var(--text-muted); }
+.admin-panel .admin-table th { background: var(--surface-muted-strong); color: var(--text-muted); }
 .admin-panel .admin-table :is(th, td) { padding: 12px 15px; }
 .admin-panel .admin-table .admin-empty { padding-block: 35px; }
 .admin-panel .admin-app-section { gap: 12px; min-width: 0; }

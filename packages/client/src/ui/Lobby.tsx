@@ -11,6 +11,7 @@ import { useDialog } from './Dialog.tsx'
 import { BackendPanel } from './BackendPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
+import { ThemeToggle } from './ThemeToggle.tsx'
 import { Icon, AppIcon, type AppKind } from './LobbyIcons.tsx'
 import { REPO_URL, SiteFooter } from './SiteFooter.tsx'
 import { isTemplateChoice, TemplatePicker, type NewRoomChoice } from './TemplatePicker.tsx'
@@ -444,6 +445,7 @@ export function Lobby({
             <BrandMark size={30} />
             <h1>coLANwrite</h1>
           </a>
+          <ThemeToggle className="lobby-theme-toggle" />
         </header>
         <section className="lobby-card">
           <h2>加入房间 <code className="room-code">{code}</code>
@@ -548,6 +550,7 @@ export function Lobby({
             <button type="button" className="desk-menu" onClick={() => menuRef.current?.showModal()} aria-label="打开导航"><Icon name="menu" size={22}/></button>
             <h1>{onlyMine ? '我创建的' : '工作台'}</h1>
             <div className="desk-mobile-brand">{brand}</div>
+            <ThemeToggle className="desk-title-theme" />
           </div>
           <div className="desk-tools">
             <ModeSwitch mode={mode} peerCount={0} onChange={onModeChange}

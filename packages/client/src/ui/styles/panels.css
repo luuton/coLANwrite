@@ -48,12 +48,12 @@
   font-weight: 500;
   color: var(--primary-ink);
   background: var(--primary-soft);
-  border: 1px dashed #bbb5ff;
+  border: 1px dashed var(--primary-border-strong);
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
-.export-import:hover:not(:disabled) { background: #e8e5ff; border-color: var(--primary); }
+.export-import:hover:not(:disabled) { background: var(--primary-soft-hover); border-color: var(--primary); }
 .export-import:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .export-import:disabled { opacity: 0.5; cursor: not-allowed; }
 .export-import-icon { flex: 0 0 auto; }
@@ -91,17 +91,17 @@
   padding: 1px 8px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: #f8fafc;
+  background: var(--surface-muted);
   color: var(--text-faint);
 }
 .cap-chip.is-on {
   border-color: var(--success-border);
-  background: var(--success-soft);
-  color: #15803d;
+  background: var(--success-soft-strong);
+  color: var(--success);
 }
 .cap-chip.is-off {
   border-color: var(--border);
-  background: #f8fafc;
+  background: var(--surface-muted);
   color: var(--text-faint);
 }
 
@@ -240,7 +240,7 @@
 
 /* 高亮默认是浏览器给的亮黄，压成柔和一点，避免抢正文注意力 */
 .colanwrite-editor mark {
-  background: var(--warning-border);
+  background: var(--paper-mark-bg, var(--warning-border));
   color: inherit;
   padding: 0 1px;
   border-radius: 2px;
@@ -316,7 +316,7 @@
 
 /* 选中图片时给个描边，方便知道 Backspace 删的是它 */
 .colanwrite-editor img.ProseMirror-selectednode {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--paper-primary, var(--primary));
   outline-offset: 2px;
 }
 
@@ -475,7 +475,7 @@
   content: attr(data-placeholder);
   float: left;
   height: 0;
-  color: var(--text-faint);
+  color: var(--paper-faint, var(--text-faint));
   pointer-events: none;
 }
 

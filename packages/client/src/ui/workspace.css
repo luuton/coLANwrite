@@ -11,7 +11,7 @@
 
 .workspace-shell .app-header,
 .workspace-shell .app-sidebar {
-  border: 1px solid rgba(255, 255, 255, .94);
+  border: 1px solid var(--border-glass);
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
@@ -53,7 +53,7 @@
   font-size: .815rem;
 }
 .workspace-shell .room-invite-btn { color: white; margin-left: 6px; }
-.workspace-shell .mode-switch { background: #eeeff7; padding: 3px; border-radius: 11px; }
+.workspace-shell .mode-switch { background: var(--mode-track); padding: 3px; border-radius: 11px; }
 .workspace-shell .mode-btn { min-height: 30px; padding: 4px 12px; border-radius: 8px; }
 
 .workspace-user {
@@ -101,9 +101,9 @@
   align-items: center;
   gap: 3px;
   font-size: .75rem;
-  background: #eaebf4;
+  background: var(--mode-track);
 }
-.workspace-shell .sync-chip.is-synced { color: #087257; background: #d9f6ed; }
+.workspace-shell .sync-chip.is-synced { color: var(--success); background: var(--success-soft-strong); }
 .workspace-toggle,
 .workspace-shell .editor-find-open {
   display: inline-flex;
@@ -120,7 +120,7 @@
 .workspace-toggle:hover,
 .workspace-shell .editor-find-open:hover:not(:disabled) {
   color: var(--primary-ink);
-  background: white;
+  background: var(--surface);
   border-color: var(--border);
 }
 
@@ -139,7 +139,7 @@
   min-width: 0;
   background: var(--surface);
   border-radius: var(--radius-lg);
-  border: 1px solid #dee0ee;
+  border: 1px solid var(--workspace-border);
   box-shadow: var(--shadow);
 }
 
@@ -181,6 +181,10 @@
   color: color-mix(in srgb, var(--peer-color), #171831 38%);
   background: color-mix(in srgb, var(--peer-color) 16%, white);
 }
+html[data-theme="dark"] .workspace-shell .peer-dot {
+  color: color-mix(in srgb, var(--peer-color), var(--text) 36%);
+  background: color-mix(in srgb, var(--peer-color) 24%, var(--surface));
+}
 .workspace-shell .peer-item .peer-dot::after {
   content: '';
   position: absolute;
@@ -188,7 +192,7 @@
   height: 7px;
   bottom: -1px;
   right: -1px;
-  border: 1.5px solid white;
+  border: 1.5px solid var(--surface);
   background: #11ac83;
   border-radius: 50%;
 }
@@ -204,7 +208,7 @@
   background: var(--bg);
   color: var(--text-muted);
 }
-.workspace-shell .outline-list { border-left: 2px solid #e7e6fa; padding-left: 6px; }
+.workspace-shell .outline-list { border-left: 2px solid var(--outline-line); padding-left: 6px; }
 .workspace-shell .outline-item { border-radius: 7px; }
 .workspace-shell .outline-jump { padding-block: 5px; }
 .workspace-shell .history-header-actions button { padding: 4px 10px; font-size: .76rem; }
@@ -218,9 +222,9 @@
 .workspace-shell .export-btn:hover:not(:disabled) {
   background: var(--primary-soft);
   color: var(--primary-ink);
-  border-color: #dad6ff;
+  border-color: var(--primary-border);
 }
-.workspace-shell .export-import { border-color: #d8d4ff; min-height: 35px; }
+.workspace-shell .export-import { border-color: var(--primary-border); min-height: 35px; }
 .workspace-shell .export-group + .export-group { padding-top: 0; border-top: 0; }
 
 /* 文档工具分组 */
@@ -228,7 +232,7 @@
 .workspace-shell .toolbar,
 .workspace-shell .sheet-toolbar {
   padding: 10px 14px;
-  background: linear-gradient(#fff, #fbfbff);
+  background: linear-gradient(var(--toolbar-gradient-start), var(--toolbar-gradient-end));
   border-bottom: 1px solid var(--border);
   gap: 3px;
 }
@@ -249,7 +253,7 @@
 .workspace-shell .sheet-toolbar-track { gap: 6px; }
 .workspace-shell .tool-btn,
 .workspace-shell .sheet-tool-group .sheet-btn {
-  color: #404560;
+  color: var(--tool-text);
   font-weight: 550;
   border-radius: 7px;
   height: 31px;
@@ -259,10 +263,10 @@
 .workspace-shell .tool-btn:hover:not(:disabled),
 .workspace-shell .sheet-btn:hover:not(:disabled) {
   color: var(--primary-ink);
-  background: #f1f0ff;
+  background: var(--primary-soft-subtle);
   border-color: transparent;
 }
-.workspace-shell .tool-btn.is-active { color: var(--primary-ink); background: #e9e7ff; }
+.workspace-shell .tool-btn.is-active { color: var(--primary-ink); background: var(--primary-soft-strong); }
 .workspace-shell .tool-btn-caret { min-width: 16px; padding: 0; color: var(--text-muted); }
 .workspace-shell .tool-btn[data-group-start] {
   position: relative;
@@ -286,7 +290,7 @@
 .workspace-shell .task-tools .tool-btn { gap: 4px; font-weight: 500; font-size: .76rem; }
 .workspace-shell .page-theme-btn {
   gap: 6px;
-  background: #f4f5fb;
+  background: var(--surface-muted-strong);
   font-weight: 500;
   padding: 0 8px;
 }
@@ -307,7 +311,7 @@
 .workspace-shell .table-tools-label { color: var(--primary-ink); font-weight: 600; }
 .workspace-shell .table-tools .tool-btn[aria-label="删除表格"]:hover:not(:disabled) {
   color: var(--danger);
-  background: #fff0f2;
+  background: var(--danger-soft);
 }
 
 /* 斜杠菜单通过 portal 放在 body 下，尺寸与定位函数的估算一致。 */
@@ -329,7 +333,7 @@ body > .slash-menu {
 .workspace-shell .colanwrite-editor h1 { font-size: clamp(1.5rem, 2.1vw, 1.92rem); }
 .workspace-shell .colanwrite-editor h2 { font-size: 1.33rem; }
 .workspace-shell .colanwrite-editor h3 { font-size: 1.1rem; }
-.workspace-shell .colanwrite-editor blockquote { border-left-color: #b3acf9; }
+.workspace-shell .colanwrite-editor blockquote { border-left-color: var(--primary-border-strong); }
 .workspace-shell .colanwrite-editor li::marker { color: var(--primary); }
 .workspace-shell .editor-footer {
   gap: 4px;
@@ -337,21 +341,21 @@ body > .slash-menu {
   font-size: .78rem;
   color: var(--text-muted);
   border-top: 1px solid var(--border);
-  background: #fbfbfe;
+  background: var(--footer-bg);
 }
 .workspace-shell .editor-find-open[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary-ink); }
 .workspace-shell .inline-comments-panel { padding: 0 6px 10px; border-top: 0; }
-.workspace-shell .inline-comment-heading { background: #fbfbfe; padding-block: 8px; }
-.workspace-shell .inline-comments-panel textarea { background: white; border-radius: 10px; }
+.workspace-shell .inline-comment-heading { background: var(--footer-bg); padding-block: 8px; }
+.workspace-shell .inline-comments-panel textarea { background: var(--surface); border-radius: 10px; }
 .workspace-shell .inline-comments-panel .inline-comment-send { border-radius: 9px; }
-.workspace-shell .find-bar { background: #f8f8ff; }
+.workspace-shell .find-bar { background: var(--find-bar-bg); }
 
 /* 表格保留 28px 行高和固定列宽，使虚拟滚动与单元格选区一致。 */
 .workspace-shell .sheet-workspace { overflow: hidden; padding: 0; gap: 0; }
 .workspace-shell .sheet-toolbar { gap: 6px; }
 .workspace-shell .sheet-tool-group { gap: 3px; }
 .workspace-shell .sheet-btn { padding: 0 7px; gap: 5px; }
-.workspace-shell .sheet-btn-danger:not(:disabled):hover { color: var(--danger); background: #fff1f1; }
+.workspace-shell .sheet-btn-danger:not(:disabled):hover { color: var(--danger); background: var(--danger-soft); }
 .workspace-shell .sheet-selection { color: var(--text-muted); font-size: .75rem; }
 .workspace-shell .sheet-formula-bar { padding: 10px 14px; gap: 12px; }
 .workspace-shell .sheet-formula-bar input { border-color: var(--border); }
@@ -369,21 +373,21 @@ body > .slash-menu {
   padding-inline: 13px;
   flex-shrink: 0;
 }
-.workspace-shell .sheet-tab.is-active { background: var(--primary-soft); border-color: #d9d4ff; }
+.workspace-shell .sheet-tab.is-active { background: var(--primary-soft); border-color: var(--sheet-tab-active-border); }
 .workspace-shell .sheet-grid-scroll {
   flex: 1;
   height: auto;
   min-height: 140px;
   border-inline: none;
   border-radius: 0;
-  background: #fafbff;
+  background: var(--sheet-grid-bg);
 }
 .workspace-shell .sheet-grid-scroll:focus-visible { outline-offset: -2px; }
 .workspace-shell .sheet-table thead th,
-.workspace-shell .sheet-rowhead { color: var(--text-muted); background: #f3f4fb; font-size: .75rem; }
+.workspace-shell .sheet-rowhead { color: var(--text-muted); background: var(--sheet-head-bg); font-size: .75rem; }
 .workspace-shell .sheet-table thead th.sheet-colhead.is-selected,
-.workspace-shell .sheet-rowhead.is-selected { color: var(--primary-ink); background: #e4e1ff; }
-.workspace-shell .sheet-cell.is-selected:not(.is-editing) { background: #f2f1ff; }
+.workspace-shell .sheet-rowhead.is-selected { color: var(--primary-ink); background: var(--sheet-selected-head); }
+.workspace-shell .sheet-cell.is-selected:not(.is-editing) { background: var(--sheet-selected-cell); }
 .workspace-shell .sheet-hint { padding: 10px 15px; color: var(--text-muted); font-size: .75rem; }
 .workspace-shell :is(.sheet-note, .sheet-error, .sheet-banner) { margin: 6px 12px; }
 

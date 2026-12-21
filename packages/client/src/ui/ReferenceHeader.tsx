@@ -2,6 +2,7 @@ import { BrandMark } from "./BrandMark.tsx"
 import { Icon } from "./LobbyIcons.tsx"
 import { withBackendQuery } from "./navigation.ts"
 import { REPO_URL } from "./SiteFooter.tsx"
+import { ThemeToggle } from "./ThemeToggle.tsx"
 
 export function ReferenceHeader({ page }: { page: "guide" | "status" }) {
   return (
@@ -19,6 +20,7 @@ export function ReferenceHeader({ page }: { page: "guide" | "status" }) {
           <Icon name="pulse" size={16} />连接诊断
         </a>
       </nav>
+      <ThemeToggle />
       <a className="reference-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener">
         <Icon name="github" size={17} />GitHub<Icon name="upRight" size={14} />
       </a>

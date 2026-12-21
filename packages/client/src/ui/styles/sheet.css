@@ -56,9 +56,9 @@
 .sheet-btn-primary {
   color: var(--primary-ink);
   background: var(--primary-soft);
-  border-color: #bbb5ff;
+  border-color: var(--primary-border-strong);
 }
-.sheet-btn-primary:hover:not(:disabled) { background: #e8e5ff; border-color: var(--primary); }
+.sheet-btn-primary:hover:not(:disabled) { background: var(--primary-soft-hover); border-color: var(--primary); }
 
 .sheet-btn-danger { color: var(--danger); }
 .sheet-btn-danger:hover:not(:disabled) {

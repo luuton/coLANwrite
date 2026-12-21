@@ -33,7 +33,7 @@
 
 .slash-menu-item.is-active {
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--primary-ink);
 }
 
 .slash-menu-icon {
@@ -52,7 +52,7 @@
 
 .slash-menu-item.is-active .slash-menu-icon {
   background: var(--surface);
-  color: var(--primary);
+  color: var(--primary-ink);
 }
 
 .slash-menu-label {

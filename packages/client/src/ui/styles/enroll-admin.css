@@ -106,9 +106,9 @@
   line-height: 1.5;
   white-space: nowrap;
 }
-.enroll-phase-badge.is-pending { border-color: #fcd34d; background: var(--warning-soft); color: var(--warning); }
+.enroll-phase-badge.is-pending { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
 .enroll-phase-badge.is-open { border-color: var(--success-border); background: var(--success-soft); color: var(--success-strong); }
-.enroll-phase-badge.is-closed { border-color: #cbd5e1; background: #f1f5f9; color: #475569; }
+.enroll-phase-badge.is-closed { border-color: var(--border-strong); background: var(--surface-muted); color: var(--text-muted); }
 .enroll-phase-banner {
   display: flex;
   align-items: flex-start;
@@ -119,7 +119,7 @@
   background: var(--surface);
 }
 .enroll-phase-banner.is-pending { border-color: var(--warning-border); background: var(--warning-soft); }
-.enroll-phase-banner.is-closed { border-color: #cbd5e1; background: #f8fafc; }
+.enroll-phase-banner.is-closed { border-color: var(--border-strong); background: var(--surface-soft); }
 .enroll-phase-banner h2 { margin: 0 0 3px; font-size: 0.95rem; }
 .enroll-phase-banner p { margin: 0; font-size: 0.8125rem; color: var(--text-muted); line-height: 1.5; }
 .enroll-phase-open { padding: 0 2px; color: var(--success-strong); font-weight: 600; }
@@ -279,7 +279,7 @@
   grid-column: 1 / -1;
 }
 .enroll-rule-status.is-ok { color: var(--text-faint); }
-.enroll-rule-status.is-error { color: var(--danger, #b42318); }
+.enroll-rule-status.is-error { color: var(--danger); }
 .enroll-rule-form label:nth-of-type(1) { grid-column: 1 / -1; }
 .enroll-rule-test {
   grid-column: 1 / -1;

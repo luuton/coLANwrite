@@ -54,10 +54,10 @@
 .inline-comments-panel button:hover:not(:disabled) { background: var(--primary-soft); }
 .inline-comments-panel .inline-comment-send {
   color: white;
-  background: var(--primary);
+  background: var(--primary-solid);
   padding: 5px 12px;
 }
-.inline-comments-panel .inline-comment-send:hover:not(:disabled) { background: var(--primary-hover); }
+.inline-comments-panel .inline-comment-send:hover:not(:disabled) { background: var(--primary-solid-hover); }
 .inline-comments-panel p { margin: 3px 0; }
 .inline-comments-panel strong { color: var(--text); }
 .inline-comment-heading, .inline-comment-actions {
@@ -84,6 +84,7 @@
   padding: 6px 10px;
   font: inherit;
   color: var(--text);
+  background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
 }

@@ -295,7 +295,7 @@
 .collect-action-group h2 { margin: 0; font-size: 0.8125rem; }
 .collect-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .collect-action-group .collect-actions-hint { flex: none; margin: 0; }
-.collect-action-group.is-danger { border-color: var(--danger-border); background: #fffafa; }
+.collect-action-group.is-danger { border-color: var(--danger-border); background: var(--danger-surface); }
 .collect-action-group.is-danger h2 { color: var(--danger); }
 .collect-export-hint { margin: -2px 0 8px; font-size: 0.75rem; color: var(--text-muted); line-height: 1.45; }
 .collect-summary {
@@ -328,7 +328,7 @@
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-faint);
-  background: #f1f5f9;
+  background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0 5px;
@@ -454,7 +454,7 @@
 .collect-cell.is-peer-focus {
   box-shadow: inset 0 0 0 2px var(--peer-color, var(--primary));
   background: var(--primary-soft);
-  background: color-mix(in srgb, var(--peer-color, var(--primary)) 9%, #ffffff);
+  background: color-mix(in srgb, var(--peer-color, var(--primary)) 9%, var(--surface));
 }
 .collect-cell-input {
   width: 100%;
