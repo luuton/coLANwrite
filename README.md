@@ -37,6 +37,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 - **在线收集表**：创建者与填写者分离，分片存储、跨片汇总、开放/关闭/归档、单行修改/删除与凭证一次性转移；支持 `.xlsx`/`.csv` 导出（大导出后台生成）。仅服务器模式可用。
 - **选课系统**支持[导入班级名单、候补与自动递补](./docs/waitlist.md)。创建者可以设置课程、学号规则和开放时间，导出并归档结果。名额由服务端串行裁决，仅服务器模式可用。
 - **离线与备份**：浏览器本地缓存离线可用，恢复后自动合并；支持 WebDAV 云备份（凭据只存本机浏览器）。
+- **界面与主题**：支持浅色/暗色主题切换（默认跟随系统、本机记忆偏好），桌面与移动端响应式布局、44px 触控热区与键盘/读屏可访问性；文档纸张在暗色模式下保持浅色以保证既有文字色与高亮可读。详见 [docs/ui-theme.md](./docs/ui-theme.md)。
 - **本地 MCP**：通过 stdio 向 Claude Code 等客户端暴露房间、收集表、选课与导出工具。配置见 [docs/mcp.md](./docs/mcp.md) 与 [.mcp.example.json](./.mcp.example.json)。
 
 ## 两种运行模式
@@ -90,7 +91,7 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 | --- | --- |
 | 首次使用 / 部署 / 运维 | [docs/README.md](./docs/README.md)、[docs/operations.md](./docs/operations.md)、[docs/troubleshooting.md](./docs/troubleshooting.md) |
 | 贡献者 | [CONTRIBUTING.md](./CONTRIBUTING.md)、[project.md](./project.md)、[docs/decisions.md](./docs/decisions.md) |
-| 功能与实现说明 | [docs/excel-export.md](./docs/excel-export.md)、[docs/mcp.md](./docs/mcp.md)、[docs/security-audit.md](./docs/security-audit.md)、[docs/third-party.md](./docs/third-party.md) |
+| 功能与实现说明 | [docs/ui-theme.md](./docs/ui-theme.md)、[docs/excel-export.md](./docs/excel-export.md)、[docs/mcp.md](./docs/mcp.md)、[docs/security-audit.md](./docs/security-audit.md)、[docs/third-party.md](./docs/third-party.md) |
 | AI 编码助手 | [project.llm.md](./project.llm.md)（动手前先读） |
 
 ## 开源致谢

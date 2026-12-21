@@ -1,6 +1,6 @@
 # 文档索引
 
-本目录存放 coLANwrite 的部署、运维、功能说明、决策记录与历史归档。**最后核对：2026-12-19，v0.4.0（dev）**。
+本目录存放 coLANwrite 的部署、运维、功能说明、决策记录与历史归档。**最后核对：2026-12-21，v0.5.0（dev）**。
 
 > 三类读者请按入口选择：
 > - **人（第一次使用 / 部署 / 运维）**：根目录 [README.md](../README.md)，然后按下方「部署与运维」进入具体文档。
@@ -38,6 +38,7 @@
 | [classroom-acceptance.md](./classroom-acceptance.md) | 课堂联调命令、真机操作步骤与三条分工线的验收记录 |
 | [sheet-calculation.md](./sheet-calculation.md) | 电子表格公式、下拉验证与 Excel 兼容范围 |
 | [inline-comments.md](./inline-comments.md) | 选区评论、回复、解决与原文删除后的行为 |
+| [ui-theme.md](./ui-theme.md) | 语义设计令牌、暗色模式、移动端触控热区与可访问性约定 |
 | [excel-export.md](./excel-export.md) | 选课/收集表 `.xlsx` / `.csv` 导出、后台导出任务、批量 ZIP、电子表格房间导入导出边界 |
 | [mcp.md](./mcp.md) | 本地 MCP 配置、环境变量、工具清单、resources/prompts 与安全边界 |
 | [security-audit.md](./security-audit.md) | 安全审计记录、已修复项、已缓解项与剩余限制 |

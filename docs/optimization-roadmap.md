@@ -1,6 +1,6 @@
 # 收集表与选课系统剩余优化方向
 
-本文只列出**尚未完成**的已知改进项；已完成的基础能力（P0 安全加固、WAL/缓存、批量导出、后台导出任务、审计、MCP 集成等）见 [README.md](../README.md)、[decisions.md](./decisions.md)（尤其 ADR-020）与 GitHub issue #7。最后核对为 2026-12-19 的 dev 分支。
+本文只列出**尚未完成**的已知改进项；已完成的基础能力（P0 安全加固、WAL/缓存、批量导出、后台导出任务、审计、MCP 集成等）见 [README.md](../README.md)、[decisions.md](./decisions.md)（尤其 ADR-020）与 GitHub issue #7。最后核对为 2026-12-21，v0.5.0（dev）分支。
 
 > 收集表新建页拆分和管理后台统一已随 [PR #10](https://github.com/luuton/coLANwrite/pull/10) 合入 dev。
 

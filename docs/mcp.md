@@ -1,6 +1,6 @@
 # 本地 MCP（Model Context Protocol）接入
 
-> 最后核对：2026-12-19，v0.4.0（dev @ `2e8ab0d`）。本文为 MCP 配置与工具参考手册；决策背景见 [decisions.md](./decisions.md)。
+> 最后核对：2026-12-21，v0.5.0（dev @ `c949b38`）。本文为 MCP 配置与工具参考手册；决策背景见 [decisions.md](./decisions.md)。
 
 `packages/mcp` 是 coLANwrite 的本地 stdio MCP 服务，零第三方依赖，直接通过 HTTP(S) 调用 coLANwrite 的公开/创建者/管理接口，
 把房间、收集表、选课系统与 Excel/CSV 导出暴露为 MCP 工具。它运行在本机，不额外监听端口；任何能继承环境变量的本机 MCP 客户端都可以使用。

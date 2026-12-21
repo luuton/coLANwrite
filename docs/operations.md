@@ -118,6 +118,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
   随机 `ownerToken`，随后只把 `hashPassword(ownerToken)` 摘要写入 `forms.json` / `enroll.json`。
   明文凭证由用户浏览器保存在 `localStorage`（`colanwrite:ownedCollectForms` / `colanwrite:ownedEnrollSystems`），
   服务端不提供后门找回；换浏览器或清理站点数据后无法直接进入管理后台/创建者视图。
+- 界面主题偏好由浏览器保存在 `localStorage`（`colanwrite:theme`，`light`/`dark`），仅影响本机显示、不属于服务端数据，可安全清除；未选择时跟随系统配色。暗色模式下文档纸张仍保持浅色，详见 [ui-theme.md](./ui-theme.md)。
 - 管理权限一次性转移码（无后门的多设备/换机恢复）：仍持有当前 `ownerToken` 的设备可在管理界面或
   `POST /api/enroll/systems/:id/owner-transfer`、`POST /api/forms/:id/owner-transfer`（Bearer 持有者凭证）生成
   12 位一次性码（`XXXX-XXXX-XXXX`，有效期 10 分钟，响应返回 `{code, expiresAt}`）；新设备通过
@@ -270,7 +271,7 @@ curl -sk https://<主机>:8443/api/info
 {
   "service": "colanwrite",
   "protocol": 1,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "mode": "full",
   "capabilities": {
     "static": true,

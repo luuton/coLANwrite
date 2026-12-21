@@ -2,7 +2,7 @@
 
 > 面向 AI 编码助手。目标：让你在不读完全部源码的情况下，安全地修改本项目。
 > 人类读者请优先看 [README.md](./README.md) 与 [project.md](./project.md)；完整文档索引见 [docs/README.md](./docs/README.md)。
-> 最后核对：2026-12-19，v0.4.0（本地提交 `2e8ab0d`）；如与源码/测试冲突，以源码和测试为准并同步更新本文件。
+> 最后核对：2026-12-21，v0.5.0（本地提交 `c949b38`）；如与源码/测试冲突，以源码和测试为准并同步更新本文件。
 
 ---
 
@@ -97,6 +97,8 @@ StarterKit.configure({ undoRedo: false })   // 1. 必须关，否则与 Yjs 撤�
 
 编辑器基础扩展统一由 `packages/client/src/editor/extensions.ts` 创建。TableKit 提供表格节点，TaskItem 启用嵌套任务，Link 配置沿用 StarterKit，避免重复注册。工具栏订阅选区变化，读写状态以 EditorPane 的权限参数为准，命令执行时再次核对 editor.isEditable。更新这些文档结构后，参与协作的页面需要一并构建和刷新。第二阶段的浏览器回归为 `npm run test:editor`。
 
+界面样式约定：颜色使用 `ui/styles/base.css` 的语义令牌，暗色通过 `html[data-theme="dark"]` 覆盖；文档纸张在 `.editor-pane` 内固定使用 `--paper-*` 令牌，不要改用外壳暗色令牌。主题初始化只由 `ui/theme.ts`（`localStorage['colanwrite:theme']`）与 `index.html` 内联脚本处理；移动端触控覆盖集中在最后加载的 `ui/styles/touch.css`。详见 [docs/ui-theme.md](./docs/ui-theme.md)。
+
 ## 3. 目录职责
 
 主要模块如下（完整文件以实际目录为准）：
@@ -122,6 +124,8 @@ packages/client/src/
   editor/                         TipTap 扩展与协作绑定
   api/                            rooms/forms/enroll/audit/exportJobs/ownerTransfer 客户端
   ui/                             页面与面板（Sheet/Collect/Enroll/export/Admin/Audit/History 等）
+  ui/styles/                      语义令牌、页面样式模块（base/editor/lobby/.../touch 按固定顺序导入）
+  ui/theme.ts / ThemeToggle.tsx   浅色/暗色主题状态、持久化与切换按钮
   storage/webdav.ts / pwa/        WebDAV 备份与 Service Worker
 
 scripts/                          启动器与构建/检查脚本（serve-full / serve-p2p / gen-cert / stop / check-*）
@@ -199,6 +203,7 @@ npm run build:client
 | --- | --- | --- |
 | 文档协作与导出 | `editor/extensions.ts`、`ui/ExportPanel.tsx`、`ui/docxImport.ts`、`ui/markdownImport.ts`、`ui/HistoryPanel.tsx`、`collab/historyRestore.ts` | README / [project.md](./project.md) |
 | 行内评论 | `editor/inlineComments.ts`、`editor/CommentPanel.tsx`，Yjs 相对位置与评论线程 | [docs/inline-comments.md](./docs/inline-comments.md) |
+| 界面主题与响应式 | `ui/styles/base.css` 语义令牌、`ui/theme.ts` + `index.html` 主题初始化、`ui/ThemeToggle.tsx`，文档纸张 `--paper-*`，`ui/styles/touch.css` 触控热区 | [docs/ui-theme.md](./docs/ui-theme.md) |
 | 电子表格房间 | `shared/sheet.ts`、`ui/Sheet/*`、`api/rooms.ts`（`kind='sheet'`） | [公式与下拉规则](./docs/sheet-calculation.md)、[docs/excel-export.md](./docs/excel-export.md) |
 | 在线收集表 | `shared/collect.ts`、`ui/Collect/*`、`api/forms.ts`、`server/forms.ts`、`forms-store.ts`、`collect-rows.ts`；v2 ownerHash/分片/生命周期/单行改删/压实/一次性凭证转移 | [docs/decisions.md](./docs/decisions.md) |
 | 选课配额 | `shared/enroll.ts`、`ui/Enroll/*`、`api/enroll.ts`、`server/enroll.ts`、`enroll-store.ts`、`enroll-identity.ts`（HMAC 身份 token 密钥环）、`enroll-ws.ts`；生命周期、定时、名单导入与候补递补 | [候补说明](./docs/waitlist.md)、[docs/decisions.md](./docs/decisions.md) |

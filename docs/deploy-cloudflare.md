@@ -94,14 +94,14 @@ https://<项目>.pages.dev/?server=<局域网IP>:8443&mode=ws&room=ABC234
 
 ## 三、构建输出与限制（以实际构建为准）
 
-以下数字来自 v0.4.0 本地按 Cloudflare 命令（`npm ci` + `npm run build:client`）构建的产物；
+以下数字来自 v0.5.0 本地按 Cloudflare 命令（`npm ci` + `npm run build:client`）构建的产物；
 不同版本与依赖会导致体积/文件数变化，**以构建输出为准**：
 
-| 项 | 值（v0.4.0 当前） | Cloudflare 限制 | 是否通过 |
+| 项 | 值（v0.5.0 当前） | Cloudflare 限制 | 是否通过 |
 | --- | --- | --- | --- |
-| 产物总大小 | 约 11.4 MiB | — | ✅ |
-| 文件数 | 19 | 20,000 | ✅ |
-| 最大单文件 | 约 6.3 MiB（`.js.map`） | 25 MB | ✅ |
+| 产物总大小 | 约 11.9 MiB | — | ✅ |
+| 文件数 | 78 | 20,000 | ✅ |
+| 最大单文件 | 约 1.45 MiB（`.js.map`） | 25 MB | ✅ |
 
 构建耗时取决于 Cloudflare 机器、缓存与依赖下载速度，以实际构建日志为准。
 
@@ -119,7 +119,7 @@ npm install          # 首次
 npm run build:client # 或 npm run build（同义）
 ```
 
-产物在 `packages/client/dist`（v0.4.0 当前约 11.4 MiB / 19 个文件，以构建输出为准）。
+产物在 `packages/client/dist`（v0.5.0 当前约 11.9 MiB / 78 个文件，以构建输出为准）。
 
 ### 预览生产构建
 

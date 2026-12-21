@@ -72,7 +72,7 @@ export async function handleMcpMessage(
         resources: { subscribe: false, listChanged: false },
         prompts: { listChanged: false },
       },
-      serverInfo: { name: 'colanwrite-mcp', version: '0.4.0' },
+      serverInfo: { name: 'colanwrite-mcp', version: '0.5.0' },
       instructions: '本地 coLANwrite MCP：管理房间、收集表、选课系统与 Excel 导出。使用前设置 COLANWRITE_URL；需要管理员操作时设置 COLANWRITE_ADMIN_TOKEN；资源创建者操作可传 ownerToken 或在 COLANWRITE_OWNER_TOKENS 配置。可用 owned_resources 查看已配置凭证的资源，用 resources/read 读取无凭证说明与公开摘要，用 prompts/list 获取常用工作流模板。',
     })
   }
