@@ -23,7 +23,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 提示式更新：新版本等待用户确认后再刷新，避免编辑房间时被自动重载打断
+      registerType: 'prompt',
       // 让 SW 在开发时也能启用，方便验证离线行为
       devOptions: { enabled: false },
       includeAssets: ['icons/icon.svg'],
@@ -32,8 +33,8 @@ export default defineConfig({
         name: 'coLANwrite 局域网协作文档',
         short_name: 'coLANwrite',
         description: '局域网内实时协作，不依赖公网，数据留在自己的设备上',
-        theme_color: '#2563eb',
-        background_color: '#f8fafc',
+        theme_color: '#6256e9',
+        background_color: '#f6f7fc',
         display: 'standalone',
         start_url: '/',
         scope: '/',
@@ -92,5 +93,32 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // 不递归携带依赖：否则 @tiptap 会把首屏共用的 yjs/lib0/react 也卷进编辑器 vendor，
+          // 反而让入口静态依赖整个编辑器 chunk。这里只圈定编辑器独有的包。
+          includeDependenciesRecursively: false,
+          groups: [
+            // 编辑器内核体积大且只在文档房间按需加载，按包拆成多个异步 vendor，
+            // 避免 DocWorkspace 单个 chunk 超过 500 KB。
+            {
+              name: 'tiptap-vendor',
+              // use-sync-external-store 与 lib0 的这几个模块只被 @tiptap/react / y-tiptap 用到，
+              // 归入同一组，避免它们留在 DocWorkspace 里反向被 vendor 依赖形成循环 chunk。
+              test: /[\\/]node_modules[\\/](@tiptap[\\/]|fast-equals[\\/]|linkifyjs[\\/]|use-sync-external-store[\\/]|lib0[\\/](hash|diff|eventloop))/,
+            },
+            {
+              name: 'prosemirror-vendor',
+              test: /[\\/]node_modules[\\/](prosemirror-[^\\/]+|orderedmap[\\/]|rope-sequence[\\/]|w3c-keyname[\\/])/,
+            },
+            {
+              name: 'highlight-vendor',
+              test: /[\\/]node_modules[\\/](highlight\.js[\\/]|lowlight[\\/])/,
+            },
+          ],
+        },
+      },
+    },
   },
 })

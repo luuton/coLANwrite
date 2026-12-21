@@ -1,0 +1,244 @@
+/* ========== 使用指南（/guide） ========== */
+.guide {
+  margin: 0 auto;
+}
+
+.guide-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.guide-home {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.guide-home:hover span {
+  background: linear-gradient(120deg, var(--primary-ink) 0%, var(--primary) 72%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.guide-hero {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.guide-hero h1 {
+  margin: 0;
+  line-height: 1.25;
+}
+
+.guide-lead {
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+}
+
+.guide-cta {
+  display: flex;
+}
+
+.guide-layout {
+  display: grid;
+  align-items: start;
+}
+
+.guide-toc { grid-area: toc; position: sticky; }
+
+.guide-toc-title {
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.guide-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  counter-reset: guide-toc;
+}
+
+.guide-toc li { counter-increment: guide-toc; }
+
+.guide-toc a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.guide-toc a::before {
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+}
+
+.guide-toc a:hover { color: var(--primary); }
+
+.guide-toc a:hover::before { color: var(--primary); }
+
+.guide-content {
+  grid-area: content;
+  min-width: 0;
+  border: 1px solid var(--border);
+  counter-reset: guide-section;
+}
+
+.guide-content section {
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-content section:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.guide-content h2 {
+  display: flex;
+  align-items: center;
+  margin: 0 0 13px;
+  letter-spacing: -0.01em;
+  counter-increment: guide-section;
+}
+
+.guide-content h2::before {
+  content: counter(guide-section, decimal-leading-zero);
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  color: var(--primary);
+  border-radius: 6px;
+}
+
+.guide-content p { margin: 0 0 13px; }
+.guide-content ul,
+.guide-content ol { margin: 0 0 13px; padding-left: 21px; }
+.guide-content a { color: var(--primary); }
+
+.guide-content code {
+  font-family: var(--font-mono);
+  font-size: 0.8125em;
+  background: var(--editor-code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--text);
+}
+
+.guide-note {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+}
+
+.guide-grid {
+  display: grid;
+  margin-bottom: 13px;
+}
+
+.guide-feature {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  transition: border-color 0.15s, transform 0.12s, box-shadow 0.15s;
+}
+
+.guide-feature strong { font-size: 0.875rem; }
+.guide-feature span { font-size: 0.8125rem; color: var(--text-muted); }
+
+.guide-steps {
+  list-style: none;
+  padding-left: 0;
+  counter-reset: guide-step;
+}
+
+.guide-steps li {
+  counter-increment: guide-step;
+  position: relative;
+  padding-left: 34px;
+  margin-bottom: 13px;
+}
+
+.guide-steps li::before {
+  content: counter(guide-step);
+  position: absolute;
+  left: 0;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--primary-solid);
+  color: #fff;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 步骤之间的连接线，让长步骤仍能看出顺序 */
+.guide-steps li::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 29px;
+  bottom: -9px;
+  width: 1px;
+  background: var(--border);
+}
+
+.guide-steps li:last-child::after { display: none; }
+
+.guide-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.guide-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.guide-table th,
+.guide-table td {
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+
+.guide-table thead th {
+  font-weight: 600;
+}
+
+.guide-table tbody th {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.guide-table tbody tr:last-child th,
+.guide-table tbody tr:last-child td { border-bottom: none; }
+
+.guide-table tbody tr { transition: background 0.15s; }
+.guide-table tbody tr:hover th,
+.guide-table tbody tr:hover td { background: var(--primary-soft); }
+
+.guide-links { list-style: none; padding-left: 0; }
+.guide-links li { margin-bottom: 5px; }
+
+@media (max-width: 760px) {
+  .guide-toc ol { flex-direction: row; flex-wrap: wrap; }
+  .guide-toc a {
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  /* 手机端表格改为横向滚动，避免三列被挤成一条条窄缝 */
+  .guide-table { min-width: 560px; }
+}

@@ -1,0 +1,155 @@
+/* ========== 后台导出任务面板 ========== */
+.export-jobs-panel {
+  margin-top: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.export-jobs-head h2 {
+  margin: 0 0 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.export-jobs-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.export-jobs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.export-job {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.export-job.is-queued,
+.export-job.is-running {
+  border-left: 3px solid var(--primary);
+}
+
+.export-job.is-succeeded {
+  border-left: 3px solid var(--success);
+}
+
+.export-job.is-failed {
+  border-left: 3px solid var(--danger);
+}
+
+.export-job-info {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.export-job-info strong {
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+.export-job-meta {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.export-job-download {
+  flex: 0 0 auto;
+}
+
+.export-job-spinner {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: export-job-spin 0.9s linear infinite;
+}
+
+@keyframes export-job-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-job-spinner { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  .swatch.is-active,
+  .template-card.is-selected,
+  .mode-btn.is-active,
+  .sheet-cell.is-selected,
+  .sheet-tab.is-active,
+  .enroll-sections button[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
+@media (pointer: coarse) {
+  .btn,
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-danger,
+  .admin-op,
+  .collect-delete-btn,
+  .find-btn,
+  .export-btn,
+  .export-import,
+  .sheet-btn,
+  .sheet-tab,
+  .slash-menu-item,
+  .outline-jump,
+  .outline-anchor,
+  .management-page-nav a,
+  .management-page-nav .collect-back-link,
+  .collect-back-link,
+  .enroll-sections button,
+  .history-actions .btn-ghost,
+  .collect-summary-refresh {
+    min-height: 44px;
+  }
+  .find-btn,
+  .admin-op,
+  .collect-delete-btn {
+    min-width: 44px;
+  }
+  .highlight-palette {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px;
+    max-width: calc(100vw - 20px);
+  }
+  .swatch {
+    width: 44px;
+    height: 44px;
+  }
+  .swatch:not(.swatch-clear)::before { inset: 12px; }
+  .swatch-clear { font-size: 1.25rem; }
+}

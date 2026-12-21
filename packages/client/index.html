@@ -3,10 +3,23 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#2563eb" />
+    <meta name="theme-color" content="#6256e9" />
     <meta name="description" content="coLANwrite：局域网内实时协作文档。开源、无需公网、数据只在自己的设备之间传输。" />
     <meta name="author" content="coLANwrite contributors" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('colanwrite:theme');
+          var dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var theme = dark ? 'dark' : 'light';
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.content = dark ? '#141623' : '#6256e9';
+        } catch (error) { /* 读取偏好失败时保持浅色 */ }
+      })();
+    </script>
     <meta property="og:type" content="website" />
     <meta property="og:title" content="coLANwrite · 局域网协作文档" />
     <meta property="og:description" content="局域网内实时协作，不依赖公网，开源，数据留在你自己的设备上。" />

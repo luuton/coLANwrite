@@ -1,0 +1,195 @@
+/* ========== 连接诊断（/status） ========== */
+.status-page {
+  margin: 0 auto;
+}
+
+.status-hero h1 {
+  margin: 0;
+  line-height: 1.3;
+}
+
+.status-lead {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.status-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.status-feedback {
+  font-size: 0.8125rem;
+  color: var(--success);
+}
+
+.status-summary span { color: var(--text-muted); }
+
+.status-grid {
+  display: grid;
+}
+
+.status-card {
+  border: 1px solid var(--border);
+}
+
+.probe-list { margin: 0; }
+
+.probe-row {
+  display: grid;
+  border-bottom: 1px solid var(--border);
+}
+
+.probe-row:last-child { border-bottom: none; }
+
+.probe-label { color: var(--text); }
+.probe-detail { color: var(--text-muted); overflow-wrap: anywhere; }
+.probe-ms { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-faint); white-space: nowrap; }
+
+.probe-badge {
+  padding: 1px 8px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  white-space: nowrap;
+  justify-self: start;
+}
+
+.probe-badge.is-fail { background: var(--danger-soft); color: var(--danger); }
+.probe-badge.is-running { background: var(--primary-soft); color: var(--primary-ink); animation: pulse 1.4s ease-in-out infinite; }
+
+.status-meta {
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.status-meta a { color: var(--primary); }
+
+.status-candidates {
+  margin: 8px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.status-tips { margin: 0; padding-left: 21px; }
+.status-tips li { color: var(--text-muted); }
+
+.status-report {
+  margin-top: 21px;
+  padding: 13px 21px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+
+.status-report textarea {
+  width: 100%;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+}
+
+@media (max-width: 640px) {
+  .probe-label { grid-area: label; }
+  .probe-badge { grid-area: badge; }
+  .probe-detail { grid-area: detail; }
+  .probe-ms { grid-area: ms; }
+}
+
+/* ========== 诊断日志与崩溃兜底 ========== */
+.status-log {
+  margin: 8px 0 0;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.crash-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 21px;
+}
+
+.crash-card {
+  width: 100%;
+  max-width: 560px;
+  border: 1px solid var(--border);
+}
+
+.crash-card h1 {
+  margin: 0 0 13px;
+  font-size: 1.375rem;
+}
+
+.crash-card p {
+  font-size: 0.875rem;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.crash-detail {
+  max-height: 200px;
+  overflow: auto;
+  padding: 13px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 21px;
+}
+
+.crash-actions a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.crash-note {
+  margin-top: 13px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+/* 跨源后端：手动打开一次以接受证书 */
+.backend-open-btn {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 0.75rem;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+}
+.backend-open-btn:hover { background: var(--bg); border-color: var(--primary); color: var(--primary); }

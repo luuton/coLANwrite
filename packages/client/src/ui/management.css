@@ -1,0 +1,692 @@
+/* Shared application pages. The desktop workspace stays wide for the virtualized grid. */
+:is(.collect-page, .enroll-page, .admin-panel) {
+  --panel-padding: clamp(18px, 2.2vw, 26px);
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: max(20px, env(safe-area-inset-top)) 0 32px;
+  gap: 22px;
+  color: var(--text);
+  text-wrap: pretty;
+}
+.collect-page-workspace { max-width: 1340px; }
+:is(.collect-page, .enroll-page, .admin-panel) :is(.btn-primary, .btn-ghost, .btn-secondary, .btn-danger) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+}
+:is(.collect-page, .enroll-page, .admin-panel) .btn-danger {
+  min-height: 36px;
+  padding: 7px 13px;
+  background: var(--danger-surface);
+  color: var(--danger-ink);
+  border: 1px solid var(--danger-border-soft);
+}
+:is(.collect-page, .enroll-page, .admin-panel) .btn-danger:hover:not(:disabled) {
+  background: var(--danger-solid);
+  color: white;
+  border-color: var(--danger-solid);
+}
+:is(.collect-page, .enroll-page, .admin-panel) :is(.input, .room-input):focus {
+  outline: 0;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--ring);
+}
+:is(.collect-page, .enroll-page, .admin-panel) :is(.lobby-card, .enroll-identity-card, .enroll-intro, .enroll-card) {
+  min-width: 0;
+  padding: var(--panel-padding);
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+:is(.collect-page, .enroll-page, .admin-panel) :is(.lobby-card, .enroll-identity-head, .admin-app-section) h2 {
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+:is(.collect-page, .enroll-page, .admin-panel) :is(h1, h2, label, summary) > .ui-icon {
+  margin-right: 8px;
+  color: var(--primary);
+  vertical-align: -.18em;
+}
+:is(.collect-page, .enroll-page, .admin-panel) :is(.collect-muted, .enroll-hint, .admin-note) {
+  font-size: .8125rem;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+.management-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px 12px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--glass);
+  box-shadow: var(--shadow-sm);
+}
+.management-page-brand {
+  font-size: 1.1rem;
+  color: var(--text);
+  letter-spacing: -.035em;
+  font-weight: 750;
+  gap: 10px;
+}
+.management-page-nav { gap: 4px; }
+.management-page-nav .collect-back-link { border: 0; background: transparent; }
+.management-page-nav a, .management-page-nav .collect-back-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font-size: .875rem;
+  line-height: 1.35;
+  text-decoration: none;
+  color: var(--text-muted);
+  font-weight: 550;
+}
+.management-page-nav a:hover, .management-page-nav .collect-back-link:hover {
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+}
+.management-page-heading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin: 9px 3px 4px;
+}
+.management-page-heading > div { flex: 1; min-width: 0; }
+.management-page-heading > .btn { align-self: center; white-space: nowrap; text-decoration: none; }
+.management-page-heading h1, .enroll-intro-head h1, .admin-header h1, .collect-page-title h1 {
+  font-size: clamp(1.4rem, 2vw, 1.7rem);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.management-page-heading p, .enroll-intro-head p, .collect-page-lead {
+  font-size: .875rem;
+  line-height: 1.65;
+  color: var(--text-muted);
+  margin-top: 5px;
+}
+.management-page-heading strong, .enroll-intro-head strong { color: var(--primary-ink); font-family: var(--font-mono); }
+
+/* Management lists and short-code tools */
+.management-grid, .collect-builder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 33%, 370px);
+  gap: 20px;
+  align-items: start;
+}
+.management-grid .management-list { display: flex; flex-direction: column; gap: 14px; }
+.management-grid .collect-list-head { margin: -3px 0 0; }
+.management-grid .collect-list-head h2 { margin: 0; }
+.collect-list-head h2 span {
+  font: 600 .8125rem var(--font);
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  border-radius: 8px;
+  padding: 2px 8px;
+  margin-left: 5px;
+  vertical-align: 1px;
+}
+.management-grid .collect-list-head .btn-ghost { font-size: .8125rem; }
+.managed-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 7px;
+  min-height: clamp(270px, 36vh, 390px);
+  text-align: center;
+  padding: 0 10px 26px;
+}
+.managed-empty-art {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 175px;
+  height: 132px;
+  background: radial-gradient(ellipse closest-side, var(--primary-soft), transparent);
+}
+.managed-empty-art::before, .managed-empty-art::after {
+  content: "";
+  position: absolute;
+  width: 76px;
+  height: 72px;
+  z-index: -1;
+  background: linear-gradient(155deg, #fcfbff 20%, #eeedfd);
+  border-radius: 14px;
+  border: 1px solid #e1dff9;
+  box-shadow: var(--shadow-sm);
+  transform: translate(-18px, 3px) rotate(-15deg);
+}
+.managed-empty-art::after { transform: translate(18px, 3px) rotate(15deg); }
+html[data-theme="dark"] .managed-empty-art::before,
+html[data-theme="dark"] .managed-empty-art::after {
+  background: linear-gradient(155deg, var(--surface-muted) 20%, var(--surface-soft));
+  border-color: var(--border-strong);
+}
+.managed-empty strong { font-weight: 650; font-size: 1.05rem; }
+.managed-empty p { margin: 0; }
+.management-tools, .enroll-access { display: grid; gap: 16px; min-width: 0; }
+.management-tools .lobby-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 21px; }
+.management-tools .lobby-card :is(h2, p) { margin: 0; }
+.management-tools .collect-join-row .room-input { letter-spacing: .04em; font-family: var(--font-mono); }
+.management-tools .collect-join-row .room-input::placeholder { font-family: var(--font); letter-spacing: 0; }
+.management-tools .collect-join-row button { white-space: nowrap; padding-inline: 12px; }
+.management-tools .management-permission-help {
+  padding: 6px 12px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: .8125rem;
+  line-height: 1.7;
+}
+.management-permission-help h2 { margin: 0; color: var(--text); font-size: .875rem; }
+.management-permission-help summary { color: var(--primary-ink); }
+.management-list .enroll-owned-search { margin: 0; position: relative; }
+.enroll-owned-search .ui-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--text-faint); }
+.management-list .enroll-owned-search .room-input { padding-left: 39px; letter-spacing: 0; font-family: var(--font); text-transform: none; }
+.management-list .enroll-owned-toolbar { background: none; border: 0; padding: 0 6px; margin: 0; gap: 10px; }
+.management-list input[type="checkbox"], .collect-builder input[type="checkbox"] { width: 16px; height: 16px; }
+.management-list .collect-form-list { max-height: max(320px, 51vh); gap: 1px; }
+.management-list .enroll-owned-row { padding: 6px 6px; border-top: 1px solid var(--border); gap: 2px; }
+.enroll-owned-row:hover, .enroll-owned-row:has(input:checked) { background: var(--surface-hover); border-radius: 10px; }
+.enroll-owned-row .collect-form-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 9px;
+  padding: 7px 10px;
+  align-items: center;
+  background: transparent;
+  border: 0;
+}
+.enroll-owned-row .collect-form-item .app-glyph { grid-row: span 2; }
+.management-list .collect-form-item-title { font-size: .9375rem; }
+.management-list .collect-form-item-meta { font-size: .75rem; color: var(--text-muted); }
+
+/* Form editing, live preview and submission */
+.collect-builder { grid-template-columns: minmax(0, 1fr) clamp(310px, 36%, 400px); }
+.builder-settings { display: grid; gap: 16px; }
+.builder-settings h2 { margin: 0; }
+.collect-builder-title, .collect-builder-columns-head { color: var(--text); font-weight: 600; font-size: .875rem; gap: 8px; }
+.collect-builder-title .input { font-weight: 400; }
+.collect-builder-columns-head small, .builder-preview h2 span { font: 500 .8125rem var(--font); color: var(--text-muted); margin-left: 6px; }
+.collect-builder-col { padding: 10px; gap: 10px; background: var(--surface-soft); }
+.collect-builder-col .input { min-width: 0; }
+.collect-builder-index { border: 0; background: var(--primary-soft); color: var(--primary-ink); font-size: .75rem; }
+.collect-builder-actions { gap: 16px; padding-top: 17px; border-top: 1px solid var(--border); }
+.collect-builder-hint { font-size: .8125rem; color: var(--text-muted); }
+.builder-preview {
+  min-width: 0;
+  background-color: #ededfc;
+  background-image: radial-gradient(#dcdcf3 .85px, transparent .9px);
+  background-size: 15px 15px;
+  padding: 21px;
+  border-radius: var(--radius-lg);
+  border: 1px solid #e0def5;
+}
+html[data-theme="dark"] .builder-preview {
+  background-color: var(--surface-muted-strong);
+  background-image: radial-gradient(var(--border-strong) .85px, transparent .9px);
+  border-color: var(--border);
+}
+.builder-preview h2 { margin: 0 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: .9375rem; }
+.builder-sheet {
+  display: grid;
+  gap: 17px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 23px;
+  box-shadow: var(--shadow-md);
+  overflow-wrap: anywhere;
+}
+.builder-sheet > div { min-width: 0; }
+.builder-sheet h3 { margin: 0; font-size: 1.1rem; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.builder-sheet strong { font-size: .8125rem; font-weight: 600; }
+.builder-sheet strong span { color: var(--danger); }
+.builder-placeholder {
+  margin-top: 6px;
+  padding: 10px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-faint);
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+  font-size: .8125rem;
+}
+.builder-placeholder > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.collect-fill-page { max-width: 820px; }
+.collect-fill-page .collect-page-head { padding-top: 7px; }
+.collect-fill-page .collect-fill-fields { gap: 19px; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); }
+.collect-fill-page .collect-fill-field { gap: 8px; }
+.collect-fill-page .collect-fill-input { min-width: 0; max-width: 100%; }
+.collect-fill-actions { border-top: 1px solid var(--border); padding-top: 16px; margin-top: 9px; }
+.collect-fill-page .collect-fill-success h2 .ui-icon { color: var(--success); }
+.collect-state-page .management-page-header { align-self: stretch; }
+.collect-state-page .collect-state-card {
+  margin-top: clamp(22px, 7vh, 88px);
+  background: var(--glass);
+  padding: 32px 22px;
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+.collect-state-card h1 { margin-top: 12px; font-size: 1.35rem; }
+.collect-state-card .collect-state-actions { justify-content: center; }
+
+/* Form workspace */
+.collect-workspace { padding-top: 0; gap: 14px; }
+.collect-topbar { padding: 12px 3px 19px; gap: 12px; }
+.collect-title-group { flex-basis: 400px; }
+.collect-title-group h1 { flex-basis: 100%; font-size: 1.45rem; margin-bottom: 3px; }
+.collect-title-group .collect-owner-badge:last-child { background: none; border: 0; color: var(--text-muted); }
+.collect-statusbar { padding-inline: 3px; }
+.collect-workspace .collect-summary { padding: 18px; border-radius: var(--radius); background: var(--glass); }
+.collect-workspace .collect-summary-item { border: 0; padding: 13px; }
+.collect-workspace .collect-actions { gap: 10px; }
+.collect-actions .collect-more-actions:not([open]) { flex: 0 1 auto; margin-left: auto; }
+.collect-workspace .collect-action-group { border-radius: var(--radius); padding: 16px; }
+.collect-table-header { background: var(--surface-muted-strong); }
+.collect-table-row:hover { background: var(--surface-hover); }
+
+/* Short-code and token sign-in */
+.enroll-entry .enroll-main, .admin-login > .lobby-card {
+  align-self: center;
+  width: min(100%, 460px);
+  margin: clamp(18px, 7vh, 90px) auto;
+}
+.enroll-entry .enroll-main .enroll-intro, .admin-panel.admin-login > .lobby-card {
+  background: var(--glass);
+  padding: clamp(24px, 4vw, 42px);
+  gap: 20px;
+  border-radius: 24px;
+  box-shadow: var(--shadow-md);
+}
+.admin-login .admin-header, .enroll-entry .enroll-intro-head {
+  justify-content: center;
+  text-align: center;
+  flex-direction: column;
+  align-items: center;
+}
+.enroll-entry .enroll-intro-head h1 { margin-top: 15px; }
+.admin-login .lobby-hint, .enroll-entry .enroll-intro-head p {
+  text-align: center;
+  font-size: .875rem;
+  line-height: 1.7;
+  color: var(--text-muted);
+  margin: 10px auto 0;
+  max-width: 34ch;
+}
+.enroll-entry .enroll-hint { text-align: center; }
+.enroll-entry .enroll-hint a { color: var(--primary-ink); font-weight: 550; text-decoration: none; }
+.enroll-entry .enroll-identity, .admin-login .lobby-row { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.admin-login .lobby-row { margin-top: 22px; }
+.admin-login .lobby-row label { font-size: .8125rem; font-weight: 600; }
+.enroll-entry .enroll-identity .room-input, .admin-login .lobby-row .room-input { width: 100%; min-height: 48px; }
+.enroll-entry .enroll-identity .room-input { text-align: center; font-size: 1.15rem; letter-spacing: .16em; text-transform: uppercase; }
+.enroll-entry .room-input::placeholder { letter-spacing: .05em; font-size: .95rem; }
+.enroll-entry .enroll-identity button, .admin-login .lobby-row button { min-height: 45px; margin-top: 6px; }
+.management-lock { display: grid; place-items: center; background: var(--primary-soft); width: 62px; height: 62px; color: var(--primary); border-radius: 20px; }
+
+/* Enrollment */
+.enroll-page .enroll-main:not(.management-grid) { gap: 18px; }
+.enroll-page:not(.enroll-entry, .enroll-admin-page) .enroll-intro {
+  background: none;
+  border: 0;
+  padding: 9px 2px 5px;
+  box-shadow: none;
+}
+.enroll-page:not(.enroll-entry) .enroll-intro-head { align-items: center; }
+.enroll-page:not(.enroll-entry, .enroll-admin-page) .enroll-intro-head > div { min-width: 0; flex: 1 1 250px; }
+.enroll-page .enroll-identity-card { gap: 17px; }
+.enroll-identify-fields + .enroll-hint { margin-top: 8px; }
+.enroll-page .enroll-card.is-pending { box-shadow: 0 0 0 3px var(--ring); border-color: var(--primary); }
+.enroll-page .enroll-card-head { flex-wrap: wrap; overflow-wrap: anywhere; }
+.enroll-admin-courses { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
+.enroll-admin-page .enroll-intro { padding: 16px 22px; }
+.enroll-admin-actions { width: 100%; }
+.enroll-admin-actions .btn-danger { margin-left: auto; }
+.enroll-admin-page .enroll-sections {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 6px;
+  z-index: 4;
+  position: sticky;
+  top: 8px;
+  max-width: 100%;
+  padding: 6px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.enroll-admin-page .enroll-sections::-webkit-scrollbar { display: none; }
+.enroll-sections button {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font);
+  font-size: .875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.enroll-sections button .ui-icon { flex-shrink: 0; }
+.enroll-sections button:hover {
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+}
+.enroll-sections button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.enroll-sections button[aria-selected="true"] {
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  box-shadow: inset 0 -2px 0 var(--primary);
+}
+.enroll-admin-page .enroll-tab-panel[hidden] { display: none !important; }
+.enroll-tab-panel-add {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.enroll-page .enroll-admin-add-form input { min-width: 0; width: 100%; }
+.enroll-page .enroll-admin-add-card { gap: 17px; }
+.enroll-admin-page .enroll-rule-card, .enroll-admin-page .enroll-lifecycle-card { gap: 18px; }
+.enroll-page .enroll-intro-head .enroll-admin-actions { gap: 10px; }
+@media (min-width: 901px) {
+  .enroll-lifecycle-card:has(.enroll-schedule-form + .enroll-schedule-form) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+  }
+  .enroll-lifecycle-card > :not(.enroll-schedule-form) { grid-column: 1 / -1; }
+  .enroll-schedule-form { padding-top: 16px; border-top: 1px solid var(--border); }
+  .enroll-schedule-form label { flex: 1 1 220px; }
+  .enroll-schedule-form input { width: 100%; }
+}
+
+/* Server administration */
+.admin-panel .admin-actions { flex-wrap: wrap; gap: 10px; }
+.admin-panel .admin-search { gap: 12px; }
+.admin-panel .admin-search label { color: var(--text); font-size: .875rem; font-weight: 600; }
+.admin-panel .admin-search .room-input { width: min(440px, 100%); }
+.admin-panel .admin-stats { grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
+.admin-panel .admin-stats > div {
+  background: var(--glass);
+  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+.admin-stats dt { color: var(--text-muted); font-size: .8125rem; }
+.admin-panel .admin-stats dd { font-size: 1.12rem; font-variant-numeric: tabular-nums; margin-top: 8px; overflow-wrap: anywhere; }
+.admin-panel .admin-table-wrap { border-radius: var(--radius); background: var(--glass); box-shadow: var(--shadow-sm); overflow-x: auto; }
+.admin-panel .admin-table th { background: var(--surface-muted-strong); color: var(--text-muted); }
+.admin-panel .admin-table :is(th, td) { padding: 12px 15px; }
+.admin-panel .admin-table .admin-empty { padding-block: 35px; }
+.admin-panel .admin-app-section { gap: 12px; min-width: 0; }
+
+/* Audit panel and owner transfer */
+.audit-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.audit-heading { min-width: 0; }
+.audit-title { margin: 0; }
+.audit-desc, .audit-note, .audit-count { overflow-wrap: anywhere; }
+.audit-desc { margin: 4px 0 0; }
+.audit-note { margin: 6px 0 0; }
+.audit-count { margin: 8px 0 0; }
+.audit-filters { flex-wrap: wrap; margin: 10px 0; align-items: center; }
+.audit-kind { flex: 0 1 150px; min-width: 110px; }
+.audit-query { flex: 1 1 200px; min-width: 0; }
+.audit-error { overflow-wrap: anywhere; }
+.audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  min-width: 0;
+}
+.audit-entry {
+  display: grid;
+  gap: 4px;
+  padding: 9px 10px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+}
+.audit-entry:first-child { border-top: 0; }
+.audit-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.audit-time { font-size: .75rem; }
+.audit-level, .audit-kind-chip { white-space: nowrap; }
+.audit-level-info { background: var(--info-soft); color: var(--info); }
+.audit-level-warn { background: var(--warning-soft); color: var(--warning); }
+.audit-level-error { background: var(--danger-soft); color: var(--danger-strong); }
+.audit-event { font-size: .75rem; overflow-wrap: anywhere; }
+.audit-seq { font-size: .75rem; opacity: .7; }
+.audit-fields {
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.owner-transfer-form { display: flex; flex-direction: column; gap: 6px; }
+.owner-transfer-label { font-size: .75rem; font-weight: 600; color: var(--text-muted); }
+.owner-transfer-code-input {
+  font-family: var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.owner-transfer-note { margin: 0; }
+.owner-transfer-section.lobby-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.owner-transfer-section.is-compact.lobby-card { padding: 10px 14px; }
+.owner-transfer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.owner-transfer-card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.owner-transfer-code {
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.owner-transfer-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: .75rem;
+  line-height: 1.55;
+}
+.owner-transfer-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.owner-transfer-compact-text { font-size: .8125rem; color: var(--text-muted); }
+.owner-transfer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.owner-transfer-heading { min-width: 0; flex: 1 1 260px; }
+.owner-transfer-heading h2 { margin: 0; font-size: 1rem; }
+.owner-transfer-heading .enroll-hint { margin-top: 4px; }
+
+/* Enrollment import preview */
+.enroll-import-errors {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 2px;
+  font-size: .8125rem;
+  color: var(--danger-strong);
+}
+.enroll-import-preview { display: grid; gap: 8px; }
+.enroll-import-courses {
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: .8125rem;
+}
+.enroll-import-list { margin: 0; padding-left: 1.25rem; display: grid; gap: 2px; }
+
+/* Collect column editor */
+.collect-column-editor {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.collect-column-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.collect-column-required {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: .8125rem;
+  color: var(--text-muted);
+}
+.collect-fill-deadline { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.management-permission-help .management-permission-warning { font-weight: 550; color: var(--text); }
+.enroll-archive-button { white-space: nowrap; }
+
+@media (max-width: 900px) {
+  .management-grid, .collect-builder { grid-template-columns: minmax(0, 1fr); }
+  .management-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .management-tools .management-permission-help { grid-column: 1 / -1; }
+  .managed-empty { min-height: 240px; }
+  .admin-panel .admin-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .enroll-admin-page .enroll-sections { position: static; }
+  .enroll-admin-actions .btn-danger { margin-left: 0; }
+}
+@media (max-width: 710px) {
+  :is(.collect-page, .enroll-page, .admin-panel) { padding-top: max(12px, env(safe-area-inset-top)); gap: 16px; }
+  .management-page-header { padding: 10px 12px; gap: 7px; border-radius: var(--radius); }
+  .management-page-brand { gap: 7px; font-size: 1rem; }
+  .management-page-nav { gap: 0; }
+  .management-page-nav a, .management-page-nav .collect-back-link { font-size: .8125rem; gap: 5px; padding: 8px; }
+  .management-page-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); margin: 6px 0 1px; gap: 12px; }
+  .management-page-heading .app-glyph { width: 44px; height: 44px; }
+  .management-page-heading .btn { grid-column: 1 / -1; min-height: 44px; justify-content: center; }
+  .management-page-heading p { font-size: .8125rem; }
+  .management-grid, .management-tools, .collect-builder { gap: 14px; }
+  .management-tools, .enroll-page .enroll-admin-add-form { grid-template-columns: minmax(0, 1fr); }
+  .enroll-page:not(.enroll-entry, .enroll-admin-page) .enroll-intro-head > div { flex-basis: 130px; }
+  .enroll-page:not(.enroll-entry, .enroll-admin-page) .enroll-intro-head .app-glyph { width: 40px; height: 40px; }
+  .enroll-intro-head .btn-ghost { padding-inline: 4px; }
+  .management-tools .lobby-card { padding: 18px; }
+  .managed-empty { min-height: 175px; padding: 0 2px 12px; }
+  .managed-empty-art { height: 95px; transform: scale(.85); }
+  .enroll-owned-row .app-glyph { display: none; }
+  .enroll-owned-row .collect-form-item { grid-template-columns: minmax(0, 1fr); padding-inline: 8px; }
+  .enroll-owned-row .collect-form-item-meta { white-space: normal; overflow-wrap: anywhere; }
+  .enroll-page .enroll-admin-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .enroll-page .enroll-admin-actions button { padding-inline: 6px; font-size: .8125rem; }
+  .enroll-sections button { padding-inline: 9px; font-size: .8125rem; gap: 5px; min-height: 44px; }
+  .collect-builder-col {
+    display: grid;
+    grid-template-columns: 23px minmax(0, 1fr) auto auto;
+    gap: 10px 7px;
+  }
+  .collect-builder-label { grid-column: 2 / -1; }
+  .collect-builder-type { grid-column: 2; width: 100%; }
+  .collect-builder-options { grid-column: 1 / -1; }
+  .collect-builder-actions { gap: 8px; }
+  .collect-builder-actions > .btn { width: 100%; min-height: 44px; }
+  .collect-builder-hint { text-align: center; }
+  .collect-workspace .collect-topbar { gap: 15px; }
+  .collect-name-field { flex: 1; flex-wrap: wrap; }
+  .collect-workspace .collect-owner-badge { white-space: normal; }
+  .collect-statusbar, .collect-workspace .collect-meta { overflow-wrap: anywhere; }
+  .collect-workspace .collect-summary { padding: 13px; }
+  .collect-actions .collect-more-actions:not([open]) { margin-left: 0; }
+  .admin-panel .admin-stats > div { padding: 11px; }
+  .admin-panel .admin-stats dd { font-size: .95rem; }
+  .admin-panel .admin-search .room-input { flex-basis: 100%; width: 100%; min-width: 0; }
+}
+@media (max-width: 440px) {
+  .management-page-header:has(.management-page-nav > :nth-child(2)) .management-page-brand span { display: none; }
+  .management-page-header:has(.management-page-nav > :nth-child(3)) .management-page-brand span { display: inline; }
+  .management-page-nav:has(> :nth-child(3)) a { padding-inline: 6px; }
+  .management-page-nav:has(> :nth-child(3)) a .ui-icon:not(:first-child) { display: none; }
+  .management-tools .collect-join-row button { padding-inline: 10px; }
+  .enroll-admin-page .enroll-intro { padding: 14px; }
+}
+@media (max-width: 365px) {
+  .management-tools .collect-join-row { flex-direction: column; }
+  .management-tools .collect-join-row .room-input { flex: none; }
+}

@@ -1,5 +1,7 @@
 # 本地 MCP（Model Context Protocol）接入
 
+> 最后核对：2026-12-21，v0.5.0（dev @ `c949b38`）。本文为 MCP 配置与工具参考手册；决策背景见 [decisions.md](./decisions.md)。
+
 `packages/mcp` 是 coLANwrite 的本地 stdio MCP 服务，零第三方依赖，直接通过 HTTP(S) 调用 coLANwrite 的公开/创建者/管理接口，
 把房间、收集表、选课系统与 Excel/CSV 导出暴露为 MCP 工具。它运行在本机，不额外监听端口；任何能继承环境变量的本机 MCP 客户端都可以使用。
 
@@ -165,6 +167,7 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 - `savePath` 指向其他路径：视为完整文件路径，父目录会按需创建；目标已存在且位于 `COLANWRITE_EXPORT_DIR` 之外时拒绝覆盖。
 - 符号链接目标一律拒绝；新目录以 `0700`、文件以 `0600` 尽力设置权限（Windows/受限文件系统不支持时忽略 chmod）。
 - MCP 结果只返回路径与大小，不把 `.xlsx`/`.csv` 以 base64 塞进上下文，避免大文件污染对话上下文。
+- MCP 仍直接调用现有 `GET .../export.xlsx|csv` 流式接口，不创建或轮询 HTTP 后台导出任务（`.../export-jobs`）；Web 端大规模导出已改用后台任务并带任务面板（见 `docs/excel-export.md`）。
 
 ### 进度通知
 

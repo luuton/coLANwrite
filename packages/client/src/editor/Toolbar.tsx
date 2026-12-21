@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { ToolGlyph, WorkspaceIcon } from '../ui/WorkspaceIcon.tsx'
+import { Icon } from '../ui/LobbyIcons.tsx'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
@@ -26,6 +28,45 @@ const HIGHLIGHT_COLORS = [
   { name: '橙色', value: '#fed7aa' },
 ] as const
 
+/** 色板的键盘交互：Escape 关闭并把焦点还给触发按钮，方向键/Home/End 在可用按钮间移动。 */
+function handlePaletteKeyDown(
+  event: ReactKeyboardEvent<HTMLDivElement>,
+  palette: HTMLElement | null,
+  trigger: HTMLElement | null,
+  close: () => void,
+): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    trigger?.focus()
+    return
+  }
+  if (
+    event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' &&
+    event.key !== 'ArrowUp' && event.key !== 'ArrowDown' &&
+    event.key !== 'Home' && event.key !== 'End'
+  ) return
+  if (!palette) return
+  const items = [...palette.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+  if (items.length === 0) return
+  event.preventDefault()
+  const current = items.indexOf(document.activeElement as HTMLButtonElement)
+  let next = current
+  if (current < 0) {
+    next = event.key === 'ArrowUp' || event.key === 'ArrowLeft' || event.key === 'End' ? items.length - 1 : 0
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    next = (current - 1 + items.length) % items.length
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    next = (current + 1) % items.length
+  } else if (event.key === 'Home') {
+    next = 0
+  } else {
+    next = items.length - 1
+  }
+  items[next]?.focus()
+}
+
 interface ToolbarProps {
   editor: Editor | null
   /** 只读模式下禁用全部按钮 */
@@ -38,40 +79,61 @@ interface ToolbarProps {
 interface ToolButton {
   label: string
   title: string
-  isActive: () => boolean
+  groupStart?: boolean
+  active: boolean
   run: () => void
   enabled?: () => boolean
 }
 
+// 提升任务层级、更新表格结构时选区坐标可能不变，直接订阅命令可用性。
+function selectToolState({ editor: current }: { editor: Editor | null }) {
+  if (!current) return null
+  const table = current.isActive('table')
+  const task = current.isActive('taskList')
+  const heading = current.getAttributes('heading')
+  return {
+    bold: current.isActive('bold'), italic: current.isActive('italic'),
+    strike: current.isActive('strike'), underline: current.isActive('underline'),
+    highlight: current.isActive('highlight'),
+    markColor: current.getAttributes('highlight')['color'] as string | undefined,
+    textColor: (current.getAttributes('textStyle')['color'] as string | undefined) ?? '',
+    textAlign: (current.getAttributes('paragraph')['textAlign'] ?? heading['textAlign'] ?? 'left') as string,
+    h1: heading.level === 1 && current.isActive('heading', { level: 1 }),
+    h2: heading.level === 2 && current.isActive('heading', { level: 2 }),
+    h3: heading.level === 3 && current.isActive('heading', { level: 3 }),
+    bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'),
+    quote: current.isActive('blockquote'), code: current.isActive('codeBlock'),
+    codeLanguage: (current.getAttributes('codeBlock')['language'] as string | undefined) ?? '',
+    task: task ? {
+      sink: current.can().sinkListItem('taskItem'),
+      lift: current.can().liftListItem('taskItem'),
+    } : null,
+    table: table ? {
+      addRow: current.can().addRowAfter(),
+      addColumn: current.can().addColumnAfter(),
+      deleteRow: current.can().deleteRow(),
+      deleteColumn: current.can().deleteColumn(),
+      merge: current.can().mergeCells(),
+      split: current.can().splitCell(),
+      toggleHeader: current.can().toggleHeaderRow(),
+      delete: current.can().deleteTable(),
+    } : null,
+    link: current.isActive('link'),
+    undo: current.can().undo?.() ?? false, redo: current.can().redo?.() ?? false,
+  }
+}
+
 export function Toolbar({ editor, disabled = false, paper, onPaperChange }: ToolbarProps) {
   const dialog = useDialog()
-  // TipTap 不会因光标或远端更新让 React 自动重绘工具栏。
-  // 订阅事务，令当前格式、表格上下文和撤销状态跟随实际选区。
-  const state = useEditorState({
-    editor,
-    selector: ({ editor: current }) => current ? {
-      bold: current.isActive('bold'), italic: current.isActive('italic'),
-      strike: current.isActive('strike'), underline: current.isActive('underline'),
-      highlight: current.isActive('highlight'),
-      textColor: (current.getAttributes('textStyle')['color'] as string | undefined) ?? '',
-      textAlign: (current.getAttributes('paragraph')['textAlign']
-        ?? current.getAttributes('heading')['textAlign']
-        ?? 'left') as string,
-      heading: current.getAttributes('heading').level,
-      bullet: current.isActive('bulletList'), ordered: current.isActive('orderedList'),
-      quote: current.isActive('blockquote'), code: current.isActive('codeBlock'),
-      codeLanguage: (current.getAttributes('codeBlock')['language'] as string | undefined) ?? '',
-      table: current.isActive('table'), task: current.isActive('taskList'),
-      link: current.isActive('link'), from: current.state.selection.from, to: current.state.selection.to,
-      undo: current.can().undo?.() ?? false, redo: current.can().redo?.() ?? false,
-    } : null,
-  })
+  const state = useEditorState({ editor, selector: selectToolState })
   // 高亮：按钮开关 + 旁边的小箭头展开调色板。
   // 记住上次选的颜色，这样连续标记同一处不必每次重开调色板。
   // 这些 hooks 必须在下面的 early return 之前调用，否则 editor 从 null 变非 null 时会崩。
   const [pickerOpen, setPickerOpen] = useState(false)
   const [defaultColor, setDefaultColor] = useState<string>(HIGHLIGHT_COLORS[0].value)
   const pickerRef = useRef<HTMLDivElement | null>(null)
+  const highlightTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const highlightPaletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -86,7 +148,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
   const blocked = disabled || editor.isDestroyed
 
   // 光标在已有高亮里时，以其颜色为准，避免"点了却换成别的色"
-  const markColor = editor.getAttributes('highlight')['color'] as string | undefined
+  const markColor = state?.markColor
   const activeColor = markColor ?? defaultColor
 
   /** 取消高亮。光标没有选区时先扩展到整段，否则 unsetHighlight 只影响"接下来输入的字"。 */
@@ -102,13 +164,29 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
     if (blocked || !editor.isEditable) return
     if (color) {
       setDefaultColor(color)
-      editor.chain().focus().setHighlight({ color }).run()
+      const chain = editor.chain().focus()
+      if (editor.state.selection.empty && editor.isActive('highlight')) chain.extendMarkRange('highlight')
+      chain.setHighlight({ color }).run()
       setPickerOpen(false)
       return
     }
     // 无参数时按开关处理：已高亮则取消（含光标落在高亮里的情况），否则用当前颜色标记
     if (editor.isActive('highlight')) clearHighlight()
     else editor.chain().focus().setHighlight({ color: activeColor }).run()
+  }
+
+  const applyTextColor = (color: string): void => {
+    if (blocked || !editor.isEditable) return
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && editor.isActive('textStyle')) chain.extendMarkRange('textStyle')
+    chain.setColor(color).run()
+  }
+
+  const clearTextColor = (): void => {
+    if (blocked || !editor.isEditable) return
+    const chain = editor.chain().focus()
+    if (editor.state.selection.empty && editor.isActive('textStyle')) chain.extendMarkRange('textStyle')
+    chain.unsetColor().run()
   }
 
   const openLink = async () => {
@@ -130,32 +208,33 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
   }
 
   const buttons: ToolButton[] = [
-    { label: 'B', title: '加粗 (Ctrl+B)', isActive: () => editor.isActive('bold'), run: () => editor.chain().focus().toggleBold().run() },
-    { label: 'I', title: '斜体 (Ctrl+I)', isActive: () => editor.isActive('italic'), run: () => editor.chain().focus().toggleItalic().run() },
-    { label: 'S', title: '删除线', isActive: () => editor.isActive('strike'), run: () => editor.chain().focus().toggleStrike().run() },
-    { label: 'U', title: '下划线 (Ctrl+U)', isActive: () => state?.underline ?? false, run: () => editor.chain().focus().toggleUnderline().run() },
-    { label: '高亮', title: '高亮标记', isActive: () => state?.highlight ?? false, run: () => applyHighlight() },
+    { label: 'B', title: '加粗 (Ctrl+B)', active: state?.bold ?? false, run: () => editor.chain().focus().toggleBold().run() },
+    { label: 'I', title: '斜体 (Ctrl+I)', active: state?.italic ?? false, run: () => editor.chain().focus().toggleItalic().run() },
+    { label: 'S', title: '删除线', active: state?.strike ?? false, run: () => editor.chain().focus().toggleStrike().run() },
+    { label: 'U', title: '下划线 (Ctrl+U)', active: state?.underline ?? false, run: () => editor.chain().focus().toggleUnderline().run() },
+    { label: '高亮', title: '高亮标记', active: state?.highlight ?? false, run: () => applyHighlight() },
     // 由 map 里的分支渲染成颜色菜单（开关 + ▾ 调色板）
-    { label: '文字颜色', title: '文字颜色', isActive: () => false, run: () => {} },
-    { label: 'H1', title: '一级标题', isActive: () => editor.isActive('heading', { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
-    { label: 'H2', title: '二级标题', isActive: () => editor.isActive('heading', { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
-    { label: 'H3', title: '三级标题', isActive: () => editor.isActive('heading', { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
-    { label: '左', title: '左对齐', isActive: () => (state?.textAlign ?? 'left') === 'left', run: () => editor.chain().focus().setTextAlign('left').run() },
-    { label: '中', title: '居中对齐', isActive: () => state?.textAlign === 'center', run: () => editor.chain().focus().setTextAlign('center').run() },
-    { label: '右', title: '右对齐', isActive: () => state?.textAlign === 'right', run: () => editor.chain().focus().setTextAlign('right').run() },
-    { label: '•', title: '无序列表', isActive: () => editor.isActive('bulletList'), run: () => editor.chain().focus().toggleBulletList().run() },
-    { label: '1.', title: '有序列表', isActive: () => editor.isActive('orderedList'), run: () => editor.chain().focus().toggleOrderedList().run() },
-    { label: '☑', title: '任务列表', isActive: () => editor.isActive('taskList'), run: () => editor.chain().focus().toggleTaskList().run() },
-    { label: '❝', title: '引用', isActive: () => editor.isActive('blockquote'), run: () => editor.chain().focus().toggleBlockquote().run() },
-    { label: '</>', title: '代码块', isActive: () => editor.isActive('codeBlock'), run: () => editor.chain().focus().toggleCodeBlock().run() },
-    { label: '—', title: '分隔线', isActive: () => false, run: () => editor.chain().focus().setHorizontalRule().run() },
-    { label: '链接', title: '设置链接', isActive: () => editor.isActive('link'), run: () => { void openLink() } },
-    { label: '图片', title: '插入图片链接', isActive: () => false, run: () => { void openImage() } },
-    { label: '表格', title: '插入表格', isActive: () => false, enabled: () => !state?.table, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { label: '文字颜色', title: '文字颜色', active: false, run: () => {} },
+    { label: 'H1', title: '一级标题', groupStart: true, active: state?.h1 ?? false, run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
+    { label: 'H2', title: '二级标题', active: state?.h2 ?? false, run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+    { label: 'H3', title: '三级标题', active: state?.h3 ?? false, run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { label: '左', title: '左对齐', groupStart: true, active: (state?.textAlign ?? 'left') === 'left', run: () => editor.chain().focus().setTextAlign('left').run() },
+    { label: '中', title: '居中对齐', active: state?.textAlign === 'center', run: () => editor.chain().focus().setTextAlign('center').run() },
+    { label: '右', title: '右对齐', active: state?.textAlign === 'right', run: () => editor.chain().focus().setTextAlign('right').run() },
+    { label: '•', title: '无序列表', groupStart: true, active: state?.bullet ?? false, run: () => editor.chain().focus().toggleBulletList().run() },
+    { label: '1.', title: '有序列表', active: state?.ordered ?? false, run: () => editor.chain().focus().toggleOrderedList().run() },
+    { label: '☑', title: '任务列表', active: !!state?.task, run: () => editor.chain().focus().toggleTaskList().run() },
+    { label: '❝', title: '引用', active: state?.quote ?? false, run: () => editor.chain().focus().toggleBlockquote().run() },
+    { label: '</>', title: '代码块', active: state?.code ?? false, run: () => editor.chain().focus().toggleCodeBlock().run() },
+    { label: '—', title: '分隔线', active: false, run: () => editor.chain().focus().setHorizontalRule().run() },
+    { label: '链接', title: '设置链接', groupStart: true, active: state?.link ?? false, run: () => { void openLink() } },
+    { label: '图片', title: '插入图片链接', active: false, run: () => { void openImage() } },
+    { label: '表格', title: '插入表格', active: false, enabled: () => !state?.table, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
   ]
 
   return (
     <div className="toolbar" role="toolbar" aria-label="编辑工具栏">
+      <div className="toolbar-track">
       {buttons.map((b) => {
         if (b.label === '文字颜色') {
           return (
@@ -168,14 +247,8 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
               disabled={blocked || !editor.isEditable}
               swatchSuffix="文字"
               clearLabel="清除文字颜色"
-              onPick={(color) => {
-                if (blocked || !editor.isEditable) return
-                editor.chain().focus().setColor(color).run()
-              }}
-              onClear={() => {
-                if (blocked || !editor.isEditable) return
-                editor.chain().focus().unsetColor().run()
-              }}
+              onPick={applyTextColor}
+              onClear={clearTextColor}
             />
           )
         }
@@ -183,55 +256,66 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
           return (
             <button
               key={b.label}
+              data-group-start={b.groupStart}
               type="button"
               title={b.title}
               aria-label={b.title}
-              aria-pressed={b.isActive()}
-              className={b.isActive() ? 'tool-btn is-active' : 'tool-btn'}
+              aria-pressed={b.active}
+              className={b.active ? 'tool-btn is-active' : 'tool-btn'}
               disabled={blocked || (b.enabled ? !b.enabled() : false)}
               // 用 onMouseDown + preventDefault，避免点击按钮时编辑器失焦导致选区丢失
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => { if (!blocked && editor.isEditable) b.run() }}
             >
-              {b.label}
+              <ToolGlyph label={b.label} />
             </button>
           )
         }
         // 高亮做成「开关 + 小箭头」的组合控件，调色板浮在按钮下方
         return (
-          <div key="highlight" className="highlight-tools" ref={pickerRef}>
+          <div
+            key="highlight"
+            className="highlight-tools"
+            ref={pickerRef}
+            onKeyDown={(e) => {
+              if (!pickerOpen) return
+              handlePaletteKeyDown(e, highlightPaletteRef.current, highlightTriggerRef.current, () => setPickerOpen(false))
+            }}
+          >
             <button
               type="button"
               title={b.title}
               aria-label={b.title}
-              aria-pressed={b.isActive()}
-              className={b.isActive() ? 'tool-btn is-active' : 'tool-btn'}
+              aria-pressed={b.active}
+              className={b.active ? 'tool-btn is-active' : 'tool-btn'}
               disabled={blocked}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => b.run()}
             >
-              {b.label}
+              <ToolGlyph label={b.label} />
             </button>
             <button
+              ref={highlightTriggerRef}
               type="button"
               className="tool-btn tool-btn-caret"
               title="选择高亮颜色"
               aria-label="选择高亮颜色"
+              aria-haspopup="true"
               aria-expanded={pickerOpen}
               disabled={blocked}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setPickerOpen((v) => !v)}
             >
-              ▾
+              <Icon name="down" size={12} />
             </button>
             {pickerOpen && (
-              <div className="highlight-palette" role="group" aria-label="高亮颜色">
+              <div className="highlight-palette" role="group" aria-label="高亮颜色" ref={highlightPaletteRef}>
                 {HIGHLIGHT_COLORS.map((c) => (
                   <button
                     key={c.value}
                     type="button"
                     className={markColor === c.value ? 'swatch is-active' : 'swatch'}
-                    style={{ background: c.value }}
+                    style={{ '--swatch-color': c.value } as CSSProperties}
                     title={c.name}
                     aria-label={c.name + '高亮'}
                     onMouseDown={(e) => e.preventDefault()}
@@ -263,7 +347,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().undo().run() }}
       >
-        ↶
+        <WorkspaceIcon name="undo" />
       </button>
       <button
         type="button"
@@ -274,23 +358,42 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().redo().run() }}
       >
-        ↷
+        <WorkspaceIcon name="redo" />
       </button>
+      <div className="toolbar-end">
+        {state?.task && (
+          <div className="task-tools" role="group" aria-label="任务层级">
+            <button type="button" className="tool-btn" aria-label="缩进任务" title="缩进任务 (Tab)"
+              disabled={blocked || !state.task.sink} onMouseDown={e => e.preventDefault()}
+              onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().sinkListItem('taskItem').run() }}>
+              <WorkspaceIcon name="indent" size={16} /><span>缩进任务</span>
+            </button>
+            <button type="button" className="tool-btn" aria-label="减少任务缩进" title="减少任务缩进 (Shift+Tab)"
+              disabled={blocked || !state.task.lift} onMouseDown={e => e.preventDefault()}
+              onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().liftListItem('taskItem').run() }}>
+              <WorkspaceIcon name="outdent" size={16} /><span>减少缩进</span>
+            </button>
+          </div>
+        )}
+        {paper && onPaperChange && (
+          <PageThemeMenu paper={paper as PageThemeId} disabled={editor.isDestroyed} onPick={onPaperChange} />
+        )}
+      </div>
       {state?.table && (
         <div className="table-tools" role="group" aria-label="表格编辑">
           <span className="table-tools-label">表格</span>
           {([
-            ['下方插入行', () => editor.can().addRowAfter(), () => editor.chain().focus().addRowAfter().run()],
-            ['右侧插入列', () => editor.can().addColumnAfter(), () => editor.chain().focus().addColumnAfter().run()],
-            ['删除行', () => editor.can().deleteRow(), () => editor.chain().focus().deleteRow().run()],
-            ['删除列', () => editor.can().deleteColumn(), () => editor.chain().focus().deleteColumn().run()],
-            ['合并单元格', () => editor.can().mergeCells(), () => editor.chain().focus().mergeCells().run()],
-            ['拆分单元格', () => editor.can().splitCell(), () => editor.chain().focus().splitCell().run()],
-            ['切换表头行', () => editor.can().toggleHeaderRow(), () => editor.chain().focus().toggleHeaderRow().run()],
-            ['删除表格', () => editor.can().deleteTable(), () => editor.chain().focus().deleteTable().run()],
+            ['下方插入行', state.table.addRow, () => editor.chain().focus().addRowAfter().run()],
+            ['右侧插入列', state.table.addColumn, () => editor.chain().focus().addColumnAfter().run()],
+            ['删除行', state.table.deleteRow, () => editor.chain().focus().deleteRow().run()],
+            ['删除列', state.table.deleteColumn, () => editor.chain().focus().deleteColumn().run()],
+            ['合并单元格', state.table.merge, () => editor.chain().focus().mergeCells().run()],
+            ['拆分单元格', state.table.split, () => editor.chain().focus().splitCell().run()],
+            ['切换表头行', state.table.toggleHeader, () => editor.chain().focus().toggleHeaderRow().run()],
+            ['删除表格', state.table.delete, () => editor.chain().focus().deleteTable().run()],
           ] as const).map(([label, canRun, run]) => (
             <button key={label} type="button" className="tool-btn" aria-label={label} title={label}
-              disabled={blocked || !canRun()} onMouseDown={e => e.preventDefault()}
+              disabled={blocked || !canRun} onMouseDown={e => e.preventDefault()}
               onClick={() => { if (!blocked && editor.isEditable) run() }}>{label}</button>
           ))}
         </div>
@@ -316,19 +419,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
           </select>
         </div>
       )}
-      {state?.task && (
-        <div className="table-tools" role="group" aria-label="任务层级">
-          <button type="button" className="tool-btn" aria-label="缩进任务" title="缩进任务 (Tab)"
-            disabled={blocked || !editor.can().sinkListItem('taskItem')} onMouseDown={e => e.preventDefault()}
-            onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().sinkListItem('taskItem').run() }}>缩进任务</button>
-          <button type="button" className="tool-btn" aria-label="减少任务缩进" title="减少任务缩进 (Shift+Tab)"
-            disabled={blocked || !editor.can().liftListItem('taskItem')} onMouseDown={e => e.preventDefault()}
-            onClick={() => { if (!blocked && editor.isEditable) editor.chain().focus().liftListItem('taskItem').run() }}>减少缩进</button>
-        </div>
-      )}
-      {paper && onPaperChange && (
-        <PageThemeMenu paper={paper as PageThemeId} disabled={blocked} onPick={onPaperChange} />
-      )}
+      </div>
     </div>
   )
 }
@@ -449,6 +540,8 @@ function ColorMenu({
 }: ColorMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const paletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -460,13 +553,22 @@ function ColorMenu({
   }, [open])
 
   return (
-    <div className="color-menu" ref={rootRef}>
+    <div
+      className="color-menu"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (!open) return
+        handlePaletteKeyDown(e, paletteRef.current, triggerRef.current, () => setOpen(false))
+      }}
+    >
       <button
         type="button"
         className={activeColor ? 'tool-btn is-active' : 'tool-btn'}
         title={title}
         aria-label={title}
         aria-pressed={!!activeColor}
+        aria-haspopup="true"
+        aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
@@ -474,25 +576,27 @@ function ColorMenu({
         <span className="color-menu-glyph">{label}</span>
       </button>
       <button
+        ref={triggerRef}
         type="button"
         className="tool-btn tool-btn-caret"
         title={title}
         aria-label={title + '色板'}
+        aria-haspopup="true"
         aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
       >
-        ▾
+        <Icon name="down" size={12} />
       </button>
       {open && (
-        <div className="highlight-palette" role="group" aria-label={title}>
+        <div className="highlight-palette" role="group" aria-label={title} ref={paletteRef}>
           {colors.map((color) => (
             <button
               key={color.value}
               type="button"
               className={activeColor === color.value ? 'swatch is-active' : 'swatch'}
-              style={{ background: color.value }}
+              style={{ '--swatch-color': color.value } as CSSProperties}
               title={color.name}
               aria-label={color.name + swatchSuffix}
               onMouseDown={(e) => e.preventDefault()}
@@ -537,6 +641,8 @@ interface PageThemeMenuProps {
 function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const paletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -548,28 +654,37 @@ function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
   }, [open])
 
   return (
-    <div className="page-theme-menu" ref={rootRef}>
+    <div
+      className="page-theme-menu"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (!open) return
+        handlePaletteKeyDown(e, paletteRef.current, triggerRef.current, () => setOpen(false))
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className="tool-btn page-theme-btn"
         title="页面底色（仅本机显示）"
         aria-label="页面底色"
+        aria-haspopup="true"
         aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="page-theme-dot" style={{ background: pageThemeValue(paper) }} />
-        页面 ▾
+        页面 <Icon name="down" size={12} />
       </button>
       {open && (
-        <div className="highlight-palette page-theme-palette" role="group" aria-label="页面底色">
+        <div className="highlight-palette page-theme-palette" role="group" aria-label="页面底色" ref={paletteRef}>
           {PAGE_THEMES.map((theme) => (
             <button
               key={theme.id}
               type="button"
               className={paper === theme.id ? 'swatch is-active' : 'swatch'}
-              style={{ background: theme.value }}
+              style={{ '--swatch-color': theme.value } as CSSProperties}
               title={theme.name}
               aria-label={theme.name + '页面底色'}
               onMouseDown={(e) => e.preventDefault()}

@@ -10,7 +10,10 @@ import type * as Y from 'yjs'
 import {
   listSheets,
   normalizeSheetCell,
-  readSheetSnapshot,
+  readSheetEntries,
+  readSheetRules,
+  sheetColumnName,
+  trimSheetGrid,
   uniqueSheetName,
   type SheetCell,
   type SheetImportInput,
@@ -21,6 +24,7 @@ import {
   streamXlsx,
   type XlsxSheet,
 } from '@colanwrite/shared/xlsx'
+import { calculateSheet } from './calculation.ts'
 
 /** 单个导入文件大小上限：5 MB */
 export const MAX_XLSX_IMPORT_BYTES = 5 * 1024 * 1024
@@ -278,7 +282,8 @@ export async function loadXlsxWorkbook(file: File): Promise<SheetImportInput[]> 
 
 /** 读取单个工作表用于导出的二维快照（全空返回 []） */
 export function sheetExportRows(doc: Y.Doc, sheetId: string): SheetCell[][] {
-  return readSheetSnapshot(doc, sheetId)
+  // 在完整网格上重算后再裁剪，否则引用当前空白区域会被误判为越界。
+  return trimSheetGrid(calculateSheet(readSheetEntries(doc, sheetId)))
 }
 
 /**
@@ -288,7 +293,7 @@ export function sheetExportRows(doc: Y.Doc, sheetId: string): SheetCell[][] {
  * 共享层 planWorkbookTables 会在空表/单行表（rowCount < 2）或表头不是非空、
  * 互不重复（大小写不敏感）的字符串时自动跳过该表且不抛错；用 table: true
  * 自动分配全工作簿唯一的 Table1…，不会触发显式表名非法/重复的错误。
- * 电子表格房间只保存原始单元格值、没有列类型元数据，故不臆测 dataValidations。
+ * 导出的列表仅来自用户明确设置的验证规则。工作表范围包含规则覆盖的空白单元格。
  */
 function collectWorkbookXlsxSheets(doc: Y.Doc): XlsxSheet[] {
   const infos = listSheets(doc)
@@ -304,7 +309,14 @@ function collectWorkbookXlsxSheets(doc: Y.Doc): XlsxSheet[] {
       usedNames.add(name)
       const snapshot = sheetExportRows(doc, info.id)
       const rows: SheetCell[][] = snapshot.length > 0 ? snapshot : [[null]]
-      sheets.push({ name, rows, table: true })
+      const dataValidations = [...readSheetRules(doc, info.id)].map(([col, rule]) => {
+        const letter = sheetColumnName(col)
+        while (rows.length <= rule.end) rows.push([])
+        while (rows[rule.end]!.length <= col) rows[rule.end]!.push(null)
+        const sqref = `${letter}${rule.start + 1}:${letter}${rule.end + 1}`
+        return { sqref, options: rule.options }
+      })
+      sheets.push({ name, rows, table: true, dataValidations })
     }
   }
 

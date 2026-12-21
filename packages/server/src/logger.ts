@@ -258,11 +258,13 @@ export class Logger {
   debug(event: string, fields?: LogFields): void { this.emit("debug", event, fields) }
 
   private emit(level: LogLevel, event: string, fields?: LogFields): void {
-    if (!this.isEnabled(level)) return
+    const output = this.isEnabled(level)
+    const audit = auditLogListeners.size > 0 && level !== "debug" && isAuditScope(this.scope)
+    if (!output && !audit) return
     const ts = this.now().toISOString()
     const payload = normalizeFields(fields)
 
-    if (level !== "debug" && isAuditScope(this.scope)) {
+    if (audit) {
       const record: AuditLogEvent = { ts, level, scope: this.scope, event, fields: { ...payload } }
       for (const listener of [...auditLogListeners]) {
         try {
@@ -270,6 +272,7 @@ export class Logger {
         } catch { /* 审计订阅失败不得影响业务日志或请求处理 */ }
       }
     }
+    if (!output) return
     if (this.format === "json") {
       this.write(JSON.stringify({ ts, level, scope: this.scope, event, ...payload }), level)
       return

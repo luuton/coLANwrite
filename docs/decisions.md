@@ -1,6 +1,8 @@
 # 技术决策记录
 
-本文件记录经过实测验证的关键决策，避免后续重复踩坑。完整论证见 [project.md](../project.md)。
+本文件记录经过实测验证的关键决策，避免后续重复踩坑。背景与实测数据见 [project.md](../project.md)，功能操作与当前限制见各专题文档；**最后核对：2026-12-21，v0.5.0（dev @ `c949b38`）**。
+
+> 状态说明：未标注“已取代/已更新”的 ADR 仍然有效；历史 ADR 中与后续加固冲突的限制，以 **ADR-020** 及源码/测试为准（已在对应条目内注明）。ADR-020 同时记录 2026-12-18/19 的连续加固与补丁，作为决策/变更档案保留。
 
 ## ADR-001：全栈 TypeScript
 
@@ -150,7 +152,7 @@ nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每�
 
 **理由**：短码/房间号只适合定位资源，不应等价于读取全部填写内容或名单的权限；服务端只存摘要可避免数据目录泄漏即拿到管理权。
 将凭证保存在本机与现有房间所有者凭证模型一致，无需账号系统即可立即落地私密默认。
-**限制**：创建者凭证丢失后无法找回（故意设计，不提供后门）；多设备管理需要后续导出/导入或账号体系。
+**限制**：创建者凭证丢失后无法找回（故意设计，不提供后门）；多设备管理可通过 ADR-020 的一次性转移码换机并轮换旧凭证，仍没有账号体系或找回后门。
 采用完整服务并需要 `/api/forms`、`/api/enroll/systems`，P2P-only 模式无法创建/管理这两类应用。
 
 ## ADR-014：选课系统多系统隔离、管理后台/学生端分离与身份识别接口
@@ -165,13 +167,13 @@ nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每�
   可由 `StackOptions.enrollIdentityVerifier` 注入替换；默认 `LocalPlaceholderIdentityVerifier` 仅校验学号格式并标记
   `provisional:true`。`POST /api/enroll/systems/:id/identify` 成功返回短效 `identityToken`；选课/退课必须携带
   `identityToken`（服务端从 token 解析学号，忽略请求体自报 `studentId`），带身份的公开查询用 `Authorization: Bearer`。
-  身份 token 只存服务端内存（TTL 2 小时、最多 5000 个、按系统绑定），不落盘，重启后需重新识别。
+  身份 token 默认使用 HMAC-SHA256 无状态签名并绑定系统与实例（默认 TTL 2 小时，密钥存于 `0600` 密钥环或环境变量），**已被 ADR-020 更新**：不再仅存内存，服务重启后仍可校验，删除系统或同短码重建会拒绝旧 token（初版“仅内存、重启需重新识别”已不适用）。
 - 前端把身份 token 存 `sessionStorage`、学号输入存 `localStorage`；收到 401 时清掉本机会话身份并回到识别表单。
   管理后台 `/enroll/admin?system=<短码>` 在浏览器缺少本机创建者凭证时只显示"仅创建者可见"，不请求管理接口。
 
 **理由**：把完整名单从学生端与广播帧移除，使公开短码只能用于选课和看名额；身份接口抽象让占位实现可平滑替换为
-校园统一认证/SSO，同时不改变选课裁决或前端协议；短效内存 token 避免把学号或认证票据长期持久化。
-**限制**：占位实现不验证真实身份，仅用于局域网演示/联调；接入真实认证需要实现 verifier 并在识别请求中提供相应票据字段。
+校园统一认证/SSO，同时不改变选课裁决或前端协议；短效签名 token 避免把学号或认证票据长期持久化。
+**限制**：占位实现不验证真实身份，仅用于局域网演示/联调；生产环境默认 fail-closed（`NODE_ENV=production`，ADR-020），接入真实认证需要实现 verifier 并在识别请求中提供相应票据字段。
 
 ## ADR-015：统一短码入房入口、应用房间纳入服务端后台与选课系统删除
 
@@ -225,13 +227,13 @@ nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每�
 - 选课系统 `EnrollSystem` 增加 `studentIdPattern`（默认 `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`）与 `studentIdHint`（最多 80 字，空串表示无自定义提示），并随 `enroll.json` v2 持久化；旧 v2 缺失字段时回退默认规则/空提示，保证已有系统平滑升级。正则按整串匹配（统一编译为 `^(?:<pattern>)$`），限制 120 字符，禁止换行/控制字符，并对嵌套/重复量词做保守拒绝（如 `(a+)+`、`(\w*)*`、`(a|aa)+`），避免异常回溯。
 - 共享层保留通用 `normalizeStudentIdCandidate`（仅去首尾空白、长度 ≤64、拒绝控制字符）供持久化名单/响应/nonce 使用，规则校验由系统 `studentIdPattern` 负责：`identify` 先校验输入再交给 `EnrollIdentityVerifier`，verifier 返回的学号仍必须匹配规则；规则变更不回改旧名单，已选学生仍可 `drop`，但 `enroll` 必须匹配当前规则，避免规则收紧后旧学生被困在名单里。创建者通过 `POST /api/enroll/systems/:id/identity-config`（Bearer）调用 `setStudentIdRule`：有变化才递增 `stateVersion`、持久化并广播；公开快照随广播同步新规则与提示。
 - 前端管理后台增加“学生标识校验规则（可视化配置）”卡片：预设定式、正则输入与实时校验状态、示例输入实时匹配测试、学生端提示输入、保存与恢复默认正则；学生端显示当前规则与提示（无提示时对默认规则显示旧说明，对自定义规则显示“需完整匹配”说明），输入/提交使用同一共享校验函数。
-- Excel 导出采用零依赖真正的 Office Open XML `.xlsx`：`packages/shared/src/xlsx.ts` 手写 STORED ZIP（CRC32、本地头、中央目录、EOCD、固定时间戳可复现）与 OOXML 文件（Content_Types、rels、workbook、styles、worksheets）；字符串用 inlineStr（XML 转义、去控制字符、32767 截断），数字/布尔用原生单元格，表头加粗、冻结首行、估算列宽，并校验工作表名（≤31、非法字符、重名）与文件名清洗。服务端 `excel-export.ts` 组装选课结果（系统信息/课程汇总/选课名单）与收集表结果（填写数据/统计汇总/选项统计，排除墓碑行、复用一次扫描的 `exportData` 统计）。
+- Excel 导出采用零依赖真正的 Office Open XML `.xlsx`：`packages/shared/src/xlsx.ts` 手写 ZIP（CRC32、本地头、中央目录、EOCD、固定时间戳可复现；**已被 ADR-020 更新**：支持 DEFLATE 压缩与分块流式写入，默认同步 API 仍可用 STORED）与 OOXML 文件（Content_Types、rels、workbook、styles、worksheets）；字符串用 inlineStr（XML 转义、去控制字符、32767 截断），数字/布尔用原生单元格，表头加粗、冻结首行、估算列宽，并校验工作表名（≤31、非法字符、重名）与文件名清洗。服务端 `excel-export.ts` 组装选课结果（系统信息/课程汇总/选课名单）与收集表结果（填写数据/统计汇总/选项统计，排除墓碑行、复用一次扫描的 `exportData` 统计）。
 - 新增创建者导出路由 `GET /api/enroll/systems/:id/export.xlsx` 与 `GET /api/forms/:id/export.xlsx`（Bearer 创建者凭证；401/403/404 语义复用 owner 鉴权），响应统一 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`、ASCII 回退与 RFC 5987 UTF-8 `Content-Disposition`、`Cache-Control: no-store`、`X-Content-Type-Options: nosniff` 并暴露 Content-Disposition；成功后写审计事件 `enroll-exported` / `collect-exported`。前端管理后台/创建者工作区提供“导出 Excel”按钮，经 Blob 与隐藏 anchor 下载；服务端文件名保留代码/标题净化结果。
 - 新增 `packages/mcp` 本地 stdio MCP 服务（`npm run mcp`），使用按行分隔 JSON-RPC 2.0，实现 `initialize`、通知静默、`ping`、`tools/list`、`tools/call`；stdout 只写协议，stderr 输出诊断（`COLANWRITE_MCP_DEBUG=1`）。零第三方依赖，用 `node:http/https` 调用服务端（支持自签本地 CA：`COLANWRITE_CA_FILE`，本机回环无 CA 时放宽校验，`COLANWRITE_TLS_INSECURE` 仅作显式兜底）；管理令牌只从 `COLANWRITE_ADMIN_TOKEN` 读取，owner 凭证可传工具参数或从 `COLANWRITE_OWNER_TOKENS`/`COLANWRITE_OWNER_TOKENS_FILE` 的 `<kind>:<短码>` 或短码映射解析；导出工具写入 `COLANWRITE_EXPORT_DIR` 或 `savePath` 并只返回路径/文件名/字节数，避免 base64 污染上下文。
 
 **理由**：教师需要按班级实际学号格式（纯数字、邮箱、带字母前缀等）配置规则，并能可视化测试后再应用到学生端；保留旧名单退课能力是避免“改规则导致学生无法退课”的公平性要求。真正 `.xlsx` 可被 Excel/WPS/LibreOffice 直接打开且数字列可统计，零依赖实现避免沉重依赖与联网；一次扫描导出保证导出与汇总口径一致。MCP 让本地 AI 助手能安全地管理房间、收集表、选课系统与导出，且凭证不进入工具参数/日志。
 
-**限制**：正则危险结构校验是保守启发式，不等同于形式化安全证明（复杂模式可后续引入 worker 超时或安全正则引擎）；身份识别仍是占位实现，任意匹配正则的标识都可识别，生产需接入真实 verifier。`.xlsx` 采用 STORED 压缩且一次性在内存构造，超大工作簿会占用较多内存/体积；不支持 Excel 交互式表格、筛选、日期数值/图表。MCP 仅提供本地 stdio，不提供远程传输；本机凭证映射文件需自行限制权限，创建者凭证丢失后仍无找回后门。
+**限制**（已按后续迭代更新）：正则校验已升级为安全正则子集校验（ADR-020），仍缺少 worker/RE2 超时隔离；身份识别生产环境默认 fail-closed，真实认证需接入 verifier。`.xlsx` 服务端默认 DEFLATE 并支持流式响应，浏览器异步导出支持 DEFLATE/STORED 回退，交互式表格/AutoFilter/日期与数字语义格式/收集表下拉验证已实现（ADR-020）；超大工作簿仍整体驻留内存，仍不支持公式引擎、图表/透视/条件格式、服务端跨资源归档与 ZIP64。MCP 仅提供本地 stdio，不提供远程传输/OAuth；本机凭证映射文件需自行限制权限，创建者凭证丢失后仍无找回后门。
 
 ## ADR-018：电子表格独立房间类型、Yjs 稀疏网格与 .xlsx 导入导出
 
@@ -240,12 +242,12 @@ nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每�
 - `rooms.json` 升级为 v2：房间记录增加 `kind`；加载同时接受 v1/v2，v1 缺少 `kind` 的记录按 `doc` 兼容读取，之后写回 v2；其他格式/版本错误仍拒绝加载。表格房间继续使用 `<短码>.ydoc` 落盘，并复用短码、口令、观察者、邀请、P2P/服务器模式、离线缓存与服务端持久化。
 - 数据模型（`packages/shared/src/sheet.ts`）：`doc.getArray('sheets')`（`Y.Array`）→ 每个工作表是 `Y.Map`（`id`、`name`、`colCount`、`rows`），`rows` 是 `Y.Array<Y.Map<SheetCell>>`；每个行 `Y.Map` 的 key 是列序号字符串（`'0'`、`'1'`…），value 是原始标量 `string | 有限 number | boolean`。空单元格不存 key（稀疏），设为 `null` 时删除 key；字符串去除非法 XML 控制字符并截断到 32767 个 UTF-16 码元（不拆代理对）；以 `=` 开头的字符串按普通文本保存。只保存用户输入的原始标量，**不保存派生值**，当前没有公式引擎。改一个单元格只写对应行 `Y.Map` 的一个 key；同一单元格并发写入由 Yjs 收敛为单个值（不是逐字符合并）。插入/删除列按行平移该行 `Y.Map` 的列 key（O(行数) 局部写入），行增删走 `Y.Array`。工作表名清洗控制字符与 `\ / ? * [ ] :`、去首尾单引号、截断 31 字符、大小写不敏感去重，至少保留 1 个工作表；默认 `Sheet1` 为 200 行 × 26 列；工作簿上限 20 个工作表、每表 2000 行 × 100 列、全工作簿非空单元格 20000 个。UI 按可视区域虚拟化渲染行。
 - `.xlsx` 导入在浏览器本地完成（`packages/client/src/ui/Sheet/xlsxIo.ts` + `SheetWorkspace.tsx`）：仅接受 `.xlsx`，`.xls` 与 `.xlsm` 明确拒绝并提示另存为 `.xlsx`；文件上限 5 MB；读取 ZIP 中央目录做安全预检（拒绝非 ZIP/截断/多卷/ZIP64、条目 > 500、解压总量 > 20 MB、解压 > 10 MB 且压缩比 > 100 的 zip bomb），解析按需动态加载 `read-excel-file/browser`（ZIP 处理依赖 `fflate`）。只读取文本、数字、布尔与日期值（日期转为可读文本）；**不执行公式/宏**，公式只保留导入时解析库返回的缓存结果值，本版本不计算公式。当前工作簿非空单元格数为 0 时 `replaceSheets` 整体替换工作表，否则 `appendSheets` 追加并去重，均受工作簿上限约束；导入在浏览器本地进行，不上传服务器、不调用服务端接口；观察者不可导入。
-- `.xlsx` 导出在浏览器本地生成（`buildWorkbookXlsx()`）：遍历全部工作表，取裁剪到最后一个非空行/列的二维快照，复用 `packages/shared/src/xlsx.ts` 的零依赖 `buildXlsx()`（STORED ZIP、固定时间戳、首行加粗/冻结首行、估算列宽）；文本按 `inlineStr` 写入（转义 XML、去控制字符、32767 截断），数字/布尔写原生单元格，不生成 `<f>` 公式元素；文件名遵循 `<短码>-<YYYYMMDD>.xlsx`。只读观察者可导出（只读快照，不写文档、不产生协同更新），文件由浏览器直接下载。
-- 未做：公式引擎与重算、旧版 `.xls`/宏 `.xlsm` 解析、单元格格式/合并单元格/批注/图片、Excel 图表/透视表/条件格式/筛选/数据验证、完整 Excel 往返、百万行级数据处理。
+- `.xlsx` 导出在浏览器本地生成（**已被 ADR-020 更新**：UI 使用异步 `buildWorkbookXlsxAsync()`，优先 `CompressionStream('deflate-raw')` 生成 DEFLATE 条目，不支持或失败时回退同步 `buildWorkbookXlsx()`/STORED；字节仍整体内存组装）：遍历全部工作表，取裁剪到最后一个非空行/列的二维快照，复用 `packages/shared/src/xlsx.ts` 的零依赖生成器（固定时间戳、首行加粗/冻结首行、估算列宽）；文本按 `inlineStr` 写入（转义 XML、去控制字符、32767 截断），数字/布尔写原生单元格，不生成 `<f>` 公式元素；文件名遵循 `<短码>-<YYYYMMDD>.xlsx`。只读观察者可导出（只读快照，不写文档、不产生协同更新），文件由浏览器直接下载；合法表头且至少两行的数据表启用交互式表格（ListObject + AutoFilter），空表/单行/非法或重复表头自动跳过。
+- 未做：公式引擎与重算、旧版 `.xls`/宏 `.xlsm` 解析、单元格格式/合并单元格/批注/图片、Excel 图表/透视表/条件格式/dataValidations 列表验证、完整 Excel 往返、百万行级数据处理。
 
 **理由**：电子表格的数据模型（稀疏网格、行/列结构操作）与 TipTap/ProseMirror 富文本文档节点完全不同，作为独立房间类型（`kind='sheet'`）可共用短码/口令/观察者/同步与落盘基础设施，又避免把两种 Y.Doc 结构混在同一文档里。行 `Y.Map` + 稀疏 key 让单格编辑只产生小增量、空单元格不占存储，并避免早期设想的嵌套 `Y.Array` 在插入列时需要遍历每一行数组重建的开销；只存原始标量避免派生值与源数据在并发合并后不一致。浏览器本地解析/生成符合“不托管用户数据”定位，也避免为服务端引入解析依赖；ZIP 预检和大小/单元格上限约束压缩炸弹、内存与同步体积；`inlineStr` 写入不生成公式元素，可防止导入/导出的 `=` 文本被 Excel 当公式执行。
 
-**限制**：当前不计算公式（导入时仅保留缓存结果值），不保留公式字符串；同一单元格并发编辑按 Yjs 收敛为单值而非逐字符合并；插入/删除列为 O(行数) 写入；导出沿用 STORED ZIP，文件体积较大且一次性在内存构造；日期以文本保存，不能按 Excel 日期数值排序；不支持 `.xls`/`.xlsm`、图表、透视、条件格式、数据验证、合并单元格与样式保真；P2P 手动输入短码默认按文档处理，服务器模式才由服务端权威判定房间类型。
+**限制**（已按后续迭代更新）：当前不计算公式（导入时仅保留缓存结果值），不保留公式字符串；同一单元格并发编辑按 Yjs 收敛为单值而非逐字符合并；插入/删除列为 O(行数) 写入；浏览器导出已用异步 DEFLATE + STORED 回退（字节仍内存组装），日期按文本保存，不能按 Excel 日期数值排序；仍不支持 `.xls`/`.xlsm`、图表、透视、条件格式、列表数据验证、合并单元格与样式保真；P2P 手动输入短码默认按文档处理，服务器模式才由服务端权威判定房间类型。
 
 ## ADR-019：文档 Word（.docx）导入导出
 
@@ -276,7 +278,20 @@ nonce 幂等缓存按 `${systemId}:${nonce}` 隔离并随状态持久化（每�
 - **MCP 服务集成（P2-3）**：新增 `owned_resources` 只读资源发现（仅返回配置凭证存在性与公开摘要，不泄露 token）、`resources/list|read|templates/list` 与 `prompts/list|get`、导出工具可选 `includeSummary`（仅脱敏计数，无名单/字节）；MCP 配置/HTTP 错误中文化、`COLANWRITE_URL` 根地址校验、令牌映射规范化与输出脱敏，模板 `.mcp.example.json` 不提交密钥；仅本地 stdio，不支持远程 Streamable HTTP/OAuth。运维日志新增可选 `LOG_FILE` 按大小轮转（默认 5 MiB、3 个历史文件、`0600`），失败回退 stderr，错误对象保留 `code`/`syscall`；管理面板/创建者列表支持搜索，教学大厅可切换协作模式，选课学生端显示开始倒计时并优化窄屏布局。
 
 - **2026-12-18 后续补丁（连接检测 / 回归测试 / 批量 CSV / 本地表格 / 结束归档）**：`StatusBadge` 的 `ServerCheck` 在 `disconnected && serverOrigin` 期间常驻挂载，仅 `hidden` 切换显隐（重连 `connecting` 抖动不再卸载组件、丢失检测结果）；`Lobby` 的 p2p 分支提前 return 前 `setChecking(false)`，修复从「重新输入口令」进入时口令输入框永久 disabled。`scripts/check-editor.ts` 的链接文字断言先克隆并剥离 collaboration/widget，再取 textContent。`ui/export/bulkExport.ts` 泛化 `BulkExportFormat` 为 xlsx/csv、`exportOwnedFeaturesCsvZip` 与大规模预检，选课/收集表列表新增「导出所选 CSV ZIP」（各自 ownerToken、顺序导出、部分失败继续、2000/5000 阈值确认仍生效）。电子表格本地 `xlsxIo` 为合法表头且至少两行的数据表传 `table: true`（同步/异步一致，仍无 dataValidations）。选课结束后详情页的「一键归档」生成含 xlsx、csv 与 manifest.json 的 ZIP（详见 excel-export.md）。
+- **后台导出任务与持久化队列（P1-1/P2-1，2026-12-19）**：新增共享 `@colanwrite/shared/exportJobs` 与服务端 `ExportJobService`（`export-jobs.ts`），路由 `POST/GET /api/{enroll/systems/:id,forms/:id}/export-jobs`、`GET .../:jobId` 与 `/:jobId/download`；所有路由沿用创建者 Bearer 与 `exportGate` 同资源互斥（与直接流式导出共用），任务与资源短码绑定。任务按 FIFO 单 worker 生成，分块写入 `DATA_DIR/export-jobs/<id>.bin.tmp`、fsync 后原子替换，元数据原子写入 `jobs.json`；成功/失败后保留 24 小时并自动清理，完成/失败后释放互斥，重启后 queued/running 重新排队，成功文件可继续下载，关停时进行中任务回到 queued 不记失败。任务数量全局上限默认 100、元数据写失败返回 503；`StackOptions.exportJobsDir` 可覆盖/禁用，`/api/info` 暴露 `capabilities.exportJobs`。审计新增 `{enroll,collect}-export-job-created/finished/failed/downloaded`（含资源短码、job、format、bytes/耗时，不含名单/令牌）。客户端在选课名单 ≥2000 或收集表 ≥5000 行时改为确认后创建后台任务，`useExportJobs` 轮询 `queued`/`running` 并在本页创建的任务完成时自动下载；`ExportJobPanel` 展示进行中任务与最近结束任务并可手动下载恢复后的任务；任务进行中禁用同资源其他导出与删除等互斥操作。详情见 `docs/excel-export.md`。
 
 **理由**（续）：选课高并发下整文件 fsync 放大明显，快照 + 增量 WAL 在保留单实例权威与原子替换的同时降低写放大与损坏恢复风险；签名 token 让重启不丢失学生身份、系统重建不冒用且不在快照/WAL 落学生明文；收集表元数据变更同样通过最小差异 WAL 避免每次改列/改设置整写全表；导出压缩与流式响应降低大表下载体积与路由内存峰值；导出与 MCP 的 CSV 作为显式轻量兼容出口（而非用 CSV 冒充 `.xlsx`），便于导入统计工具与人工查看；定时自动关闭把“到点截止”做成服务端持久化权威，避免教师守点手动关闭；MCP 资源/提示与只读发现让客户端无需手猜短码，且继续把密钥隔离在环境变量与忽略的本机配置中。
 
-**限制**：未内置 OAuth/OIDC/SAML 实现，真实身份仍依赖部署方提供 verifier 或临时启用占位演示；转移码、幂等提交令牌、限流与冷却状态仍为单实例内存，重启失效且不支持多实例共享；选课 WAL、密钥环与固定密钥只支持单实例数据目录权威（共享 `COLANWRITE_ENROLL_IDENTITY_SECRET` 可跨实例校验签名，但名额/状态不共享）；`identify` 按 IP+系统冷却，同一 NAT 下学生集中失败可能相互影响。`forms.json`/`forms.wal` 已实现校验和快照 + 整表单粒度增量（无字段级增量、写合并队列或分片索引 WAL），直接读取数据目录时快照可能落后于 WAL 直至压实；收集表导出仍一次性取完整行数据且 `stream*Workbook`/`stream*Csv` 会先遍历一次估算，后台导出任务/持久化队列未做；服务端 `.xlsx` 流式导出默认 DEFLATE，浏览器本地电子表格导出已改为异步 DEFLATE + STORED 回退（字节仍内存组装，本地导出已对表头合法且至少两行的数据表启用交互式表格，空表/单行/非法重复表头自动跳过）；已支持显式单表扁平 CSV、交互式表格/AutoFilter/收集表下拉验证、创建者批量 xlsx 与 CSV ZIP 归档（均逐项复用单资源接口并在浏览器内存打包，两者分入口不混装；不支持 ZIP64、后台导出任务或服务端跨资源批量归档），仍不支持 CSV 回填导入；定时关闭依赖单实例 250ms 轮询，精度约 250ms 且到点持久化失败会重试（期间接口按到期状态处理）；MCP 已提供 `enroll_schedule_close` 定时关闭工具，与 HTTP/客户端一致。收集表压实为在线事务物理删除墓碑，未引入独立快照文件；行级修改/删除不保留历史审计副本（审计日志只记录操作事件）。MCP 仅本地 stdio，远程传输/OAuth 未实现；日志文件轮转不替代外部日志平台或 Nginx access log。
+**限制**：未内置 OAuth/OIDC/SAML 实现，真实身份仍依赖部署方提供 verifier 或临时启用占位演示；转移码、幂等提交令牌、限流与冷却状态仍为单实例内存，重启失效且不支持多实例共享；选课 WAL、密钥环与固定密钥只支持单实例数据目录权威（共享 `COLANWRITE_ENROLL_IDENTITY_SECRET` 可跨实例校验签名，但名额/状态不共享）；`identify` 按 IP+系统冷却，同一 NAT 下学生集中失败可能相互影响。`forms.json`/`forms.wal` 已实现校验和快照 + 整表单粒度增量（无字段级增量、写合并队列或分片索引 WAL），直接读取数据目录时快照可能落后于 WAL 直至压实；收集表导出仍一次性取完整行数据且 `stream*Workbook`/`stream*Csv` 会先遍历一次估算；后台导出任务（`export-jobs/`、24 小时保留、重启恢复）已实现但仍为单实例数据目录权威，任务失败/过期后需重新创建，服务端跨资源批量归档与 ZIP64 未做；服务端 `.xlsx` 流式导出默认 DEFLATE，浏览器本地电子表格导出已改为异步 DEFLATE + STORED 回退（字节仍内存组装，本地导出已对表头合法且至少两行的数据表启用交互式表格，空表/单行/非法重复表头自动跳过）；已支持显式单表扁平 CSV、交互式表格/AutoFilter/收集表下拉验证、创建者批量 xlsx 与 CSV ZIP 归档（均逐项复用单资源接口并在浏览器内存打包，两者分入口不混装）以及单资源后台导出任务（批量归档仍不走后台任务）；仍不支持 ZIP64 或服务端跨资源批量归档，收集表/选课结果的上传回填导入（xlsx 与 CSV）均未实现；定时关闭依赖单实例 250ms 轮询，精度约 250ms 且到点持久化失败会重试（期间接口按到期状态处理）；MCP 已提供 `enroll_schedule_close` 定时关闭工具，与 HTTP/客户端一致。收集表压实为在线事务物理删除墓碑，未引入独立快照文件；行级修改/删除不保留历史审计副本（审计日志只记录操作事件）。MCP 仅本地 stdio，远程传输/OAuth 未实现；日志文件轮转不替代外部日志平台或 Nginx access log。
+
+## ADR-021：语义设计令牌、暗色模式与移动端触控收口（v0.5.0）
+
+**决策**：
+- 颜色统一由 `packages/client/src/ui/styles/base.css` 的语义令牌提供，`html[data-theme="dark"]` 仅替换令牌；各页面样式模块通过语义变量取色，不在组件中散落原始色值。文档纸张在暗色模式下保持浅色：`.editor-pane` 内固定 `--paper-*` 令牌，正文、代码、表格与选区使用纸张令牌。
+- 主题状态由 `ui/theme.ts` 管理：`<html data-theme>`、`color-scheme` 与 `meta[name="theme-color"]` 同步更新；未手动选择时跟随系统 `prefers-color-scheme`，手动切换写入 `localStorage['colanwrite:theme']` 并跨标签页同步。`index.html` 在首屏渲染前执行内联脚本避免闪白，页面通过 `ThemeToggle` 切换。
+- 移动端触控热区集中在最后加载的 `ui/styles/touch.css`（`max-width: 900px` 或 `pointer: coarse`）：主要控件 ≥44×44px，输入控件统一 ≥44px 且移动字号 16px，复选框保持 20px 视觉并用透明边框扩展到 44px 热区。
+- 可访问性补齐：文档/表格工作区 `sr-only` 页级 `<h1>`、管理页 tabs 语义（`role=tablist/tab/tabpanel`）、统一 `:focus-visible`、对比度 AA 修正、信息字号 ≥12px 与 `prefers-reduced-motion` 下禁用动画/平滑滚动。
+
+**理由**：暗色只需切换令牌而不改组件实现；文档纸张保留固定浅色令牌，避免用户既有文字色、高亮和表格样式在暗色反色后不可读；集中触控与可访问性覆盖可避免旧页面模块遗漏；主题在渲染前同步避免首屏闪烁，且不引入任何服务端依赖。
+
+**限制**：暗色模式只覆盖应用外壳与业务页面，文档纸张按设计保持浅色；指南正文中的行内文本链接遵循 WCAG 2.5.8 行内例外，未强制放大到 44px；主题偏好仅保存在当前浏览器，不跨设备同步。详见 [ui-theme.md](./ui-theme.md)。

@@ -8,18 +8,26 @@ import * as Y from 'yjs'
  *     └─ Y.Array('sheets')
  *          └─ Y.Map  (id: string, name: string, colCount: number, rows: Y.Array<Y.Map>)
  *               └─ rows 的每一项是行 Y.Map，key 为列序号字符串（'0'、'1'…），
- *                  value 为 SheetCell；空单元格直接不存 key。
+ *                  value 为 SheetEntry，空单元格直接不存 key。
  *
  * 取舍说明：
  * - 行用 Y.Array，行内用 Y.Map：改一个单元格只写该行 Y.Map 的一个 key，
  *   不会重写整张表；并发改不同行/同一行不同列自然合并。
  * - 列用 sheet 上的 colCount 计数，插入/删除列需要平移各行 Y.Map 的列 key。
  *   这类结构操作是 O(行数) 的局部写入，且 Y.Map 的 key 赋值在 CRDT 上仍会收敛。
- * - 只保存用户输入的原始标量；公式计算/派生值不入文档，以 '=' 开头的字符串按普通文本保存。
+ * - 新输入的公式用 { formula: '=…' } 保存，计算结果不入文档。旧版和导入的等号文本仍为普通字符串。
+ * - 每列的下拉验证规则独立保存在工作表的 list:<列序号> 键上。
  */
 
 export type SheetCell = string | number | boolean | null
 export type SheetGrid = SheetCell[][]
+export type SheetEntry = SheetCell | { formula: string }
+export interface SheetListRule {
+  /** 行号从 0 开始，区间两端都包含。 */
+  start: number
+  end: number
+  options: string[]
+}
 
 export const SHEET_ARRAY_KEY = 'sheets'
 export const SHEET_DEFAULT_ROWS = 200
@@ -52,7 +60,7 @@ const SHEET_KEY_ROWS = 'rows'
 const DEFAULT_SHEET_NAME = 'Sheet'
 const DEFAULT_FIRST_SHEET_NAME = 'Sheet1'
 
-type SheetRowMap = Y.Map<SheetCell>
+type SheetRowMap = Y.Map<SheetEntry>
 const INVALID_CELL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g
 const ILLEGAL_SHEET_NAME_RE = /[\\/?*\[\]:]/g
@@ -273,6 +281,18 @@ function parseColKey(key: string): number | null {
   return Number.isSafeInteger(value) ? value : null
 }
 
+function normalizeEntry(value: unknown): SheetEntry {
+  if (value && typeof value === 'object' && 'formula' in value &&
+      typeof value.formula === 'string' && value.formula.startsWith('=')) {
+    return { formula: normalizeSheetCell(value.formula) as string }
+  }
+  return normalizeSheetCell(value)
+}
+
+function cellSource(value: SheetEntry): SheetCell {
+  return value && typeof value === 'object' ? value.formula : value
+}
+
 /** 读取单元格；越界、非法坐标或工作表不存在均返回 null */
 export function readCell(doc: Y.Doc, sheetId: string, row: number, col: number): SheetCell {
   if (!Number.isInteger(row) || row < 0 || !Number.isInteger(col) || col < 0) return null
@@ -284,26 +304,26 @@ export function readCell(doc: Y.Doc, sheetId: string, row: number, col: number):
   if (!rows || row >= rows.length) return null
   const rowMap = rows.get(row)
   if (!(rowMap instanceof Y.Map)) return null
-  return normalizeSheetCell(rowMap.get(String(col)))
+  return cellSource(normalizeEntry(rowMap.get(String(col))))
 }
 
 /** 读取完整逻辑 grid（rowCount × colCount），空白位置补 null；工作表不存在返回 [] */
-export function readSheetGrid(doc: Y.Doc, sheetId: string): SheetGrid {
+export function readSheetEntries(doc: Y.Doc, sheetId: string): SheetEntry[][] {
   const sheet = getSheetMap(doc, sheetId)
   if (!sheet) return []
   const rows = getRowsArray(sheet)
   if (!rows) return []
   const colCount = getSheetColCount(sheet)
   const rowCount = rows.length
-  const grid: SheetGrid = []
+  const grid: SheetEntry[][] = []
   for (let r = 0; r < rowCount; r++) {
-    const cells: SheetCell[] = new Array<SheetCell>(colCount).fill(null)
+    const cells = new Array<SheetEntry>(colCount).fill(null)
     const rowMap = rows.get(r)
     if (rowMap instanceof Y.Map) {
       rowMap.forEach((value, key) => {
         const col = parseColKey(key)
         if (col === null || col >= colCount) return
-        const cell = normalizeSheetCell(value)
+        const cell = normalizeEntry(value)
         if (cell !== null) cells[col] = cell
       })
     }
@@ -312,9 +332,17 @@ export function readSheetGrid(doc: Y.Doc, sheetId: string): SheetGrid {
   return grid
 }
 
+/** 兼容旧的标量读取 API，公式给出原始表达式。 */
+export function readSheetGrid(doc: Y.Doc, sheetId: string): SheetGrid {
+  return readSheetEntries(doc, sheetId).map(row => row.map(cellSource))
+}
+
 /** 读取二维快照：只保留到最后一个非空行/列（全空返回 []），适合展示与导出 */
 export function readSheetSnapshot(doc: Y.Doc, sheetId: string): SheetGrid {
-  const grid = readSheetGrid(doc, sheetId)
+  return trimSheetGrid(readSheetGrid(doc, sheetId))
+}
+
+export function trimSheetGrid(grid: SheetGrid): SheetGrid {
   let lastRow = -1
   let lastCol = -1
   for (let r = 0; r < grid.length; r++) {
@@ -359,7 +387,7 @@ function createSheetMap(
   colCount: number
 ): Y.Map<unknown> {
   const rowMaps: SheetRowMap[] = []
-  for (let r = 0; r < rowCount; r++) rowMaps.push(new Y.Map<SheetCell>())
+  for (let r = 0; r < rowCount; r++) rowMaps.push(new Y.Map<SheetEntry>())
   const rows = new Y.Array<SheetRowMap>()
   rows.push(rowMaps)
 
@@ -381,61 +409,122 @@ function assertColIndex(col: number): void {
   if (col >= SHEET_MAX_COLS) throw new Error(`列索引超出上限（最多 ${SHEET_MAX_COLS} 列）`)
 }
 
-/**
- * 设置单元格并返回归一化后的值。
- * - 坐标非法、超出上限、非空单元格总数超限时抛中文错误
- * - 值为 null/undefined 时删除单元格 key
- * - 坐标超出现有行/列数时扩展到刚好覆盖该坐标（受上限约束）
- */
+function checkedRule(input: SheetListRule, rowCount: number): SheetListRule {
+  const { start, end, options } = input
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= rowCount || end < start) {
+    throw new Error(`起止行需在 1 到 ${rowCount} 之间，结束行不能早于起始行`)
+  }
+  if (!Array.isArray(options) || !options.length || options.length > 128 ||
+      options.some(s => typeof s !== 'string' || s.length > 255 || !s.trim() ||
+        /[,\u0000-\u001f\ufffe\uffff]/.test(s))) {
+    throw new Error('请每行填写一个选项，不能包含英文逗号或控制字符')
+  }
+  const values = [...new Set(options.map(s => s.trim()))]
+  if (values.join(',').replace(/"/g, '""').length > 255) {
+    throw new Error('选项及分隔符总长不能超过 255 个字符')
+  }
+  return { start, end, options: values }
+}
+
+function readRules(sheet: Y.Map<unknown>): Map<number, SheetListRule> {
+  const result = new Map<number, SheetListRule>()
+  const rows = requireRowsArray(sheet)
+  sheet.forEach((raw, key) => {
+    if (!key.startsWith('list:')) return
+    const col = parseColKey(key.slice(5))
+    if (col === null || col >= getSheetColCount(sheet)) return
+    try {
+      result.set(col, checkedRule(raw as SheetListRule, rows.length))
+    } catch { /* 忽略格式错误的远端规则，保持工作表可读 */ }
+  })
+  return result
+}
+
+export function readSheetRules(doc: Y.Doc, sheetId: string): Map<number, SheetListRule> {
+  return readRules(requireSheetMap(doc, sheetId))
+}
+
+export function listOptions(rule: SheetListRule | undefined, row: number): string[] | undefined {
+  return rule && row >= rule.start && row <= rule.end ? rule.options : undefined
+}
+
+function validateEntry(value: SheetEntry, rule: SheetListRule | undefined, row: number, col: number): void {
+  const options = listOptions(rule, row)
+  if (!options || value === null || value === '') return
+  const text = typeof value === 'boolean' ? String(value).toUpperCase() : String(value)
+  if (typeof value === 'object' || !options.includes(text)) {
+    throw new Error(`${sheetColumnName(col)}${row + 1} 的内容不在下拉列表中，请选择已有选项或清空单元格`)
+  }
+}
+
+/** 每列一个连续区间，先检查已有数据。传 null 只删除验证规则。 */
+export function setSheetRule(doc: Y.Doc, sheetId: string, col: number, input: SheetListRule | null): void {
+  const sheet = requireSheetMap(doc, sheetId)
+  assertColIndex(col)
+  if (col >= getSheetColCount(sheet)) throw new Error('该列不存在')
+  const key = `list:${col}`
+  if (input === null) {
+    sheet.delete(key)
+    return
+  }
+  const rows = requireRowsArray(sheet)
+  const rule = checkedRule(input, rows.length)
+  for (let r = rule.start; r <= rule.end; r++) {
+    validateEntry(normalizeEntry(rows.get(r)?.get(String(col))), rule, r, col)
+  }
+  sheet.set(key, rule)
+}
+
+/** 单格和粘贴共用预检。Yjs 事务异常不会撤销已执行的操作，必须先验证完整区域。 */
+export function writeSheetRange(
+  doc: Y.Doc, sheetId: string, row: number, col: number, input: SheetEntry[][],
+): void {
+  const sheet = requireSheetMap(doc, sheetId)
+  const rows = requireRowsArray(sheet)
+  assertRowIndex(row)
+  assertColIndex(col)
+  if (!input.length) return
+  assertRowIndex(row + input.length - 1)
+  const rules = readRules(sheet)
+  let delta = 0
+  let width = 0
+  const entries = input.map((line, r) => {
+    if (line.length) assertColIndex(col + line.length - 1)
+    width = Math.max(width, line.length)
+    const current = rows.get(row + r)
+    if (row + r < rows.length && !(current instanceof Y.Map)) throw new Error('工作表行结构损坏')
+    return line.map((raw, c) => {
+      const value = normalizeEntry(raw)
+      validateEntry(value, rules.get(col + c), row + r, col + c)
+      const old = current?.get(String(col + c))
+      delta += Number(value !== null) - Number(old != null)
+      return value
+    })
+  })
+  if (!width) return
+  if (delta > 0 && countNonEmptyCells(doc) + delta > SHEET_MAX_CELLS) {
+    throw new Error(`工作簿非空单元格数量不能超过 ${SHEET_MAX_CELLS} 个`)
+  }
+  doc.transact(() => {
+    ensureSheetSize(doc, sheetId, row + entries.length, col + width)
+    entries.forEach((line, r) => {
+      const target = rows.get(row + r)
+      line.forEach((value, c) => {
+        const key = String(col + c)
+        if (value === null) target.delete(key)
+        else if (target.get(key) !== value) target.set(key, value)
+      })
+    })
+  })
+}
+
+/** 标量写入始终按字面值保存，等号开头的字符串也不自动升级为公式。 */
 export function setCell(
-  doc: Y.Doc,
-  sheetId: string,
-  row: number,
-  col: number,
-  value: unknown
+  doc: Y.Doc, sheetId: string, row: number, col: number, value: unknown,
 ): SheetCell {
   const normalized = normalizeSheetCell(value)
-  return doc.transact(() => {
-    const sheet = requireSheetMap(doc, sheetId)
-    assertRowIndex(row)
-    assertColIndex(col)
-    const rows = requireRowsArray(sheet)
-    const colCount = getSheetColCount(sheet)
-
-    let existing: SheetCell | undefined
-    if (row < rows.length) {
-      const rowMap = rows.get(row)
-      if (rowMap instanceof Y.Map) existing = rowMap.get(String(col))
-    }
-    const oldCell = normalizeSheetCell(existing)
-
-    if (normalized !== null && oldCell === null) {
-      if (countNonEmptyCells(doc) >= SHEET_MAX_CELLS) {
-        throw new Error(`工作簿非空单元格数量不能超过 ${SHEET_MAX_CELLS} 个`)
-      }
-    }
-
-    if (row >= rows.length) {
-      const newRows: SheetRowMap[] = []
-      for (let r = rows.length; r <= row; r++) newRows.push(new Y.Map<SheetCell>())
-      rows.push(newRows)
-    }
-    if (col >= colCount) sheet.set(SHEET_KEY_COL_COUNT, col + 1)
-
-    if (normalized === null) {
-      if (existing !== undefined) {
-        const rowMap = rows.get(row)
-        if (rowMap instanceof Y.Map) rowMap.delete(String(col))
-      }
-      return null
-    }
-
-    const rowMap = rows.get(row)
-    if (!(rowMap instanceof Y.Map)) throw new Error('工作表行结构损坏')
-    const key = String(col)
-    if (rowMap.get(key) !== normalized) rowMap.set(key, normalized)
-    return normalized
-  })
+  writeSheetRange(doc, sheetId, row, col, [[normalized]])
+  return normalized
 }
 
 /** 确保工作表至少有 rowCount 行、colCount 列（只扩展，不缩小；受上限约束） */
@@ -456,7 +545,7 @@ export function ensureSheetSize(
     const rows = requireRowsArray(sheet)
     if (rowCount > rows.length) {
       const newRows: SheetRowMap[] = []
-      for (let r = rows.length; r < rowCount; r++) newRows.push(new Y.Map<SheetCell>())
+      for (let r = rows.length; r < rowCount; r++) newRows.push(new Y.Map<SheetEntry>())
       rows.push(newRows)
     }
     if (colCount > getSheetColCount(sheet)) sheet.set(SHEET_KEY_COL_COUNT, colCount)
@@ -527,6 +616,54 @@ export function deleteSheet(doc: Y.Doc, sheetId: string): void {
   })
 }
 
+/** 插入/删除行列后移动引用和验证范围。返回 null 表示整个区间被删掉。 */
+function shiftRange(start: number, end: number, at: number, delta: number): [number, number] | null {
+  if (end < at) return [start, end]
+  if (delta > 0) return [start < at ? start : start + delta, end + delta]
+  const first = start < at ? start : Math.max(at, start + delta)
+  const last = Math.max(at - 1, end + delta)
+  return first <= last ? [first, last] : null
+}
+
+function shiftReferences(sheet: Y.Map<unknown>, axis: 'row' | 'col', at: number, delta: number): void {
+  const rows = requireRowsArray(sheet)
+  const rules = readRules(sheet)
+  if (axis === 'col') {
+    for (const col of rules.keys()) if (col >= at) sheet.delete(`list:${col}`)
+  }
+  for (const [col, rule] of rules) {
+    if (axis === 'col') {
+      if (col < at) continue
+      const moved = shiftRange(col, col, at, delta)
+      if (moved) sheet.set(`list:${moved[0]}`, rule)
+    } else if (rule.end >= at) {
+      const moved = shiftRange(rule.start, rule.end, at, delta)
+      if (moved) sheet.set(`list:${col}`, { ...rule, start: moved[0], end: moved[1] })
+      else sheet.delete(`list:${col}`)
+    }
+  }
+
+  // 只匹配独立 A1 地址，避免把科学计数法或普通等号文本当作引用。
+  const address = /\b([a-z]{1,3})([1-9]\d{0,3})(?:\s*:\s*([a-z]{1,3})([1-9]\d{0,3}))?\b/gi
+  for (const row of rows) {
+    row.forEach((cell, key) => {
+      if (!cell || typeof cell !== 'object' || typeof cell.formula !== 'string') return
+      const formula = cell.formula.replace(address, (old, a: string, b: string, c?: string, d?: string) => {
+        const first = axis === 'row' ? Number(b) - 1 : sheetColumnIndex(a)
+        const last = axis === 'row' ? Number(d ?? b) - 1 : sheetColumnIndex(c ?? a)
+        if (Math.max(first, last) < at) return old
+        const moved = shiftRange(Math.min(first, last), Math.max(first, last), at, delta)
+        if (!moved || moved[1] >= (axis === 'row' ? SHEET_MAX_ROWS : SHEET_MAX_COLS)) return '#REF!'
+        if (first > last) moved.reverse()
+        const ref = axis === 'row' ? a + (moved[0] + 1) : sheetColumnName(moved[0]) + b
+        if (!c || !d) return ref
+        return ref + ':' + (axis === 'row' ? c + (moved[1] + 1) : sheetColumnName(moved[1]) + d)
+      })
+      if (formula !== cell.formula) row.set(key, { formula })
+    })
+  }
+}
+
 function insertRowsInternal(sheet: Y.Map<unknown>, at: number, count: number): SheetInfo {
   const rows = requireRowsArray(sheet)
   if (!Number.isInteger(at) || at < 0 || at > rows.length) throw new Error('插入行位置不合法')
@@ -534,7 +671,8 @@ function insertRowsInternal(sheet: Y.Map<unknown>, at: number, count: number): S
   if (rows.length + count > SHEET_MAX_ROWS) throw new Error(`行数不能超过 ${SHEET_MAX_ROWS}`)
 
   const newRows: SheetRowMap[] = []
-  for (let i = 0; i < count; i++) newRows.push(new Y.Map<SheetCell>())
+  for (let i = 0; i < count; i++) newRows.push(new Y.Map<SheetEntry>())
+  if (at < rows.length) shiftReferences(sheet, 'row', at, count)
   rows.insert(at, newRows)
   return sheetInfoFromMap(sheet)!
 }
@@ -562,13 +700,14 @@ export function deleteRows(doc: Y.Doc, sheetId: string, at: number, count = 1): 
     if (!Number.isInteger(count) || count <= 0) throw new Error('删除行数必须为正整数')
     if (at + count > rows.length) throw new Error('删除行范围超出当前行数')
     if (rows.length - count < 1) throw new Error('至少保留一行')
+    shiftReferences(sheet, 'row', at, -count)
     rows.delete(at, count)
     return sheetInfoFromMap(sheet)!
   })
 }
 
 function shiftColumnsRight(rowMap: SheetRowMap, at: number, count: number): void {
-  const moving: Array<{ from: number; value: SheetCell }> = []
+  const moving: Array<{ from: number; value: SheetEntry }> = []
   rowMap.forEach((value, key) => {
     const index = parseColKey(key)
     if (index === null || index < at) return
@@ -580,7 +719,7 @@ function shiftColumnsRight(rowMap: SheetRowMap, at: number, count: number): void
 }
 
 function shiftColumnsLeft(rowMap: SheetRowMap, at: number, count: number): void {
-  const entries: Array<{ index: number; value: SheetCell }> = []
+  const entries: Array<{ index: number; value: SheetEntry }> = []
   rowMap.forEach((value, key) => {
     const index = parseColKey(key)
     if (index !== null) entries.push({ index, value })
@@ -588,7 +727,7 @@ function shiftColumnsLeft(rowMap: SheetRowMap, at: number, count: number): void 
   if (entries.length === 0) return
 
   const toRemove: number[] = []
-  const toMove: Array<{ to: number; value: SheetCell }> = []
+  const toMove: Array<{ to: number; value: SheetEntry }> = []
   for (const entry of entries) {
     if (entry.index >= at && entry.index < at + count) {
       toRemove.push(entry.index)
@@ -608,6 +747,7 @@ function insertColumnsInternal(sheet: Y.Map<unknown>, at: number, count: number)
   if (!Number.isInteger(count) || count <= 0) throw new Error('插入列数必须为正整数')
   if (currentCols + count > SHEET_MAX_COLS) throw new Error(`列数不能超过 ${SHEET_MAX_COLS}`)
 
+  if (at < currentCols) shiftReferences(sheet, 'col', at, count)
   for (let r = 0; r < rows.length; r++) {
     const rowMap = rows.get(r)
     if (rowMap instanceof Y.Map) shiftColumnsRight(rowMap, at, count)
@@ -640,6 +780,7 @@ export function deleteColumns(doc: Y.Doc, sheetId: string, at: number, count = 1
     if (at + count > currentCols) throw new Error('删除列范围超出当前列数')
     if (currentCols - count < 1) throw new Error('至少保留一列')
 
+    shiftReferences(sheet, 'col', at, -count)
     for (let r = 0; r < rows.length; r++) {
       const rowMap = rows.get(r)
       if (rowMap instanceof Y.Map) shiftColumnsLeft(rowMap, at, count)
@@ -723,7 +864,7 @@ function createSheetFromPrepared(
 ): Y.Map<unknown> {
   const rowMaps: SheetRowMap[] = []
   for (let r = 0; r < prepared.rowCount; r++) {
-    const rowMap = new Y.Map<SheetCell>()
+    const rowMap = new Y.Map<SheetEntry>()
     const sourceRow = prepared.rows[r]
     if (sourceRow) {
       for (let c = 0; c < sourceRow.length; c++) {

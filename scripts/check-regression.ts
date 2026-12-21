@@ -66,6 +66,59 @@ async function createDocumentRoom(page: Page, url: string, name: string, templat
   return page.locator('.room-code').innerText()
 }
 
+async function checkWorkbench(page: Page, room: string): Promise<void> {
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const query = page.getByLabel('搜索房间')
+  const type = page.getByLabel('筛选房间类型')
+  const rows = page.locator('.room-list .room-item')
+  await rows.filter({ hasText: room }).waitFor()
+  await query.fill(room.toLowerCase())
+  assert.equal(await rows.count(), 1)
+  await type.selectOption('sheet')
+  await page.getByText('没有匹配的房间').waitFor()
+  await type.selectOption('doc')
+  await query.fill('回归甲')
+  assert.ok(await rows.count() > 0)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('打开导航').click()
+  await button('我创建的').click()
+  await page.getByText('还没有创建房间').waitFor()
+  assert.equal(await query.inputValue(), '')
+  assert.equal(await type.inputValue(), 'all')
+  await button('打开导航').click()
+  await button('工作台').click()
+  await rows.filter({ hasText: room }).waitFor()
+  await button('打开导航').click()
+  await button('服务设置').click()
+  await page.getByRole('dialog', { name: '服务地址' }).waitFor()
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: /^电子表格/ }).click()
+  const dialog = page.getByRole('dialog', { name: '新建房间或应用' })
+  const backdrop = await page.locator('.dialog-backdrop').evaluate(el => {
+    const style = getComputedStyle(el)
+    return { filter: style.backdropFilter, animation: style.animationName, color: style.backgroundColor }
+  })
+  assert.equal(backdrop.filter, 'none', '弹窗遮罩不应对整个工作区做实时模糊')
+  assert.equal(backdrop.animation, 'none', '开窗动画应仅作用在弹窗本身')
+  assert.notEqual(backdrop.color, 'rgba(0, 0, 0, 0)', '保留遮罩以区分弹窗与背景')
+  const selected = dialog.getByRole('radio', { checked: true })
+  assert.match(await selected.innerText(), /电子表格/)
+  const secret = dialog.getByLabel('新房间口令')
+  await secret.fill('1234567')
+  await button('创建电子表格').click()
+  await dialog.getByRole('alert').waitFor()
+  assert.equal(await secret.inputValue(), '1234567')
+  assert.equal(await secret.evaluate(input => input === document.activeElement), true)
+  assert.match(await selected.innerText(), /电子表格/)
+  await secret.fill('')
+  await button('取消').click()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机工作台不应横向溢出')
+  await page.setViewportSize({ width: 1366, height: 900 })
+  log('工作台搜索、类型筛选、移动导航、应用快捷入口及口令校验通过')
+}
+
 async function main(url: string): Promise<void> {
   const page = await newPage('回归甲')
 
@@ -164,6 +217,7 @@ async function main(url: string): Promise<void> {
   const peer = await newPage('回归乙')
   await lobby(peer, url, '回归乙')
   const roomCode = await page.locator('.room-code').innerText()
+  await checkWorkbench(peer, roomCode)
   await peer.getByLabel('房间短码').fill(roomCode)
   await peer.getByRole('button', { name: '加入', exact: true }).click()
   await synced(peer)
@@ -187,6 +241,7 @@ async function main(url: string): Promise<void> {
   await page.locator('.template-card', { hasText: '收集表' }).click()
   await page.getByRole('button', { name: '下一步：配置收集表', exact: true }).click()
   await page.locator('.collect-builder').waitFor()
+  assert.equal(new URL(page.url()).pathname, '/collect/new', '新建收集表应位于 /collect/new')
   assert.ok((await page.locator('.collect-builder').innerText()).includes('新建收集表'))
   await page.getByPlaceholder('例如：周五社团活动报名').fill('回归收集表')
   const colInputs = page.getByLabel(/^第 \d+ 列标题$/)
@@ -194,6 +249,13 @@ async function main(url: string): Promise<void> {
   for (let i = 0; i < colCount; i += 1) await colInputs.nth(i).fill(`列${i + 1}`)
   await page.getByRole('button', { name: '创建收集表', exact: true }).click()
   await page.locator('.collect-workspace').waitFor({ timeout: 20000 })
+  await page.waitForURL(/\/collect\?form=/, { timeout: 10000 })
+  assert.equal(new URL(page.url()).pathname, '/collect')
+  assert.equal(new URL(page.url()).searchParams.get('new'), null)
+  assert.equal(new URL(page.url()).searchParams.get('title'), null)
+  await page.getByRole('button', { name: '← 收集表列表' }).click()
+  await page.waitForURL((current) => new URL(current).pathname === '/collect' && !new URL(current).searchParams.has('form'), { timeout: 10000 })
+  await page.locator('.collect-landing').waitFor()
   log(`⑩ 收集表创建成功（默认 ${colCount} 列）`)
 
   // ---------- 10b. 大厅房间列表：显示本机创建的收集表，点击直达管理页 ----------
@@ -231,15 +293,19 @@ async function main(url: string): Promise<void> {
   log('⑪ 选课系统管理后台打开成功')
 
   // ---------- 11b. 学生选课/退课 → 管理后台自动同步名单（不点刷新） ----------
+  await page.getByRole('tab', { name: '添加课程', exact: true }).click()
   await page.locator('#admin-new-course-id').fill('cs101')
   await page.locator('#admin-new-course-title').fill('分布式系统')
   await page.locator('#admin-new-course-capacity').fill('5')
   await page.getByRole('button', { name: '添加课程', exact: true }).click()
+  await page.getByRole('tab', { name: '课程与名单', exact: true }).click()
   await page.locator('.enroll-card', { hasText: '分布式系统' }).waitFor()
+  await page.getByRole('tab', { name: '选课时间', exact: true }).click()
   await page.getByRole('button', { name: '手动开始选课', exact: true }).click()
   await page.getByRole('dialog').waitFor()
   await page.getByRole('dialog').getByRole('button', { name: '开始选课', exact: true }).click()
   await page.getByRole('dialog').waitFor({ state: 'detached' })
+  await page.getByRole('tab', { name: '课程与名单', exact: true }).click()
 
   const student = await newPage('回归学生')
   await student.goto(`${url}enroll?system=${enrollSystemId}`)
@@ -270,7 +336,7 @@ async function main(url: string): Promise<void> {
 }
 
 try {
-  stack = await startStack({ port: 0, staticDir: DIST })
+  stack = await startStack({ port: 0, staticDir: DIST, certDir: join(dataDir, 'certs') })
   const address = stack.server.address()
   assert.ok(address && typeof address !== 'string')
   const url = `https://localhost:${address.port}/`

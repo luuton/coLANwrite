@@ -161,6 +161,25 @@ test('记录/重启恢复/过滤分页：seq 单调、文件 NDJSON、重启后�
   second.close()
 })
 
+test('普通日志只输出 error 时，审计仍收到脱敏的 info 和 warn 事件', () => {
+  const lines: string[] = []
+  const log = new Logger({ level: 'error', write: line => lines.push(line) })
+  const seen: AuditLogEvent[] = []
+  const off = subscribeAuditLog(event => seen.push(event))
+  try {
+    const audit = log.child('audit')
+    audit.info('collect-response', { token: 'private' })
+    audit.warn('enroll-identify-failed')
+    audit.debug('debug-event')
+    log.child('api').info('ordinary')
+    log.error('visible')
+    assert.deepEqual(seen.map(item => item.event), ['collect-response', 'enroll-identify-failed'])
+    assert.equal(seen[0]!.fields['token'], '[redacted]')
+    assert.equal(lines.length, 1)
+    assert.match(lines[0]!, /visible/)
+  } finally { off() }
+})
+
 test('attach 捕获 app.audit 事件但不捕获其他 scope/debug，且订阅异常不影响日志', () => {
   const dir = tempDirSafe()
   try {

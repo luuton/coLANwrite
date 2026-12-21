@@ -13,6 +13,7 @@ import {
   type HistoryEntry,
 } from '@colanwrite/shared'
 import { clientLog } from '../log.ts'
+import { createStatusListener } from './statusListener.ts'
 
 const log = clientLog.child('collab')
 
@@ -62,6 +63,9 @@ export interface UseCollabOptions {
  */
 export function useCollab(opts: UseCollabOptions): CollabSession {
   const { mode, room, userName, password, readOnly = false, enabled = true } = opts
+  // 显示名只是 awareness 身份信息，不能作为会话重建依赖。
+  const userNameRef = useRef(userName)
+  userNameRef.current = userName
 
   const [status, setStatus] = useState<CollabStatus>(EMPTY_STATUS)
   const [persistence, setPersistence] = useState<PersistencePhase>('idle')
@@ -144,15 +148,20 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       // 地址非法（例如参数里传了乱七八糟的值），不要静默连到一个错误地址
       log.warn('backend-invalid', location.origin)
       setPersistence('error')
+      doc.off('update', onUpdate)
+      window.clearTimeout(idbTimeout)
+      try { idb?.destroy() } catch { /* 初始化失败时可能已关闭 */ }
+      doc.destroy()
       return
     }
 
-    const color = colorFromString(userName || '匿名')
+    const initialName = userNameRef.current || '匿名'
+    const color = colorFromString(initialName)
     let provider: CollabProvider
     try {
       provider = createProvider(mode, doc, {
         room,
-        user: { name: userName || '匿名', color },
+        user: { name: initialName, color },
         serverUrl: `${resolved.wsOrigin}/collab`,
         signalingUrl: `${resolved.wsOrigin}/signaling?announceFirst=1`,
         password,
@@ -171,13 +180,14 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       return
     }
 
-    const offStatus = provider.on('status', (s) => {
+    const updateStatus = createStatusListener(provider, (s) => {
       if (!disposed) {
         setStatus(s)
         log.debug('status', s.phase + (s.synced ? ' synced' : ''))
       }
     })
-    setStatus(provider.status)
+    const offStatus = provider.on('status', updateStatus)
+    updateStatus(provider.status)
 
     sessionRef.current = { doc, provider, idb, history }
     setIdentity({ doc, provider })
@@ -197,7 +207,20 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       doc.destroy()
       sessionRef.current = null
     }
-  }, [enabled, mode, room, userName, password, readOnly])
+  }, [enabled, mode, room, password, readOnly])
+
+  // 改名或手动重连后，把当前身份同步给对应的 awareness，保留历史和流量统计。
+  const awareness = identity?.provider.awareness
+  useEffect(() => {
+    const provider = sessionRef.current?.provider
+    if (!awareness || provider?.awareness !== awareness) return
+    const name = userName || '匿名'
+    const color = colorFromString(name)
+    const readOnly = provider.access === 'readonly'
+    const local = awareness.getLocalState()?.user
+    if (local?.name === name && local.color === color && local.readOnly === readOnly) return
+    awareness.setLocalStateField('user', { ...local, name, color, readOnly })
+  }, [userName, awareness, status.access])
 
   const reconnect = useCallback(() => {
     sessionRef.current?.provider.reconnect()

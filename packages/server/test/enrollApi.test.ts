@@ -563,6 +563,58 @@ function watchEnrollWs(wsBase: string, systemId: string) {
   return { ws, messages, opened: once(ws, 'open') }
 }
 
+test('候补 HTTP/WS：只公开人数，个人排名由身份令牌确定，管理权限隔离，递补后刷新结果', async t => {
+  const app = await startApi({ auditFile: null })
+  const { id, ownerToken } = await createSystem(app.base, '候补', [{ id: 'c1', title: '课程', capacity: 1 }])
+  const base = app.base + '/api/enroll/systems/' + id
+  const live = watchEnrollWs(app.wsBase, id)
+  t.after(async () => { live.ws.terminate(); await app.close() })
+  await live.opened
+  await waitFor(() => live.messages.length === 1)
+  assert.equal(live.messages[0]!.state.courses[0]!.waitingCount, 0)
+  const token = async (studentId: string): Promise<string> => (await identify(app.base, id, { studentId })).body.identityToken
+  const a = await token('studentA')
+  const b = await token('studentB')
+  const c = await token('studentC')
+  const post = (path: string, identityToken: string) => request(base, 'POST', '/' + path, {
+    courseId: 'c1', studentId: 'other', identityToken, nonce: nonce(),
+  })
+  const mine = async (identityToken: string): Promise<EnrollPublicState> => (
+    await request(base, 'GET', '/public', undefined, identityToken)
+  ).body.state
+  assert.equal((await post('waitlist', '')).status, 401)
+  assert.equal((await post('enroll', a)).body.ok, true)
+  assert.equal((await post('waitlist', b)).body.position, 1)
+  assert.equal((await post('waitlist', c)).body.position, 2)
+  await waitFor(() => live.messages.at(-1)?.state.courses[0]?.waitingCount === 2)
+  const state = await mine(c)
+  assert.deepEqual(state.viewer?.waiting, [{ courseId: 'c1', position: 2 }])
+  assert.doesNotMatch(JSON.stringify(state), /studentA|studentB|roster|waitlist/)
+  assert.equal((await post('waitlist/cancel', c)).body.ok, true)
+  assert.equal((await post('waitlist', c)).body.position, 2)
+  const remove = (token?: string) => request(base, 'POST', '/waitlist/remove', {
+    courseId: 'c1', studentId: 'studentB',
+  }, token)
+  assert.equal((await remove()).status, 401)
+  assert.equal((await remove('f'.repeat(64))).status, 403)
+  const removed = await remove(ownerToken)
+  assert.equal(removed.status, 200)
+  assert.deepEqual(removed.body.state.courses[0].waitlist, ['studentC'])
+  assert.deepEqual((await mine(c)).viewer?.waiting, [{ courseId: 'c1', position: 1 }])
+  const drop = await post('drop', a)
+  assert.equal(drop.body.used, 1)
+  await waitFor(() => live.messages.at(-1)?.state.courses[0]?.version === drop.body.version)
+  assert.equal(live.messages.at(-1)!.state.courses[0]!.waitingCount, 0)
+  assert.doesNotMatch(JSON.stringify(live.messages), /student[ABC]|roster|waitlist|identityToken/)
+  assert.deepEqual((await mine(c)).viewer?.enrolled, [{ courseId: 'c1', seat: 1 }])
+  assert.deepEqual((await mine(c)).viewer?.waiting, [])
+  const config = await request(base, 'POST', '/identity-config', { allowedStudentIds: ['studentC'] }, ownerToken)
+  assert.equal(config.status, 200)
+  assert.equal((await post('waitlist', b)).body.reason, 'NOT_ELIGIBLE')
+  assert.equal((await post('drop', c)).body.ok, true)
+  assert.equal((await post('enroll', a)).body.reason, 'NOT_ELIGIBLE')
+})
+
 function expectUpgradeRejected(url: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url)

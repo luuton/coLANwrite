@@ -1,3 +1,5 @@
+import { AppIcon } from './LobbyIcons.tsx'
+import { WorkspaceIcon } from './WorkspaceIcon.tsx'
 import { useEffect, useState } from 'react'
 import { normalizeShortCode, type CollabMode, type ResolvedBackend, type RoomKind } from '@colanwrite/shared'
 import { useDialog } from './Dialog.tsx'
@@ -35,11 +37,14 @@ export function RoomBar({ room, mode, backend, readOnly = false, requiresPasswor
 
   if (room) {
     return (
-      <div className="room-bar is-joined">
-        <span className="room-label">房间</span>
+      <div className="room-bar">
+        <span className="room-label">
+          <AppIcon kind={roomKind} size={26} />
+          <span>{roomKind === 'sheet' ? '电子表格' : '协作文档'}</span>
+        </span>
         <code className="room-code">{room}</code>
         {readOnly && <span className="readonly-chip">观察者</span>}
-        <button type="button" className="btn-ghost room-invite-btn" disabled={!backend}
+        <button type="button" className="btn-primary room-invite-btn" disabled={!backend}
           onClick={() => backend && void dialog.custom({
             title: '邀请协作者',
             render: ({ close }) => (
@@ -47,10 +52,10 @@ export function RoomBar({ room, mode, backend, readOnly = false, requiresPasswor
                 requiresPassword={requiresPassword} roomKind={roomKind} onClose={close} />
             ),
           })}>
-          邀请
+          <WorkspaceIcon name="invite" size={16} /> 邀请
         </button>
         <button type="button" className="btn-ghost" onClick={onLeave}>
-          离开
+          <WorkspaceIcon name="leave" size={16} /> 离开
         </button>
       </div>
     )

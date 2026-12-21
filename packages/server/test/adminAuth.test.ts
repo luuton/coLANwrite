@@ -1,5 +1,18 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+
+// 下方测试捕获 stdout 并断言文本格式的告警，避免继承启动环境的日志配置。
+const logKeys = ['LOG_LEVEL', 'LOG_FORMAT', 'LOG_FILE'] as const
+const previousLogEnv = logKeys.map(key => [key, process.env[key]] as const)
+process.env['LOG_LEVEL'] = 'warn'
+process.env['LOG_FORMAT'] = 'text'
+delete process.env['LOG_FILE']
+after(() => {
+  for (const [key, value] of previousLogEnv) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+})
 
 /**
  * 管理令牌：环境变量优先，未配置时随机生成。

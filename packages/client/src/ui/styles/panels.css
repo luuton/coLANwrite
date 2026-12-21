@@ -1,0 +1,712 @@
+/* ========== 导入 / 导出面板 ========== */
+.export-group { display: flex; flex-direction: column; gap: 6px; }
+.export-group + .export-group {
+  margin-top: 11px;
+  padding-top: 11px;
+  border-top: 1px solid var(--border);
+}
+
+.export-group-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+
+.export-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+.export-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 8px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.export-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.export-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.export-btn-wide { grid-column: 1 / -1; }
+
+.export-import {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--primary-ink);
+  background: var(--primary-soft);
+  border: 1px dashed var(--primary-border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.export-import:hover:not(:disabled) { background: var(--primary-soft-hover); border-color: var(--primary); }
+.export-import:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.export-import:disabled { opacity: 0.5; cursor: not-allowed; }
+.export-import-icon { flex: 0 0 auto; }
+
+.export-note {
+  margin: 10px 0 0;
+  padding: 6px 8px;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--success-strong);
+  background: var(--success-soft);
+  border: 1px solid var(--success-border);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.export-error { margin-top: 10px; }
+
+.export-hint {
+  margin: 10px 0 0;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  line-height: 1.5;
+}
+
+/* 服务能力声明 chips */
+.capability-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.cap-chip {
+  font-size: 0.75rem;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--text-faint);
+}
+.cap-chip.is-on {
+  border-color: var(--success-border);
+  background: var(--success-soft-strong);
+  color: var(--success);
+}
+.cap-chip.is-off {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--text-faint);
+}
+
+/* ========== 大纲导航 ========== */
+.outline-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px;
+  box-shadow: var(--shadow-sm);
+}
+
+.outline-count {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.outline-empty {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.outline-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.outline-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
+}
+
+.outline-item.is-l1 { padding-left: 0; }
+.outline-item.is-l2 { padding-left: 12px; }
+.outline-item.is-l3 { padding-left: 24px; }
+
+.outline-item:hover { background: var(--bg); }
+
+/* 目标项只铺一层底色：不画边框、不画竖条。
+   行内还有 # 按钮，多一层装饰就会互相遮挡（描边被盖、竖条像括号）。 */
+.outline-item.is-target,
+.outline-item.is-target:hover { background: var(--primary-soft); }
+
+.outline-jump {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  /* 按钮自身永远透明，底色只由整行承担，避免嵌套出两层矩形 */
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.outline-jump:hover { background: transparent; }
+.outline-jump:focus { outline: none; }
+.outline-jump:focus-visible { outline: 2px solid var(--primary); outline-offset: -1px; }
+
+.outline-text {
+  display: block;
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-item.is-l1 .outline-text { font-weight: 600; }
+.outline-item.is-l3 .outline-text { color: var(--text-muted); }
+
+/* 目标项的文字统一变主色，H3 的灰色也要被覆盖，所以这条放在最后 */
+.outline-item.is-target .outline-text { color: var(--primary); }
+
+.outline-anchor {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 5px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  border-radius: var(--radius-sm);
+  /* 常驻但很淡：避免悬停时突然冒出、遮住目标项的高亮 */
+  opacity: 0.3;
+  transition: opacity 0.12s, color 0.12s;
+}
+
+.outline-item:hover .outline-anchor { opacity: 1; }
+/* 悬停底色透明，不再盖住左侧竖条与淡底 */
+.outline-anchor:hover { background: transparent; color: var(--primary); }
+.outline-anchor:focus { outline: none; }
+.outline-anchor:focus-visible { opacity: 1; outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.outline-note {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+/* ========== 字数与行内标记 ========== */
+.editor-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 3px 16px 5px;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  background: var(--surface);
+}
+
+/* 页脚左侧的「查找」入口：手机没有 Ctrl+F，需要一个可点的入口 */
+.editor-find-open {
+  padding: 1px 6px;
+  font-size: 0.75rem;
+  font-family: var(--font);
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.editor-find-open:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.editor-find-open:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.editor-count { font-variant-numeric: tabular-nums; }
+
+/* 高亮默认是浏览器给的亮黄，压成柔和一点，避免抢正文注意力 */
+.colanwrite-editor mark {
+  background: var(--paper-mark-bg, var(--warning-border));
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+.colanwrite-editor u { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ========== 高亮调色板 ========== */
+.highlight-tools { position: relative; display: inline-flex; align-items: center; gap: 1px; }
+
+.tool-btn-caret {
+  padding: 2px 3px;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.highlight-palette {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  padding: 7px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.swatch {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.swatch:not(.swatch-clear)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--swatch-color);
+}
+
+.swatch:hover { transform: scale(1.12); }
+.swatch.is-active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--primary); }
+
+.swatch-clear {
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ========== 图片 ========== */
+.colanwrite-editor img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0;
+  border-radius: var(--radius-sm);
+}
+
+/* 选中图片时给个描边，方便知道 Backspace 删的是它 */
+.colanwrite-editor img.ProseMirror-selectednode {
+  outline: 2px solid var(--paper-primary, var(--primary));
+  outline-offset: 2px;
+}
+
+.image-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 140px;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+  background: var(--bg);
+}
+
+.editor-notice { color: var(--warning); }
+
+@media print {
+  .colanwrite-editor img { max-width: 100%; break-inside: avoid; }
+}
+
+/* ========== 模板选择器 ========== */
+.template-picker { display: flex; flex-direction: column; gap: 10px; }
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.template-card:hover { border-color: var(--border-strong); background: var(--bg); }
+
+.template-card.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.template-card:focus { outline: none; }
+.template-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+.template-name { font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.template-card.is-selected .template-name { color: var(--primary-ink); }
+
+.template-summary { font-size: 0.75rem; color: var(--text-muted); }
+
+/* ========== 代码块语言与语法着色 ========== */
+.code-tools { display: inline-flex; align-items: center; gap: 4px; }
+
+.code-language {
+  font-size: 0.75rem;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  max-width: 110px;
+}
+
+/*
+ * 深色代码块的着色。
+ *
+ * 两条经验：
+ * 1. 不要给 .hljs-params / .hljs-function 这类"容器类"单独设颜色——
+ *    它们常与 .hljs-number / .hljs-type 同时出现在一个 span 上
+ *    （如 class="hljs-params hljs-number"），写在后面的规则会把内部 token 拍平。
+ * 2. 关键字用饱和一些的紫（#c084fc），浅紫 #c4b5fd 在深底上容易看成白色。
+ */
+.colanwrite-editor pre code.hljs { color: #e2e8f0; background: none; }
+
+/* 注释 */
+.colanwrite-editor .hljs-comment,
+.colanwrite-editor .hljs-quote { color: #94a3b8; font-style: italic; }
+
+/* 字符串 */
+.colanwrite-editor .hljs-string,
+.colanwrite-editor .hljs-template-tag,
+.colanwrite-editor .hljs-template-variable,
+.colanwrite-editor .hljs-regexp,
+.colanwrite-editor .hljs-addition { color: #86efac; }
+
+/* 数字与符号常量 */
+.colanwrite-editor .hljs-number,
+.colanwrite-editor .hljs-symbol,
+.colanwrite-editor .hljs-bullet,
+.colanwrite-editor .hljs-variable,
+.colanwrite-editor .hljs-link { color: #fca5a5; }
+
+/* 关键字与字面量：加粗一档提升可辨识度 */
+.colanwrite-editor .hljs-keyword,
+.colanwrite-editor .hljs-selector-tag,
+.colanwrite-editor .hljs-literal,
+.colanwrite-editor .hljs-doctag { color: #c084fc; font-weight: 600; }
+
+/* 函数名、属性名、章节标题 */
+.colanwrite-editor .hljs-title,
+.colanwrite-editor .hljs-title.function_,
+.colanwrite-editor .hljs-property,
+.colanwrite-editor .hljs-section { color: #bbb5ff; }
+
+/* 类型、类名、类定义 */
+.colanwrite-editor .hljs-type,
+.colanwrite-editor .hljs-title.class_,
+.colanwrite-editor .hljs-title.class_.inherited__,
+.colanwrite-editor .hljs-class .hljs-title { color: #fcd34d; }
+
+/* 内置对象、标签名、属性名 */
+.colanwrite-editor .hljs-built_in,
+.colanwrite-editor .hljs-builtin-name,
+.colanwrite-editor .hljs-attr,
+.colanwrite-editor .hljs-attribute { color: #67e8f9; }
+
+/* 预处理指令与文档标记 */
+.colanwrite-editor .hljs-meta,
+.colanwrite-editor .hljs-meta .hljs-keyword { color: #fca5a5; }
+
+/* 预处理指令里的文件名/头文件（如 #include <msp430.h>）用字符串色区分 */
+.colanwrite-editor .hljs-meta .hljs-string,
+.colanwrite-editor .hljs-meta.hljs-string,
+.colanwrite-editor .hljs-meta-string { color: #86efac; }
+
+/* 标记语言：尖括号低调，标签名醒目 */
+.colanwrite-editor .hljs-tag { color: #94a3b8; }
+.colanwrite-editor .hljs-name,
+.colanwrite-editor .hljs-tag .hljs-name { color: #fca5a5; }
+.colanwrite-editor .hljs-selector-class,
+.colanwrite-editor .hljs-selector-id,
+.colanwrite-editor .hljs-selector-attr,
+.colanwrite-editor .hljs-selector-pseudo { color: #fcd34d; }
+
+/* Markdown 的行内代码与强调 */
+.colanwrite-editor .hljs-code { color: #86efac; }
+.colanwrite-editor .hljs-strong { font-weight: 700; }
+
+/* 运算符与标点：低对比，避免同一行里颜色过多 */
+.colanwrite-editor .hljs-operator,
+.colanwrite-editor .hljs-punctuation { color: #94a3b8; }
+
+.colanwrite-editor .hljs-emphasis { font-style: italic; }
+
+/* ========== 占位提示、对齐与文字颜色 ========== */
+/* 仅当整篇文档为空时，在首个块上显示提示 */
+.colanwrite-editor .is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--paper-faint, var(--text-faint));
+  pointer-events: none;
+}
+
+.color-menu { position: relative; display: inline-flex; align-items: center; gap: 1px; }
+
+.color-menu-glyph {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  padding-bottom: 1px;
+  border-bottom: 2px solid currentColor;
+}
+
+/* 色板靠右对齐，避免工具栏右侧的菜单展开时超出容器 */
+.color-menu .highlight-palette { left: auto; right: 0; }
+
+
+/* ========== 页面底色（本机偏好） ========== */
+.page-theme-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  /* 推到工具栏最右：它是"看起来怎样"的设置，不和文字格式混在一起 */
+  margin-left: auto;
+}
+
+.page-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+}
+
+.page-theme-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+
+.page-theme-palette { left: auto; right: 0; }
+
+
+/* ========== 查找替换 ========== */
+.find-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.find-row { display: flex; align-items: center; gap: 6px; }
+
+.find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.find-input:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+.find-input:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.find-count {
+  min-width: 56px;
+  text-align: center;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-family: var(--font);
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.find-btn:hover:not(:disabled) { background: var(--bg); border-color: var(--border-strong); }
+.find-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.find-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.find-replace-btn { min-width: 46px; }
+.find-close { margin-left: auto; }
+
+.find-case {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.find-case input { margin: 0; }
+
+/* 命中高亮（视图层 Decoration）：在四种页面底色上都保持可见 */
+.colanwrite-editor .find-match {
+  background-color: rgba(253, 224, 71, 0.55);
+  border-radius: 2px;
+}
+.colanwrite-editor .find-match.is-current {
+  background-color: #fdba74;
+  box-shadow: 0 0 0 1px #f97316;
+}
+
+/* ========== 云备份（WebDAV） ========== */
+.backup-endpoint {
+  margin-top: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.backup-target { overflow-wrap: anywhere; }
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.backup-actions button {
+  flex: 1 1 auto;
+  font-size: 0.75rem;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+.backup-warning {
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+  color: var(--warning);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.backup-preview { overflow-wrap: anywhere; }
+
+.backup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.backup-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  min-width: 0;
+}
+.backup-form .dialog-input { margin-bottom: 0; }
+.backup-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.backup-form-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.backup-form-check input {
+  flex-shrink: 0;
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+}
+.backup-target-preview {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.backup-security {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--warning);
+  line-height: 1.5;
+}
+.backup-cors-note { margin-top: 0; line-height: 1.5; }
+.backup-form-actions { align-items: center; flex-wrap: wrap; }
+.backup-form-actions .backup-clear {
+  margin-right: auto;
+  color: var(--danger);
+}
+.backup-form-actions .backup-clear:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+@media (max-width: 480px) {
+  .backup-form-row { grid-template-columns: 1fr; }
+}
+
+/* ========== 通用输入框（F14 / F15 页面） ========== */
+.input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-color: var(--primary); }
+.input:disabled { opacity: 0.6; }
+select.input { cursor: pointer; }
+textarea.input { resize: vertical; min-height: 44px; }

@@ -17,7 +17,7 @@ function textOf(value: string | number | null): string {
 }
 
 /** 数字输入保留本地草稿：允许输入中间的 "-"/"1." 等未完成状态，仅提交有效数字 */
-function NumberCell({ value, onCommit, onFocus, onBlur }: Omit<CellEditorProps, 'column' | 'peers'>) {
+function NumberCell({ label, value, onCommit, onFocus, onBlur }: Omit<CellEditorProps, 'column' | 'peers'> & { label: string }) {
   const format = (v: string | number | null): string => (typeof v === 'number' ? String(v) : '')
   const [draft, setDraft] = useState(() => format(value))
   const [focused, setFocused] = useState(false)
@@ -48,6 +48,7 @@ function NumberCell({ value, onCommit, onFocus, onBlur }: Omit<CellEditorProps, 
       className={`collect-cell-input${invalid ? ' is-invalid' : ''}`}
       value={draft}
       placeholder="数字"
+      aria-label={`${label}（数字）`}
       aria-invalid={invalid ? 'true' : 'false'}
       title={invalid ? '请输入有效数字' : undefined}
       onChange={(event) => {
@@ -88,7 +89,7 @@ export function CellEditor({ column, value, peers, onCommit, onFocus, onBlur }: 
       data-column-type={column.type}
     >
       {column.type === 'number' ? (
-        <NumberCell value={value} onCommit={onCommit} onFocus={onFocus} onBlur={onBlur} />
+        <NumberCell label={column.label} value={value} onCommit={onCommit} onFocus={onFocus} onBlur={onBlur} />
       ) : column.type === 'select' ? (
         <select
           className="collect-cell-input"

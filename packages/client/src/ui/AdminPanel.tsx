@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom,
   adminRemoveCollectForm, adminRemoveEnrollSystem, verifyAdminToken,
-  loadAdminToken, saveAdminToken,
+  loadAdminToken, saveAdminToken, RoomApiError,
   type AdminRoom, type AdminCollectForm, type AdminEnrollSystem, type AdminStats, type AdminRuntime,
 } from '../api/rooms.ts'
+import { ManagementNav } from './ManagementPageHeader.tsx'
+import { Icon } from './LobbyIcons.tsx'
 import { useDialog } from './Dialog.tsx'
 import { AuditPanel } from './AuditPanel.tsx'
 import { fetchAdminAudit } from '../api/audit.ts'
@@ -21,9 +23,12 @@ import { clientLog } from '../log.ts'
 export function AdminPanel() {
   const dialog = useDialog()
   const [token, setToken] = useState<string>(() => loadAdminToken())
+  const activeTokenRef = useRef<string>(token)
+  const sessionEpochRef = useRef(0)
   const [tokenInput, setTokenInput] = useState('')
   const [authed, setAuthed] = useState<boolean>(false)
   const [authError, setAuthError] = useState<string | null>(null)
+  const [loginBusy, setLoginBusy] = useState(false)
 
   const [rooms, setRooms] = useState<AdminRoom[]>([])
   const [collectForms, setCollectForms] = useState<AdminCollectForm[]>([])
@@ -47,10 +52,12 @@ export function AdminPanel() {
     : enrollSystems, [enrollSystems, trimmedQuery])
 
   const refresh = useCallback(async (t: string) => {
-    if (!t) return
+    if (!t || t !== activeTokenRef.current) return
+    const epoch = sessionEpochRef.current
     setLoading(true)
     try {
       const d = await adminRooms(t)
+      if (epoch !== sessionEpochRef.current || t !== activeTokenRef.current) return
       setRooms(d.rooms)
       setCollectForms(d.collectForms ?? [])
       setEnrollSystems(d.enrollSystems ?? [])
@@ -59,16 +66,19 @@ export function AdminPanel() {
       setError(null)
       setAuthed(true)
     } catch (e) {
+      if (epoch !== sessionEpochRef.current || t !== activeTokenRef.current) return
       const msg = e instanceof Error ? e.message : String(e)
       clientLog.warn('admin-refresh-failed', msg)
-      if (msg.includes('401')) {
+      if (e instanceof RoomApiError && (e.status === 401 || e.status === 403)) {
         setAuthed(false)
         setAuthError('令牌无效或已过期，请重新输入')
+      } else if (e instanceof RoomApiError && e.status === 429) {
+        setError('请求过于频繁，请稍后再试。')
       } else {
-        setError(msg)
+        setError(`无法刷新管理数据：${msg}`)
       }
     } finally {
-      setLoading(false)
+      if (epoch === sessionEpochRef.current) setLoading(false)
     }
   }, [])
 
@@ -81,24 +91,47 @@ export function AdminPanel() {
   }, [auto, authed, refresh, token])
 
   const login = async (): Promise<void> => {
+    if (loginBusy) return
     const t = tokenInput.trim()
     if (!t) { setAuthError('请输入管理令牌'); return }
-    const ok = await verifyAdminToken(t)
-    if (!ok) {
-      clientLog.warn('admin-login-failed')
-      setAuthError('令牌无效')
-      return
-    }
+    setLoginBusy(true)
     setAuthError(null)
-    saveAdminToken(t)
-    setToken(t)
-    setTokenInput('')
+    setError(null)
+    try {
+      const ok = await verifyAdminToken(t)
+      if (!ok) {
+        clientLog.warn('admin-login-failed')
+        setAuthError('令牌无效或已过期')
+        return
+      }
+      sessionEpochRef.current += 1
+      activeTokenRef.current = t
+      saveAdminToken(t)
+      setToken(t)
+      setTokenInput('')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      clientLog.warn('admin-login-failed', msg)
+      if (e instanceof RoomApiError && e.status === 429) {
+        setAuthError('登录尝试过于频繁，请稍后再试')
+      } else if (e instanceof RoomApiError && e.status >= 500) {
+        setAuthError(`服务暂时不可用（${e.status}），请稍后重试`)
+      } else {
+        setAuthError(`无法连接管理服务：${msg}`)
+      }
+    } finally {
+      setLoginBusy(false)
+    }
   }
 
   const logout = (): void => {
+    sessionEpochRef.current += 1
+    activeTokenRef.current = ''
     saveAdminToken('')
     setToken('')
     setAuthed(false)
+    setAuthError(null)
+    setError(null)
     setRooms([])
     setCollectForms([])
     setEnrollSystems([])
@@ -224,36 +257,45 @@ export function AdminPanel() {
 
   if (!authed) {
     return (
-      <div className="admin-panel">
-        <header className="admin-header"><h1>管理后台</h1></header>
+      <main className="admin-panel admin-login">
+        <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="lobby-card">
-          <h2>管理令牌</h2>
+          <header className="admin-header">
+            <div className="management-lock"><Icon name="lock" size={31} /></div>
+            <h1>管理后台</h1>
+          </header>
           <p className="lobby-hint">
-            请输入管理令牌（默认至少 8 个字符，推荐至少 32 位随机串）。管理令牌由服务启动时提供，
-            仅保存在当前标签页会话中，关闭标签页后需重新输入。
+            请输入服务启动时提供的管理令牌。令牌仅保存在当前标签页，关闭后需重新登录。
           </p>
           <div className="lobby-row">
+            <label htmlFor="admin-token">管理令牌</label>
             <input
+              id="admin-token"
               className="room-input"
               type="password"
               value={tokenInput}
-              onChange={(e) => { setTokenInput(e.target.value); setAuthError(null) }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void login() }}
+              onChange={(e) => { setTokenInput(e.target.value); setAuthError(null); setError(null) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void login() }}
               placeholder="粘贴管理令牌"
               aria-label="管理令牌"
+              disabled={loginBusy}
             />
-            <button type="button" className="btn-primary" onClick={() => void login()}>登录</button>
+            <button type="button" className="btn-primary" onClick={() => void login()} disabled={loginBusy}>
+              {loginBusy ? '登录中…' : '登录'} <Icon name="arrow" size={18} />
+            </button>
           </div>
           {authError && <p className="field-error" role="alert">{authError}</p>}
+          {error && <p className="field-error" role="alert">{error}</p>}
         </section>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className="admin-panel">
+    <main className="admin-panel">
+      <ManagementNav links={[{ href: '/', label: '工作台' }]} />
       <header className="admin-header">
-        <h1>管理后台</h1>
+        <h1><Icon name="server" size={25} />管理后台</h1>
         <div className="admin-actions">
           <a className="header-repo" href={REPO_URL} target="_blank" rel="noreferrer noopener"
             title="GitHub 开源仓库">
@@ -265,7 +307,7 @@ export function AdminPanel() {
             自动刷新
           </label>
           <button type="button" className="btn-secondary" onClick={() => void refresh(token)} disabled={loading}>
-            {loading ? '刷新中…' : '刷新'}
+            <Icon name="refresh" size={16} />{loading ? '刷新中…' : '刷新'}
           </button>
           <button type="button" className="btn-ghost" onClick={logout}>退出</button>
         </div>
@@ -274,7 +316,7 @@ export function AdminPanel() {
       {error && <p className="field-error" role="alert">{error}</p>}
 
       <div className="admin-search">
-        <label htmlFor="admin-resource-filter">筛选资源</label>
+        <label htmlFor="admin-resource-filter"><Icon name="search" size={17} />筛选资源</label>
         <input
           id="admin-resource-filter"
           className="input room-input"
@@ -307,11 +349,11 @@ export function AdminPanel() {
       )}
 
       <div className="admin-table-wrap">
-        <table className="admin-table">
+        <table className="admin-table" aria-label="房间列表">
           <thead>
             <tr>
-              <th>短码</th><th>标题</th><th>状态</th><th>在线</th>
-              <th>占用</th><th>口令</th><th>创建</th><th>更新</th><th>操作</th>
+              <th scope="col">短码</th><th scope="col">标题</th><th scope="col">状态</th><th scope="col">在线</th>
+              <th scope="col">占用</th><th scope="col">口令</th><th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -358,7 +400,8 @@ export function AdminPanel() {
                   <button
                     type="button"
                     className="admin-op"
-                    disabled={busy === r.code}
+                    disabled={busy === r.code || !r.closed}
+                    title={r.closed ? undefined : '请先关闭房间，断开在线成员后再删除'}
                     onClick={() => void remove(r.code)}
                   >
                     删除
@@ -371,13 +414,13 @@ export function AdminPanel() {
       </div>
 
       <section className="admin-app-section" aria-label="收集表管理">
-        <h2>收集表</h2>
+        <h2><Icon name="collect" />收集表</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="收集表列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>字段</th><th>占用</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">字段</th><th scope="col">占用</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -409,13 +452,13 @@ export function AdminPanel() {
       </section>
 
       <section className="admin-app-section" aria-label="选课系统管理">
-        <h2>选课系统</h2>
+        <h2><Icon name="enroll" />选课系统</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="选课系统列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>课程</th><th>已选人数</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">课程</th><th scope="col">已选人数</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -458,9 +501,9 @@ export function AdminPanel() {
       />
 
       <p className="admin-note">
-        强制关闭会断开该房间所有在线用户。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
+        强制关闭会断开该房间所有在线用户；活跃房间需先关闭再删除，避免在线成员继续写入已移除房间。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
         操作审计仅在手动刷新或重新进入本页时更新，不会自动轮询。管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
-    </div>
+    </main>
   )
 }
