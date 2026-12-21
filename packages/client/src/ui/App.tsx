@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
@@ -12,27 +12,17 @@ import { ThemeToggle } from './ThemeToggle.tsx'
 import { RoomBar } from './RoomBar.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { PeerAvatar, WorkspaceIcon } from './WorkspaceIcon.tsx'
-import {
-  LazyAdminPanel,
-  LazyCollectPage,
-  LazyDocWorkspace,
-  LazyEnrollAdminPage,
-  LazyEnrollPage,
-  LazyGuide,
-  LazySheetWorkspace,
-  LazyStatusPage,
-} from './lazyPages.ts'
+import { pages, usePageModule, workspaces } from './lazyPages.ts'
 import { clientLog } from '../log.ts'
 import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 import { useDialog } from './Dialog.tsx'
 import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
 const MODE_KEY = 'colanwrite:mode'
-const STANDALONE_PATHS = new Set(['/admin', '/guide', '/status', '/enroll', '/enroll/admin', '/collect', '/collect/new'])
 
 function LazyFallback({ label }: { label: string }) {
   return (
-    <div className="editor-loading" role="status" aria-live="polite">{label}</div>
+    <div className="page-loading" role="status" aria-live="polite">{label}</div>
   )
 }
 
@@ -59,7 +49,6 @@ type RoomTarget =
 
 function readInitialRoom(): RoomTarget | null {
   const pathname = normalizePathname(location.pathname)
-  if (STANDALONE_PATHS.has(pathname)) return null
   const params = new URLSearchParams(location.search)
   const fromUrl = params.get('room')
   const fromPath = /^\/r\/([A-Za-z0-9]+)$/.exec(pathname)?.[1]
@@ -78,15 +67,27 @@ function readInitialRoom(): RoomTarget | null {
 }
 
 export function App() {
+  const route = pages.get(normalizePathname(location.pathname))
+  const Page = usePageModule(route?.load)
+  if (!route) return <RoomApp />
+  return (
+    <div className="app-shell">
+      {Page ? <Page /> : <LazyFallback label={`正在加载${route.label}…`} />}
+    </div>
+  )
+}
+
+// 只有工作台和房间需要初始化协作状态与服务能力。
+function RoomApp() {
   const dialog = useDialog()
-  const pathname = normalizePathname(location.pathname)
-  const standaloneRoute = STANDALONE_PATHS.has(pathname)
   // name 是输入框原值（可为空），displayName 是实际用于协作的名字
   const { name: userName, displayName: effectiveName, color: userColor, setName } = useUserName()
   // 已经在房间里时不能强制踢出（会丢失编辑状态），只做视觉提示
   const nameEmpty = userName.trim().length === 0
   const [target, setTarget] = useState(readInitialRoom)
   const room = target?.code
+  // 加载工作区和启动协作会话并行进行。
+  const workspace = usePageModule(target?.active ? workspaces[target.kind] : undefined)
   // 请求身份独立于口令和连接状态，重试、刷新和切换模式时都要保留。
   const [observeOnly, setObserveOnly] = useState(() => {
     const v = new URLSearchParams(location.search).get('observe')
@@ -131,7 +132,6 @@ export function App() {
   // 把模式写进 URL，刷新后保持；便于分享链接。
   // 只作用于房间/大厅路由，不能污染 /status、/guide、/collect 等独立页面地址。
   useEffect(() => {
-    if (standaloneRoute) return
     const url = new URL(location.href)
     // 旧的 /r/短码 统一转为查询参数，离开房间再刷新时不会重新进入。
     if (url.pathname.startsWith('/r/')) url.pathname = '/'
@@ -146,7 +146,7 @@ export function App() {
     else url.searchParams.delete('protected')
     history.replaceState(null, '', url.toString())
     try { localStorage.setItem(MODE_KEY, mode) } catch { /* ignore */ }
-  }, [room, mode, protectedP2p, observeOnly, routeRoomKind, standaloneRoute])
+  }, [room, mode, protectedP2p, observeOnly, routeRoomKind])
 
   const enterRoom = useCallback(
     (code: string, password?: string, readOnly = false, template?: TemplateId, kind: RoomKind = 'doc') => {
@@ -222,69 +222,6 @@ export function App() {
     }
   }, [target, collab.status.phase])
 
-  // 极简路由：/admin 显示后端管理面板，/guide 显示使用指南
-  if (pathname === '/admin') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载管理面板…" />}>
-          <LazyAdminPanel />
-        </Suspense>
-      </div>
-    )
-  }
-
-  if (pathname === '/guide') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载使用指南…" />}>
-          <LazyGuide />
-        </Suspense>
-      </div>
-    )
-  }
-
-  if (pathname === '/status') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载服务状态…" />}>
-          <LazyStatusPage />
-        </Suspense>
-      </div>
-    )
-  }
-
-  // 管理后台与选课前端分开：/enroll/admin 独立路由，仅创建者凭证可用
-  if (pathname === '/enroll/admin') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载管理后台…" />}>
-          <LazyEnrollAdminPage />
-        </Suspense>
-      </div>
-    )
-  }
-
-  // 收集表 / 选课系统是独立页面，不进入房间或协同编辑器流程
-  if (pathname === '/enroll') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载选课系统…" />}>
-          <LazyEnrollPage />
-        </Suspense>
-      </div>
-    )
-  }
-
-  if (pathname === '/collect' || pathname === '/collect/new') {
-    return (
-      <div className="app-shell">
-        <Suspense fallback={<LazyFallback label="正在加载收集表…" />}>
-          <LazyCollectPage />
-        </Suspense>
-      </div>
-    )
-  }
-
   if (!target?.active) {
     return (
       <div className="app-shell">
@@ -355,33 +292,37 @@ export function App() {
         </button>
       </div>
 
-      <Suspense fallback={<LazyFallback label={target.kind === 'sheet' ? '正在加载表格…' : '正在加载编辑器…'} />}>
-        {target.kind === 'sheet' ? (
-          <LazySheetWorkspace
-            key={`sheet:${target.code}`}
-            collab={collab}
-            room={target.code}
-            loading={loading}
-            isReadOnly={isReadOnly}
-            selfName={effectiveName}
-            selfColor={userColor}
-            ready={sheetReady}
-            seedInitial={!isReadOnly}
-          />
-        ) : (
-          <LazyDocWorkspace
-            key={`doc:${target.code}:${target.template ?? 'none'}`}
-            collab={collab}
-            room={target.code}
-            mode={mode}
-            template={target.template}
-            loading={loading}
-            isReadOnly={isReadOnly}
-            selfName={effectiveName}
-            selfColor={userColor}
-          />
-        )}
-      </Suspense>
+      {!workspace ? (
+        <LazyFallback label={target.kind === 'sheet' ? '正在加载表格…' : '正在加载编辑器…'} />
+      ) : !collab.doc || !collab.provider ? (
+        <LazyFallback label={collab.persistence === 'error'
+          ? '无法初始化协作，请检查服务地址后重新进入。'
+          : '正在连接房间…'} />
+      ) : 'SheetWorkspace' in workspace ? (
+        <workspace.SheetWorkspace
+          key={`sheet:${target.code}`}
+          collab={collab}
+          room={target.code}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+          ready={sheetReady}
+          seedInitial={!isReadOnly}
+        />
+      ) : (
+        <workspace.DocWorkspace
+          key={`doc:${target.code}:${target.template ?? 'none'}`}
+          collab={collab}
+          room={target.code}
+          mode={mode}
+          template={target.template}
+          loading={loading}
+          isReadOnly={isReadOnly}
+          selfName={effectiveName}
+          selfColor={userColor}
+        />
+      )}
     </div>
   )
 }

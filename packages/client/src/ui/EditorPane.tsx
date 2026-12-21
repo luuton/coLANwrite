@@ -1,5 +1,5 @@
 import { Icon } from './LobbyIcons.tsx'
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
@@ -25,17 +25,18 @@ interface CharacterCounter {
   characters: () => number
 }
 
-export function EditorPane({ editor, doc, author, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
-  // 字数由 CharacterCount 扩展在每次事务后重新计算，这里只读它的结果。
-  // storage 的类型没有并入 TipTap 的声明，只能按结构断言。
-  const characters = useEditorState({
+// 光标移动不会改变 ProseMirror 文档引用，无需在每次事务中遍历全文。
+const CharacterTotal = memo(function CharacterTotal({ editor }: { editor: Editor | null }) {
+  const doc = useEditorState({
     editor,
-    selector: ({ editor: current }) => {
-      const counter = current?.storage['characterCount'] as CharacterCounter | undefined
-      return counter ? counter.characters() : 0
-    },
+    selector: ({ editor: current }) => current?.state.doc,
+    equalityFn: Object.is,
   })
+  const counter = editor?.storage['characterCount'] as CharacterCounter | undefined
+  return <span className="editor-count">{doc && counter ? counter.characters() : 0} 字</span>
+})
 
+export const EditorPane = memo(function EditorPane({ editor, doc, author, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
   // 查找替换条的开/关（Ctrl+F 或页脚「查找」按钮打开）
   const [findOpen, setFindOpen] = useState(false)
   const findReturnFocusRef = useRef<HTMLElement | null>(null)
@@ -135,7 +136,7 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
         )}
         {notice
           ? <span className="editor-notice" role="status">{notice}</span>
-          : <span className="editor-count">{characters} 字</span>}
+          : <CharacterTotal editor={editor} />}
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">
@@ -144,4 +145,4 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
       )}
     </div>
   )
-}
+})

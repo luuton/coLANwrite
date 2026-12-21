@@ -196,8 +196,12 @@ async function exercise(url: string, stopServer: () => Promise<void>): Promise<v
   console.log('通过：在线成员被服务端踢出后立即显示已关闭')
   // 口令本身也可以以观察者标记开头。
   const password = 'ro:' + crypto.randomUUID().slice(0, 16)
-  await a.getByLabel('房间口令').fill(password)
+  // 加入与新建使用独立口令，防止把上次尝试加入的口令带到新房间。
+  await a.getByLabel('房间口令').fill('unrelated-join-password')
   await button(a, '新建房间').click()
+  const createSecret = a.getByRole('dialog').getByLabel('新房间口令')
+  assert.equal(await createSecret.inputValue(), '')
+  await createSecret.fill(password)
   await button(a, '创建房间').click()
   await ready(a)
   await append(a, '口令房草稿')

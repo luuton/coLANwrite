@@ -1,6 +1,8 @@
 import { Icon } from '../LobbyIcons.tsx'
 import { WorkspaceIcon } from '../WorkspaceIcon.tsx'
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -111,6 +113,79 @@ function userMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && /[一-鿿]/.test(error.message)) return error.message
   return fallback
 }
+
+interface SheetRowProps {
+  rowIndex: number
+  row: SheetCell[] | undefined
+  entries: SheetEntry[] | undefined
+  colNames: string[]
+  rules: Map<number, SheetListRule>
+  selectedCol: number
+  editingCol?: number
+  editor: JSX.Element | null
+  canEditCells: boolean
+  selectCell: (row: number, col: number, focus?: boolean) => void
+  beginEdit: (row: number, col: number) => void
+  writeValue: (row: number, col: number, value: SheetEntry) => void
+}
+
+// 滚动、输入和在线状态更新不再重建全部可见单元格。只有编辑行接收输入框。
+const SheetRow = memo(function SheetRow({
+  rowIndex, row, entries, colNames, rules, selectedCol, editingCol, editor,
+  canEditCells, selectCell, beginEdit, writeValue,
+}: SheetRowProps) {
+  const cells: JSX.Element[] = []
+  for (let col = 0; col < colNames.length; col++) {
+    const cell = row?.[col] ?? null
+    const isSelected = col === selectedCol
+    const isEditingCell = col === editingCol
+    const options = listOptions(rules.get(col), rowIndex)
+    const text = cellToText(cell)
+    const expression = entries?.[col]
+    const formula = expression && typeof expression === 'object' ? expression.formula : undefined
+    const invalid = options && (!!formula || (text !== '' && !options.includes(text)))
+    cells.push(
+      <td
+        key={col}
+        role="gridcell"
+        aria-colindex={col + 2}
+        aria-selected={isSelected}
+        data-cell={`${rowIndex}:${col}`}
+        data-formula={formula ? 'true' : undefined}
+        title={invalid ? '内容不符合当前下拉列表' : formula}
+        aria-invalid={invalid || undefined}
+        className={`sheet-cell${isSelected ? ' is-selected' : ''}${isEditingCell ? ' is-editing' : ''}`}
+        onClick={() => { if (!isEditingCell && !options) selectCell(rowIndex, col) }}
+        onDoubleClick={() => { if (canEditCells && !options) beginEdit(rowIndex, col) }}
+      >
+        {isEditingCell ? editor : options ? (
+          <select className="sheet-cell-select" value={text} disabled={!canEditCells}
+            aria-label={`${colNames[col]}${rowIndex + 1} 下拉选项`}
+            onFocus={() => selectCell(rowIndex, col, false)}
+            onChange={event => writeValue(rowIndex, col, event.target.value || null)}>
+            <option value=""></option>
+            {invalid && !options.includes(text) && <option disabled value={text}>{text}</option>}
+            {options.map(option => <option key={option}>{option}</option>)}
+          </select>
+        ) : (
+          <span className="sheet-cell-text">{text}</span>
+        )}
+      </td>
+    )
+  }
+  return (
+    <tr className="sheet-row" aria-rowindex={rowIndex + 2}>
+      <th
+        scope="row"
+        aria-colindex={1}
+        className={`sheet-rowhead${selectedCol >= 0 ? ' is-selected' : ''}`}
+      >
+        {rowIndex + 1}
+      </th>
+      {cells}
+    </tr>
+  )
+})
 
 export function SheetWorkspace({
   collab,
@@ -284,20 +359,20 @@ export function SheetWorkspace({
     return () => window.removeEventListener('resize', update)
   }, [doc, activeId, hasSheets, loading])
 
-  const clearStatus = (): void => {
+  const clearStatus = useCallback((): void => {
     setNote(null)
     setError(null)
-  }
+  }, [])
 
   const clearIoStatus = (): void => {
     setIoNote(null)
     setIoError(null)
   }
 
-  const focusGrid = (): void => {
+  const focusGrid = useCallback((): void => {
     const element = scrollRef.current
     if (element) element.focus({ preventScroll: true })
-  }
+  }, [])
 
   const ensureCellVisible = (row: number, col: number): void => {
     const element = scrollRef.current
@@ -326,23 +401,23 @@ export function SheetWorkspace({
     }
   }
 
-  const selectCell = (row: number, col: number): void => {
+  const selectCell = useCallback((row: number, col: number, focus = true): void => {
     setSelection({ row, col })
-    if (!editingRef.current) focusGrid()
-  }
+    if (focus && !editingRef.current) focusGrid()
+  }, [focusGrid])
 
-  const inList = (row: number, col: number): boolean => !!listOptions(rules.get(col), row)
-  const editorText = (row: number, col: number): string =>
-    entryText(entries[row]?.[col] ?? null, inList(row, col))
+  const inList = useCallback((row: number, col: number): boolean => !!listOptions(rules.get(col), row), [rules])
+  const editorText = useCallback((row: number, col: number): string =>
+    entryText(entries[row]?.[col] ?? null, inList(row, col)), [entries, inList])
 
-  const beginEdit = (row: number, col: number, inBar = false, replacement?: string): void => {
+  const beginEdit = useCallback((row: number, col: number, inBar = false, replacement?: string): void => {
     if (!canEditCells) return
     const original = editorText(row, col)
     const next: EditState = { row, col, original, inBar, value: replacement ?? original }
     editingRef.current = next
     setEditing(next)
     setSelection({ row, col })
-  }
+  }, [canEditCells, editorText])
 
   const updateEditingValue = (value: string): void => {
     const current = editingRef.current
@@ -429,7 +504,7 @@ export function SheetWorkspace({
     ensureCellVisible(nextRow, nextCol)
   }
 
-  const writeValue = (row: number, col: number, value: SheetEntry) => {
+  const writeValue = useCallback((row: number, col: number, value: SheetEntry) => {
     if (!doc || !canEditCells) return
     try {
       writeSheetRange(doc, activeId, row, col, [[value]])
@@ -437,7 +512,7 @@ export function SheetWorkspace({
     } catch (cause) {
       setError(userMessage(cause, '保存单元格失败'))
     }
-  }
+  }, [doc, activeId, canEditCells, clearStatus])
 
   const handlePaste = (event: ClipboardEvent<HTMLElement>) => {
     if (!doc || !canEditCells) return
@@ -500,7 +575,8 @@ export function SheetWorkspace({
   }
 
   const handleScroll = (event: UIEvent<HTMLDivElement>): void => {
-    setScrollTop(event.currentTarget.scrollTop)
+    // 虚拟窗口按行移动，行内滚动交给浏览器。
+    setScrollTop(Math.floor(event.currentTarget.scrollTop / ROW_HEIGHT) * ROW_HEIGHT)
   }
 
   const startRename = (sheet: SheetInfo): void => {
@@ -1078,70 +1154,27 @@ export function SheetWorkspace({
                   />
                 </tr>
               )}
-              {visibleRows.map((rowIndex) => {
-                const row = grid[rowIndex]
-                const cells: JSX.Element[] = []
-                for (let col = 0; col < colCount; col++) {
-                  const cell = row?.[col] ?? null
-                  const isSelected = rowIndex === selRow && col === selCol
-                  const isEditingCell = editing !== null && !editing.inBar && editing.row === rowIndex && editing.col === col
-                  const options = listOptions(rules.get(col), rowIndex)
-                  const text = cellToText(cell)
-                  const expression = entries[rowIndex]?.[col]
-                  const formula = expression && typeof expression === 'object' ? expression.formula : undefined
-                  const invalid = options && (!!formula || (text !== '' && !options.includes(text)))
-                  cells.push(
-                    <td
-                      key={col}
-                      role="gridcell"
-                      aria-colindex={col + 2}
-                      aria-selected={isSelected}
-                      data-cell={`${rowIndex}:${col}`}
-                      data-formula={formula ? 'true' : undefined}
-                      title={invalid ? '内容不符合当前下拉列表' : formula}
-                      aria-invalid={invalid || undefined}
-                      className={`sheet-cell${isSelected ? ' is-selected' : ''}${isEditingCell ? ' is-editing' : ''}`}
-                      onClick={() => { if (!isEditingCell && !options) selectCell(rowIndex, col) }}
-                      onDoubleClick={() => { if (canEditCells && !options) beginEdit(rowIndex, col) }}
-                    >
-                      {isEditingCell && editing ? (
-                        <input
-                          className="sheet-cell-input"
-                          autoFocus
-                          value={editing.value}
-                          aria-label={`第 ${rowIndex + 1} 行 ${colNames[col] ?? sheetColumnName(col)} 列`}
-                          onChange={(event) => updateEditingValue(event.target.value)}
-                          onKeyDown={handleEditorKeyDown}
-                          onBlur={() => commitEditing()}
-                          onClick={(event) => event.stopPropagation()}
-                          onDoubleClick={(event) => event.stopPropagation()}
-                        />
-                      ) : options ? (
-                        <select className="sheet-cell-select" value={text} disabled={!canEditCells}
-                          aria-label={`${colNames[col]}${rowIndex + 1} 下拉选项`}
-                          onFocus={() => setSelection({ row: rowIndex, col })}
-                          onChange={event => writeValue(rowIndex, col, event.target.value || null)}>
-                          <option value=""></option>
-                          {invalid && !options.includes(text) && <option disabled value={text}>{text}</option>}
-                          {options.map(option => <option key={option}>{option}</option>)}
-                        </select>
-                      ) : (
-                        <span className="sheet-cell-text">{text}</span>
-                      )}
-                    </td>
-                  )
-                }
+              {visibleRows.map(rowIndex => {
+                const edit = editing && !editing.inBar && editing.row === rowIndex ? editing : null
                 return (
-                  <tr key={rowIndex} className="sheet-row" aria-rowindex={rowIndex + 2}>
-                    <th
-                      scope="row"
-                      aria-colindex={1}
-                      className={`sheet-rowhead${rowIndex === selRow ? ' is-selected' : ''}`}
-                    >
-                      {rowIndex + 1}
-                    </th>
-                    {cells}
-                  </tr>
+                  <SheetRow key={rowIndex} rowIndex={rowIndex} row={grid[rowIndex]} entries={entries[rowIndex]}
+                    colNames={colNames} rules={rules} selectedCol={rowIndex === selRow ? selCol : -1}
+                    canEditCells={canEditCells} selectCell={selectCell} beginEdit={beginEdit} writeValue={writeValue}
+                    editingCol={edit?.col}
+                    editor={edit ? (
+                      <input
+                        className="sheet-cell-input"
+                        autoFocus
+                        value={edit.value}
+                        aria-label={`第 ${rowIndex + 1} 行 ${colNames[edit.col] ?? sheetColumnName(edit.col)} 列`}
+                        onChange={(event) => updateEditingValue(event.target.value)}
+                        onKeyDown={handleEditorKeyDown}
+                        onBlur={() => commitEditing()}
+                        onClick={(event) => event.stopPropagation()}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                      />
+                    ) : null}
+                  />
                 )
               })}
               {bottomSpacerHeight > 0 && (

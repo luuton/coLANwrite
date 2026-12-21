@@ -310,6 +310,14 @@ button { font-size: 0.875rem; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 /* ========== 布局 ========== */
+.page-loading {
+  display: grid;
+  place-items: center;
+  min-height: 50vh;
+  color: var(--text-muted);
+  font-size: .9rem;
+}
+
 .app-shell {
   display: flex;
   flex-direction: column;

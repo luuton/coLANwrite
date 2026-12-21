@@ -13,6 +13,7 @@ import {
   type HistoryEntry,
 } from '@colanwrite/shared'
 import { clientLog } from '../log.ts'
+import { createStatusListener } from './statusListener.ts'
 
 const log = clientLog.child('collab')
 
@@ -179,13 +180,14 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
       return
     }
 
-    const offStatus = provider.on('status', (s) => {
+    const updateStatus = createStatusListener(provider, (s) => {
       if (!disposed) {
         setStatus(s)
         log.debug('status', s.phase + (s.synced ? ' synced' : ''))
       }
     })
-    setStatus(provider.status)
+    const offStatus = provider.on('status', updateStatus)
+    updateStatus(provider.status)
 
     sessionRef.current = { doc, provider, idb, history }
     setIdentity({ doc, provider })
@@ -207,19 +209,18 @@ export function useCollab(opts: UseCollabOptions): CollabSession {
     }
   }, [enabled, mode, room, password, readOnly])
 
-  // 改名只更新 awareness，不销毁 Y.Doc/provider/编辑器，也不清零历史与流量统计。
+  // 改名或手动重连后，把当前身份同步给对应的 awareness，保留历史和流量统计。
+  const awareness = identity?.provider.awareness
   useEffect(() => {
     const provider = sessionRef.current?.provider
-    if (!provider) return
+    if (!awareness || provider?.awareness !== awareness) return
     const name = userName || '匿名'
-    const local = provider.awareness.getLocalState() as { user?: Record<string, unknown> } | null
-    provider.awareness.setLocalStateField('user', {
-      ...(local?.user ?? {}),
-      name,
-      color: colorFromString(name),
-      readOnly: provider.access === 'readonly',
-    })
-  }, [userName])
+    const color = colorFromString(name)
+    const readOnly = provider.access === 'readonly'
+    const local = awareness.getLocalState()?.user
+    if (local?.name === name && local.color === color && local.readOnly === readOnly) return
+    awareness.setLocalStateField('user', { ...local, name, color, readOnly })
+  }, [userName, awareness, status.access])
 
   const reconnect = useCallback(() => {
     sessionRef.current?.provider.reconnect()

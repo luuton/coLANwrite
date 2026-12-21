@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import * as Y from 'yjs'
 import { useEditor, type Editor } from '@tiptap/react'
 import Collaboration from '@tiptap/extension-collaboration'
@@ -24,23 +24,24 @@ export interface UseEditorOptions {
  */
 export function useCollaborativeEditor(opts: UseEditorOptions): {
   editor: Editor | null
-  remoteCursors: number
 } {
   const { doc, provider, user, editable } = opts
   const readOnly = provider?.access === 'readonly'
   const effectiveEditable = editable && !readOnly
-  const [remoteCursors, setRemoteCursors] = useState(0)
-  const extensions = createEditorExtensions()
-  if (doc && provider) {
-    extensions.push(
-      Collaboration.configure({ document: doc }),
-      CollaborationCaret.configure({
-        provider,
-        // CollaborationCaret 会替换整个 awareness.user，需同时保留观察者标记。
-        user: { name: user.name, color: user.color, readOnly: user.readOnly },
-      }),
-    )
-  }
+  const extensions = useMemo(() => {
+    const extensions = createEditorExtensions()
+    if (doc && provider) {
+      extensions.push(
+        Collaboration.configure({ document: doc }),
+        CollaborationCaret.configure({
+          provider,
+          // CollaborationCaret 会替换整个 awareness.user，需同时保留观察者标记。
+          user: { name: user.name, color: user.color, readOnly: user.readOnly },
+        }),
+      )
+    }
+    return extensions
+  }, [doc, provider, provider?.awareness, user.name, user.color, user.readOnly])
 
   const editor = useEditor(
     {
@@ -84,19 +85,5 @@ export function useCollaborativeEditor(opts: UseEditorOptions): {
     }
   }, [editor, effectiveEditable])
 
-  // 统计远程光标数量，用于界面提示（不参与实际渲染）
-  useEffect(() => {
-    if (!provider) {
-      setRemoteCursors(0)
-      return
-    }
-    const update = (): void => {
-      setRemoteCursors(Math.max(0, provider.status.peers.length))
-    }
-    update()
-    const off = provider.on('status', update)
-    return off
-  }, [provider])
-
-  return { editor, remoteCursors }
+  return { editor }
 }
