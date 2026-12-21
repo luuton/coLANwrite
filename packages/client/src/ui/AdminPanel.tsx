@@ -257,7 +257,7 @@ export function AdminPanel() {
 
   if (!authed) {
     return (
-      <div className="admin-panel admin-login">
+      <main className="admin-panel admin-login">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
         <section className="lobby-card">
           <header className="admin-header">
@@ -287,12 +287,12 @@ export function AdminPanel() {
           {authError && <p className="field-error" role="alert">{authError}</p>}
           {error && <p className="field-error" role="alert">{error}</p>}
         </section>
-      </div>
+      </main>
     )
   }
 
   return (
-    <div className="admin-panel">
+    <main className="admin-panel">
       <ManagementNav links={[{ href: '/', label: '工作台' }]} />
       <header className="admin-header">
         <h1><Icon name="server" size={25} />管理后台</h1>
@@ -349,11 +349,11 @@ export function AdminPanel() {
       )}
 
       <div className="admin-table-wrap">
-        <table className="admin-table">
+        <table className="admin-table" aria-label="房间列表">
           <thead>
             <tr>
-              <th>短码</th><th>标题</th><th>状态</th><th>在线</th>
-              <th>占用</th><th>口令</th><th>创建</th><th>更新</th><th>操作</th>
+              <th scope="col">短码</th><th scope="col">标题</th><th scope="col">状态</th><th scope="col">在线</th>
+              <th scope="col">占用</th><th scope="col">口令</th><th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -416,11 +416,11 @@ export function AdminPanel() {
       <section className="admin-app-section" aria-label="收集表管理">
         <h2><Icon name="collect" />收集表</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="收集表列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>字段</th><th>占用</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">字段</th><th scope="col">占用</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -454,11 +454,11 @@ export function AdminPanel() {
       <section className="admin-app-section" aria-label="选课系统管理">
         <h2><Icon name="enroll" />选课系统</h2>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table" aria-label="选课系统列表">
             <thead>
               <tr>
-                <th>短码</th><th>标题</th><th>课程</th><th>已选人数</th>
-                <th>创建</th><th>更新</th><th>操作</th>
+                <th scope="col">短码</th><th scope="col">标题</th><th scope="col">课程</th><th scope="col">已选人数</th>
+                <th scope="col">创建</th><th scope="col">更新</th><th scope="col">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -504,6 +504,6 @@ export function AdminPanel() {
         强制关闭会断开该房间所有在线用户；活跃房间需先关闭再删除，避免在线成员继续写入已移除房间。删除房间会移除对应文档数据，删除收集表或选课系统会清理其全部数据；这些操作均不可恢复。
         操作审计仅在手动刷新或重新进入本页时更新，不会自动轮询。管理令牌仅供管理员使用，请勿分享给普通成员。
       </p>
-    </div>
+    </main>
   )
 }

@@ -3,14 +3,14 @@
   --reference-gap: clamp(16px, 2vw, 24px);
   width: min(100%, 1160px);
   max-width: none;
-  padding: 20px 10px 40px;
+  padding: max(20px, env(safe-area-inset-top)) 10px 40px;
 }
 
 .guide-header {
   gap: 6px;
   padding: 11px 19px;
   margin-bottom: var(--reference-gap);
-  border: 1px solid rgba(255, 255, 255, .92);
+  border: 1px solid var(--border-glass);
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
@@ -53,10 +53,8 @@
 
 .guide-hero {
   padding: 34px 40% 34px clamp(24px, 4vw, 48px);
-  background:
-    radial-gradient(ellipse at 94% 112%, #dfdcff, transparent 57%),
-    linear-gradient(118deg, #ffffffed, #eeeefe 58%, #e3e6ff 86%, #f6ebff);
-  border-color: #ffffffb0;
+  background: var(--hero-bg);
+  border-color: var(--status-summary-border);
   box-shadow: var(--shadow);
   text-align: left;
 }
@@ -87,7 +85,7 @@
 .guide-toc nav {
   padding: 18px 12px 13px;
   background: var(--glass);
-  border: 1px solid #fff;
+  border: 1px solid var(--border-glass);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   max-height: calc(100dvh - 40px);
@@ -121,11 +119,11 @@
 .guide-content, .status-card, .status-page > .status-report, .crash-card {
   background: var(--glass);
   box-shadow: var(--shadow);
-  border-color: #fff;
+  border-color: var(--border-glass);
   border-radius: var(--radius-lg);
 }
 .guide-content {
-  background: #fffffff2;
+  background: var(--surface-translucent-strong);
   padding: clamp(24px, 3.3vw, 40px);
   overflow-wrap: anywhere;
 }
@@ -140,9 +138,9 @@
   font-size: .95rem;
 }
 .guide-content h3 { margin: 24px 0 6px; font-size: 1rem; }
-.guide-content p, .guide-content li { line-height: 1.85; color: #535974; font-size: .94rem; }
+.guide-content p, .guide-content li { line-height: 1.85; color: var(--guide-body-text); font-size: .94rem; }
 .guide-content li { margin-bottom: 10px; }
-.guide-content li::marker { color: #a8a6d6; }
+.guide-content li::marker { color: var(--guide-marker); }
 .guide-content strong { color: var(--text); }
 .guide-content .guide-links, .guide-content .guide-steps { padding-left: 0; }
 .guide-links { display: flex; flex-wrap: wrap; gap: 10px 22px; }
@@ -151,30 +149,30 @@
   padding: 12px 16px;
   font-size: .875rem;
   border: none;
-  background: #f4f3ff;
-  color: #51498e;
+  background: var(--guide-note-bg);
+  color: var(--guide-note-text);
 }
 .guide-grid { grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 19px; }
 .guide-feature, .guide-feature:hover {
   transform: none;
   box-shadow: none;
   border: 0;
-  background: #f6f6fd;
+  background: var(--guide-feature-1);
   padding: 16px;
   gap: 4px;
 }
 .guide-feature .ui-icon { color: var(--primary); margin: 0 0 7px; }
-.guide-feature:nth-child(2) { background: #f0f9f7; }
-.guide-feature:nth-child(2) .ui-icon { color: #0d9978; }
-.guide-feature:nth-child(3) { background: #fff6ef; }
-.guide-feature:nth-child(3) .ui-icon { color: #d57737; }
+.guide-feature:nth-child(2) { background: var(--guide-feature-2); }
+.guide-feature:nth-child(2) .ui-icon { color: var(--guide-feature-2-icon); }
+.guide-feature:nth-child(3) { background: var(--guide-feature-3); }
+.guide-feature:nth-child(3) .ui-icon { color: var(--guide-feature-3-icon); }
 .guide-table-wrap { box-shadow: none; }
 .guide-table th, .guide-table td { padding: 12px 16px; font-size: .87rem; }
-.guide-table thead th { background: #f5f5fc; color: var(--text); }
-.guide-table tbody th { background: #fbfbff; }
+.guide-table thead th { background: var(--guide-table-head); color: var(--text); }
+.guide-table tbody th { background: var(--guide-table-subhead); }
 .guide-table td { color: var(--text-muted); }
 .guide-content .guide-steps li { margin-bottom: 16px; }
-.guide-steps li::before { top: 3px; font-size: .715rem; }
+.guide-steps li::before { top: 3px; font-size: .75rem; }
 .guide-content details { border-bottom: 1px solid var(--border); }
 .guide-content details:last-child { border: none; }
 .guide-content summary, .status-report summary {
@@ -217,16 +215,16 @@
   gap: 18px;
   margin: 0 0 var(--reference-gap);
   padding: 23px 28px;
-  border: 1px solid #ffffffb0;
+  border: 1px solid var(--status-summary-border);
   border-radius: var(--radius-lg);
-  background: linear-gradient(105deg, #ffffffd6, var(--highlight-soft));
+  background: linear-gradient(105deg, var(--status-summary-start), var(--highlight-soft));
   box-shadow: var(--shadow);
   --highlight: var(--primary);
-  --highlight-soft: #e7e5ff;
+  --highlight-soft: var(--status-highlight-soft);
 }
-.status-page .status-summary.is-ok { --highlight: var(--success); --highlight-soft: #dcf6ee; }
-.status-page .status-summary.is-warn { --highlight: var(--warning); --highlight-soft: #fff0d9; }
-.status-page .status-summary.is-fail { --highlight: var(--danger); --highlight-soft: #ffe3ea; }
+.status-page .status-summary.is-ok { --highlight: var(--success); --highlight-soft: var(--status-success-soft); }
+.status-page .status-summary.is-warn { --highlight: var(--warning); --highlight-soft: var(--status-warning-soft); }
+.status-page .status-summary.is-fail { --highlight: var(--danger); --highlight-soft: var(--status-danger-soft); }
 .reference-indicator {
   display: grid;
   place-items: center;
@@ -240,6 +238,8 @@
   font-weight: 700;
   box-shadow: 0 0 0 6px var(--highlight-soft);
 }
+/* 暗色模式下状态强调色偏亮，指示器改用深色字符保持对比度。 */
+html[data-theme="dark"] .reference-indicator { color: #12141f; }
 .diagnosis-summary { display: grid; gap: 3px; flex: 1; }
 .diagnosis-summary strong { font-size: 1.0625rem; }
 .diagnosis-summary span { font-size: .875rem; }
@@ -260,7 +260,7 @@
 .status-card h2 .ui-icon { color: var(--primary); }
 .status-card .capability-chips { gap: 7px; margin: 14px 0 4px; }
 .status-card .cap-chip { border: 0; padding: 3px 8px; border-radius: 6px; font-size: .75rem; }
-.status-card .cap-chip.is-on { background: #e6f7f2; color: #0b785a; }
+.status-card .cap-chip.is-on { background: var(--success-soft-strong); color: var(--success); }
 .status-card .cap-chip.is-off { background: var(--bg); color: var(--text-muted); }
 .probe-row {
   grid-template-columns: 5.5em 3.6em minmax(0, 1fr) auto;
@@ -271,10 +271,10 @@
 }
 .probe-row dd { margin: 0; }
 .probe-label, .probe-detail, .status-tips li { font-size: .86rem; }
-.probe-badge { font-size: .72rem; font-weight: 550; padding-block: 2px; border-radius: 6px; }
+.probe-badge { font-size: .75rem; font-weight: 550; padding-block: 2px; border-radius: 6px; }
 .probe-badge.is-info { color: var(--primary-ink); background: var(--primary-soft); }
-.probe-badge.is-ok { color: #0b785a; background: #e6f7f2; }
-.probe-badge.is-warn { color: #92551b; background: #fff2dc; }
+.probe-badge.is-ok { color: var(--success); background: var(--success-soft-strong); }
+.probe-badge.is-warn { color: var(--warning); background: var(--warning-soft); }
 .status-meta { font-size: .8rem; color: var(--text-muted); margin-top: 13px; }
 .status-tips li { margin-bottom: 8px; }
 .status-log-heading { display: flex; align-items: center; justify-content: space-between; margin: 32px 3px 16px; }
@@ -308,7 +308,7 @@
 }
 
 @media (max-width: 800px) {
-  .guide, .status-page { padding: 12px 6px 28px; }
+  .guide, .status-page { padding: max(12px, env(safe-area-inset-top)) 6px 28px; }
   .guide-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "toc" "content"; }
   .guide-header { padding: 11px 16px; flex-wrap: wrap; }
   .guide-home { font-size: 1.1rem; }
@@ -321,7 +321,7 @@
     gap: 10px;
     align-items: center;
     padding: 7px 12px;
-    background: #ffffffed;
+    background: var(--guide-toc-mobile-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-sm);

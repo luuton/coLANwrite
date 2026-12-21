@@ -1,0 +1,165 @@
+/* 主题切换布局、移动端触控热区与可读性收口（最后加载，覆盖各模块）。 */
+
+.lobby-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lobby-theme-toggle {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.management-page-nav .theme-toggle {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+}
+.desk-title { gap: 8px; }
+.desk-title-theme { width: 44px; height: 44px; }
+.guide-header .theme-toggle { margin-inline: 2px; }
+
+/* 桌面/移动端通用可读性修正：不再出现 10.88px / 11.7px 辅助文字。 */
+.workspace-shell .sheet-selection { font-size: 0.75rem; }
+.guide-content code { font-size: 0.875em; }
+
+@media (max-width: 440px) {
+  /* 主题按钮也位于导航内，按实际链接数量决定是否隐藏品牌文字。 */
+  .management-page-header:has(.management-page-nav > a:nth-child(2)) .management-page-brand span { display: none; }
+  .management-page-header:has(.management-page-nav > a:nth-child(3)) .management-page-brand span { display: inline; }
+  .management-page-nav:has(> a:nth-child(3)) a { padding-inline: 6px; }
+  .management-page-nav:has(> a:nth-child(3)) a .ui-icon:not(:first-child) { display: none; }
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+  /* 品牌与返回入口 */
+  .desk-brand,
+  .lobby-brand,
+  .guide-home,
+  .management-page-brand,
+  .app-title,
+  .crash-brand {
+    min-height: 44px;
+  }
+  .management-page-brand,
+  .guide-home,
+  .app-title,
+  .crash-brand { min-width: 44px; }
+  .desk-brand { padding-block: 4px; }
+  .lobby-brand { padding: 6px 4px; }
+  .guide-home { padding-block: 6px; }
+  .management-page-brand { padding-block: 6px; }
+
+  /* 顶部工具、模式切换与显示名 */
+  .desk-tools .mode-btn { min-height: 44px; }
+  .desk-create-mobile .desk-create { min-height: 44px; }
+  .desk-profile .name-input,
+  .workspace-shell .name-input {
+    min-height: 44px;
+    padding-block: 8px;
+  }
+  .desk-profile .name-input { padding-inline: 4px; }
+
+  /* 加入房间与列表筛选 */
+  .join-field { height: 46px; }
+  .join-go { min-height: 44px; height: 44px; }
+  .rooms-query,
+  .rooms-filter { height: 46px; }
+  .rooms-refresh { min-width: 44px; min-height: 44px; }
+
+  /* 对话框与模板选择 */
+  .template-picker .picker-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  .template-picker .dialog-actions button { min-height: 44px; }
+  .dialog-actions .btn-ghost,
+  .dialog-actions .btn-primary,
+  .dialog-actions .btn-secondary,
+  .dialog-actions .btn-danger,
+  .dialog-cancel,
+  .dialog-confirm { min-height: 44px; }
+
+  /* 表单控件统一满足 44px；表格单元格内保持固定行高 */
+  input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range']):not([type='file']):not(.sheet-cell-input):not(.sheet-tab-input):not(.collect-cell-input),
+  select,
+  textarea {
+    min-height: 44px;
+  }
+  .sheet-formula-bar input { min-height: 44px; }
+  .backend-open-btn { min-height: 44px; }
+  .collect-more-actions > summary,
+  .status-report summary { min-height: 44px; }
+  .management-permission-help summary { display: flex; align-items: center; min-height: 44px; }
+  :is(.collect-page, .enroll-page, .admin-panel) .btn-danger { min-height: 44px; }
+
+  /* 复选框/单选框：视觉仍为 20px，外层 44px 热区 */
+  input[type='checkbox'],
+  .management-list input[type='checkbox'],
+  .collect-builder input[type='checkbox'] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    margin: 0;
+    padding: 0;
+    border: 12px solid transparent;
+    border-radius: 18px;
+    background-color: var(--surface);
+    background-clip: content-box;
+    background-origin: content-box;
+    box-shadow: inset 0 0 0 1.5px var(--border-strong);
+    vertical-align: middle;
+    cursor: pointer;
+  }
+  input[type='checkbox']:checked {
+    background-color: var(--primary-solid);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 14px 14px;
+    box-shadow: none;
+  }
+  input[type='checkbox']:disabled { opacity: 0.5; cursor: not-allowed; }
+  input[type='checkbox']:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; }
+  .observe-toggle,
+  .management-list .enroll-owned-toolbar label,
+  .collect-builder-required,
+  .backup-form-check,
+  .find-case,
+  .inline-comment-heading label { min-height: 44px; }
+
+  /* 页脚与工作区帮助链接 */
+  .site-footer .footer-links a,
+  .desk-bottom a,
+  .help-panel .inline-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .site-footer .footer-links a { padding-inline: 8px; }
+  .footer-links { gap: 2px 2px; }
+  .desk-bottom a { padding-inline: 4px; }
+  .help-panel .inline-link { padding-inline: 2px; min-width: 44px; justify-content: center; }
+
+  /* 指南 / 诊断导航与正文入口 */
+  .reference-nav a,
+  .reference-repo,
+  .guide-cta a,
+  .status-actions button,
+  .crash-actions :is(a, button),
+  .guide-toc a,
+  .status-tips-link,
+  .status-meta a {
+    min-height: 44px;
+  }
+  .status-meta a,
+  .status-tips-link { display: inline-flex; align-items: center; }
+}

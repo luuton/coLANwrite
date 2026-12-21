@@ -5,13 +5,13 @@
   max-width: 1680px;
   height: 100dvh;
   min-height: 560px;
-  padding: 16px max(var(--workspace-gap), env(safe-area-inset-right))
+  padding: max(16px, env(safe-area-inset-top)) max(var(--workspace-gap), env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom)) max(var(--workspace-gap), env(safe-area-inset-left));
 }
 
 .workspace-shell .app-header,
 .workspace-shell .app-sidebar {
-  border: 1px solid rgba(255, 255, 255, .94);
+  border: 1px solid var(--border-glass);
   border-radius: var(--radius-lg);
   background: var(--glass);
   box-shadow: var(--shadow-sm);
@@ -53,7 +53,7 @@
   font-size: .815rem;
 }
 .workspace-shell .room-invite-btn { color: white; margin-left: 6px; }
-.workspace-shell .mode-switch { background: #eeeff7; padding: 3px; border-radius: 11px; }
+.workspace-shell .mode-switch { background: var(--mode-track); padding: 3px; border-radius: 11px; }
 .workspace-shell .mode-btn { min-height: 30px; padding: 4px 12px; border-radius: 8px; }
 
 .workspace-user {
@@ -101,9 +101,9 @@
   align-items: center;
   gap: 3px;
   font-size: .75rem;
-  background: #eaebf4;
+  background: var(--mode-track);
 }
-.workspace-shell .sync-chip.is-synced { color: #087257; background: #d9f6ed; }
+.workspace-shell .sync-chip.is-synced { color: var(--success); background: var(--success-soft-strong); }
 .workspace-toggle,
 .workspace-shell .editor-find-open {
   display: inline-flex;
@@ -120,7 +120,7 @@
 .workspace-toggle:hover,
 .workspace-shell .editor-find-open:hover:not(:disabled) {
   color: var(--primary-ink);
-  background: white;
+  background: var(--surface);
   border-color: var(--border);
 }
 
@@ -131,17 +131,15 @@
   grid-template-columns: minmax(0, 1fr) clamp(272px, 21vw, 318px);
   grid-template-rows: minmax(0, 1fr);
 }
-@media (min-width: 861px) {
-  .workspace-shell[data-sidebar="closed"] .app-main { grid-template-columns: minmax(0, 1fr); }
-  .workspace-shell[data-sidebar="closed"] .app-sidebar { display: none; }
-}
+.workspace-shell[data-sidebar="closed"] .app-main { grid-template-columns: minmax(0, 1fr); }
+.workspace-shell[data-sidebar="closed"] .app-sidebar { display: none; }
 
 .workspace-shell .editor-pane,
 .workspace-shell .sheet-workspace {
   min-width: 0;
   background: var(--surface);
   border-radius: var(--radius-lg);
-  border: 1px solid #dee0ee;
+  border: 1px solid var(--workspace-border);
   box-shadow: var(--shadow);
 }
 
@@ -183,6 +181,10 @@
   color: color-mix(in srgb, var(--peer-color), #171831 38%);
   background: color-mix(in srgb, var(--peer-color) 16%, white);
 }
+html[data-theme="dark"] .workspace-shell .peer-dot {
+  color: color-mix(in srgb, var(--peer-color), var(--text) 36%);
+  background: color-mix(in srgb, var(--peer-color) 24%, var(--surface));
+}
 .workspace-shell .peer-item .peer-dot::after {
   content: '';
   position: absolute;
@@ -190,7 +192,7 @@
   height: 7px;
   bottom: -1px;
   right: -1px;
-  border: 1.5px solid white;
+  border: 1.5px solid var(--surface);
   background: #11ac83;
   border-radius: 50%;
 }
@@ -206,7 +208,7 @@
   background: var(--bg);
   color: var(--text-muted);
 }
-.workspace-shell .outline-list { border-left: 2px solid #e7e6fa; padding-left: 6px; }
+.workspace-shell .outline-list { border-left: 2px solid var(--outline-line); padding-left: 6px; }
 .workspace-shell .outline-item { border-radius: 7px; }
 .workspace-shell .outline-jump { padding-block: 5px; }
 .workspace-shell .history-header-actions button { padding: 4px 10px; font-size: .76rem; }
@@ -220,9 +222,9 @@
 .workspace-shell .export-btn:hover:not(:disabled) {
   background: var(--primary-soft);
   color: var(--primary-ink);
-  border-color: #dad6ff;
+  border-color: var(--primary-border);
 }
-.workspace-shell .export-import { border-color: #d8d4ff; min-height: 35px; }
+.workspace-shell .export-import { border-color: var(--primary-border); min-height: 35px; }
 .workspace-shell .export-group + .export-group { padding-top: 0; border-top: 0; }
 
 /* 文档工具分组 */
@@ -230,13 +232,28 @@
 .workspace-shell .toolbar,
 .workspace-shell .sheet-toolbar {
   padding: 10px 14px;
-  background: linear-gradient(#fff, #fbfbff);
+  background: linear-gradient(var(--toolbar-gradient-start), var(--toolbar-gradient-end));
   border-bottom: 1px solid var(--border);
   gap: 3px;
 }
+/* 工具栏内部轨道：桌面端保持原有换行，窄屏/触屏改为单行横向滚动。 */
+.workspace-shell .toolbar {
+  position: relative;
+  flex-wrap: nowrap;
+}
+.workspace-shell .toolbar-track,
+.workspace-shell .sheet-toolbar-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.workspace-shell .sheet-toolbar-track { gap: 6px; }
 .workspace-shell .tool-btn,
 .workspace-shell .sheet-tool-group .sheet-btn {
-  color: #404560;
+  color: var(--tool-text);
   font-weight: 550;
   border-radius: 7px;
   height: 31px;
@@ -246,10 +263,10 @@
 .workspace-shell .tool-btn:hover:not(:disabled),
 .workspace-shell .sheet-btn:hover:not(:disabled) {
   color: var(--primary-ink);
-  background: #f1f0ff;
+  background: var(--primary-soft-subtle);
   border-color: transparent;
 }
-.workspace-shell .tool-btn.is-active { color: var(--primary-ink); background: #e9e7ff; }
+.workspace-shell .tool-btn.is-active { color: var(--primary-ink); background: var(--primary-soft-strong); }
 .workspace-shell .tool-btn-caret { min-width: 16px; padding: 0; color: var(--text-muted); }
 .workspace-shell .tool-btn[data-group-start] {
   position: relative;
@@ -273,12 +290,13 @@
 .workspace-shell .task-tools .tool-btn { gap: 4px; font-weight: 500; font-size: .76rem; }
 .workspace-shell .page-theme-btn {
   gap: 6px;
-  background: #f4f5fb;
+  background: var(--surface-muted-strong);
   font-weight: 500;
   padding: 0 8px;
 }
 @container (max-width: 1100px) {
-  .workspace-shell .toolbar { gap: 1px; padding-inline: 9px; }
+  .workspace-shell .toolbar { padding-inline: 9px; }
+  .workspace-shell .toolbar-track { gap: 1px; }
   .workspace-shell .tool-btn { min-width: 28px; padding-inline: 4px; }
   .workspace-shell .tool-btn-caret { min-width: 15px; padding-inline: 0; }
   .workspace-shell .tool-btn[data-group-start] { margin-left: 8px; }
@@ -293,7 +311,7 @@
 .workspace-shell .table-tools-label { color: var(--primary-ink); font-weight: 600; }
 .workspace-shell .table-tools .tool-btn[aria-label="删除表格"]:hover:not(:disabled) {
   color: var(--danger);
-  background: #fff0f2;
+  background: var(--danger-soft);
 }
 
 /* 斜杠菜单通过 portal 放在 body 下，尺寸与定位函数的估算一致。 */
@@ -315,7 +333,7 @@ body > .slash-menu {
 .workspace-shell .colanwrite-editor h1 { font-size: clamp(1.5rem, 2.1vw, 1.92rem); }
 .workspace-shell .colanwrite-editor h2 { font-size: 1.33rem; }
 .workspace-shell .colanwrite-editor h3 { font-size: 1.1rem; }
-.workspace-shell .colanwrite-editor blockquote { border-left-color: #b3acf9; }
+.workspace-shell .colanwrite-editor blockquote { border-left-color: var(--primary-border-strong); }
 .workspace-shell .colanwrite-editor li::marker { color: var(--primary); }
 .workspace-shell .editor-footer {
   gap: 4px;
@@ -323,21 +341,21 @@ body > .slash-menu {
   font-size: .78rem;
   color: var(--text-muted);
   border-top: 1px solid var(--border);
-  background: #fbfbfe;
+  background: var(--footer-bg);
 }
 .workspace-shell .editor-find-open[aria-expanded="true"] { background: var(--primary-soft); color: var(--primary-ink); }
 .workspace-shell .inline-comments-panel { padding: 0 6px 10px; border-top: 0; }
-.workspace-shell .inline-comment-heading { background: #fbfbfe; padding-block: 8px; }
-.workspace-shell .inline-comments-panel textarea { background: white; border-radius: 10px; }
+.workspace-shell .inline-comment-heading { background: var(--footer-bg); padding-block: 8px; }
+.workspace-shell .inline-comments-panel textarea { background: var(--surface); border-radius: 10px; }
 .workspace-shell .inline-comments-panel .inline-comment-send { border-radius: 9px; }
-.workspace-shell .find-bar { background: #f8f8ff; }
+.workspace-shell .find-bar { background: var(--find-bar-bg); }
 
 /* 表格保留 28px 行高和固定列宽，使虚拟滚动与单元格选区一致。 */
 .workspace-shell .sheet-workspace { overflow: hidden; padding: 0; gap: 0; }
 .workspace-shell .sheet-toolbar { gap: 6px; }
 .workspace-shell .sheet-tool-group { gap: 3px; }
 .workspace-shell .sheet-btn { padding: 0 7px; gap: 5px; }
-.workspace-shell .sheet-btn-danger:not(:disabled):hover { color: var(--danger); background: #fff1f1; }
+.workspace-shell .sheet-btn-danger:not(:disabled):hover { color: var(--danger); background: var(--danger-soft); }
 .workspace-shell .sheet-selection { color: var(--text-muted); font-size: .75rem; }
 .workspace-shell .sheet-formula-bar { padding: 10px 14px; gap: 12px; }
 .workspace-shell .sheet-formula-bar input { border-color: var(--border); }
@@ -355,22 +373,22 @@ body > .slash-menu {
   padding-inline: 13px;
   flex-shrink: 0;
 }
-.workspace-shell .sheet-tab.is-active { background: var(--primary-soft); border-color: #d9d4ff; }
+.workspace-shell .sheet-tab.is-active { background: var(--primary-soft); border-color: var(--sheet-tab-active-border); }
 .workspace-shell .sheet-grid-scroll {
   flex: 1;
   height: auto;
   min-height: 140px;
   border-inline: none;
   border-radius: 0;
-  background: #fafbff;
+  background: var(--sheet-grid-bg);
 }
 .workspace-shell .sheet-grid-scroll:focus-visible { outline-offset: -2px; }
 .workspace-shell .sheet-table thead th,
-.workspace-shell .sheet-rowhead { color: var(--text-muted); background: #f3f4fb; font-size: .75rem; }
+.workspace-shell .sheet-rowhead { color: var(--text-muted); background: var(--sheet-head-bg); font-size: .75rem; }
 .workspace-shell .sheet-table thead th.sheet-colhead.is-selected,
-.workspace-shell .sheet-rowhead.is-selected { color: var(--primary-ink); background: #e4e1ff; }
-.workspace-shell .sheet-cell.is-selected:not(.is-editing) { background: #f2f1ff; }
-.workspace-shell .sheet-hint { padding: 10px 15px; color: var(--text-muted); font-size: .74rem; }
+.workspace-shell .sheet-rowhead.is-selected { color: var(--primary-ink); background: var(--sheet-selected-head); }
+.workspace-shell .sheet-cell.is-selected:not(.is-editing) { background: var(--sheet-selected-cell); }
+.workspace-shell .sheet-hint { padding: 10px 15px; color: var(--text-muted); font-size: .75rem; }
 .workspace-shell :is(.sheet-note, .sheet-error, .sheet-banner) { margin: 6px 12px; }
 
 @media (max-width: 1140px) {
@@ -381,7 +399,7 @@ body > .slash-menu {
   .workspace-shell .mode-btn { padding-inline: 8px; }
   .workspace-shell .name-input { width: 82px; }
   .workspace-shell .app-sidebar { padding-inline: 14px; }
-  .workspace-shell .toolbar { gap: 2px; }
+  .workspace-shell .toolbar-track { gap: 2px; }
   .workspace-shell .sheet-toolbar { padding: 8px; }
   .workspace-shell .sheet-tool-group .sheet-btn { padding-inline: 4px; }
   .workspace-shell .sheet-tool-sep { display: none; }
@@ -392,16 +410,15 @@ body > .slash-menu {
 }
 
 @media (max-width: 860px) {
-  .app-shell.workspace-shell { height: auto; min-height: 100dvh; padding-top: 10px; }
+  .app-shell.workspace-shell { height: auto; min-height: 100dvh; padding-top: max(10px, env(safe-area-inset-top)); }
   .workspace-shell .app-title span { display: inline; }
   .workspace-shell .app-header-left, .workspace-shell .app-header-right {
     width: 100%;
     justify-content: space-between;
   }
   .workspace-shell .room-bar { padding-left: 0; border-left: none; }
-  .workspace-shell .name-input { width: 100px; }
+  .workspace-shell .name-input { width: 100px; font-size: 1rem; }
   .workspace-status { padding-block: 10px; }
-  .workspace-toggle { display: none; }
   .workspace-shell .app-main { grid-template-columns: 100%; grid-template-rows: auto; }
   .workspace-shell .editor-pane, .workspace-shell .sheet-workspace {
     height: clamp(540px, calc(100dvh - 175px), 1020px);
@@ -423,7 +440,7 @@ body > .slash-menu {
 }
 
 @media (max-width: 610px) {
-  .app-shell.workspace-shell { --workspace-gap: 8px; --radius-lg: 15px; padding-top: 8px; }
+  .app-shell.workspace-shell { --workspace-gap: 8px; --radius-lg: 15px; padding-top: max(8px, env(safe-area-inset-top)); }
   .workspace-shell .app-header { padding: 10px; }
   .workspace-shell .app-title span, .workspace-shell .room-bar:has(.readonly-chip) .room-label { display: none; }
   .workspace-shell .room-label { gap: 4px; font-size: .78rem; }
@@ -435,13 +452,13 @@ body > .slash-menu {
   .workspace-shell .name-input { width: 80px; }
   .workspace-shell .app-sidebar { display: block; }
   .workspace-shell .app-sidebar > section:nth-child(2) { border-top: 1px solid var(--border); }
-  .workspace-shell .toolbar { gap: 2px; padding: 6px; }
+  .workspace-shell .toolbar { padding: 6px; }
+  .workspace-shell .toolbar-track { gap: 2px; }
   .workspace-shell .tool-btn { min-width: 30px; min-height: 32px; }
   .workspace-shell .tool-btn-caret { min-width: 19px; }
   .workspace-shell .editor-scroll { padding: 19px 18px; }
   .workspace-shell .editor-footer { padding: 5px 10px 5px 4px; }
-  .workspace-shell .sheet-tool-group { width: 100%; justify-content: space-between; }
-  .workspace-shell .sheet-tool-group .sheet-btn { flex-grow: 1; gap: 4px; }
+  .workspace-shell .sheet-tool-group .sheet-btn { gap: 4px; }
   .workspace-shell .sheet-formula-bar { padding-inline: 8px; gap: 7px; }
   .workspace-shell .sheet-selection { padding-inline: 5px; }
   .workspace-shell .sheet-hint { padding: 8px 10px; }
@@ -457,4 +474,94 @@ body > .slash-menu {
   .workspace-shell .sheet-tool-group .sheet-btn svg { display: none; }
   .workspace-shell .room-code { padding-inline: 5px; letter-spacing: .05em; }
   .workspace-shell .highlight-tools .highlight-palette { left: -30px; }
+}
+
+/* 窄屏 / 触屏：工具区压缩为单行横向滚动，把首屏空间让给正文和表格网格。 */
+@media (max-width: 860px), (pointer: coarse) and (max-width: 1100px) {
+  .workspace-shell .toolbar {
+    padding: 4px 6px;
+    overflow-x: clip;
+  }
+  .workspace-shell .toolbar-track,
+  .workspace-shell .sheet-toolbar-track {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-padding-inline: 8px;
+  }
+  .workspace-shell .toolbar-track::-webkit-scrollbar,
+  .workspace-shell .sheet-toolbar-track::-webkit-scrollbar { display: none; }
+  .workspace-shell .toolbar-track > * { flex-shrink: 0; }
+  .workspace-shell .toolbar-track .table-tools {
+    flex-wrap: nowrap;
+    flex-basis: auto;
+    margin-top: 0;
+    padding-top: 0;
+    padding-left: 8px;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+  .workspace-shell .toolbar-track .code-tools { flex-shrink: 0; }
+
+  /* 色板改以工具栏为定位容器，避免被内部滚动轨道裁切。 */
+  .workspace-shell .highlight-tools,
+  .workspace-shell .color-menu,
+  .workspace-shell .page-theme-menu { position: static; }
+  .workspace-shell .toolbar .highlight-palette {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 6px;
+    right: auto;
+    max-width: calc(100% - 12px);
+    box-sizing: border-box;
+  }
+
+  .workspace-shell .sheet-toolbar {
+    flex-wrap: nowrap;
+    padding: 4px 8px;
+    gap: 6px;
+    overflow-x: clip;
+  }
+  .workspace-shell .sheet-toolbar-track { gap: 4px; }
+  .workspace-shell .sheet-toolbar-track > * { flex-shrink: 0; }
+  .workspace-shell .sheet-tool-group {
+    width: auto;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+  }
+  .workspace-shell .sheet-tool-group .sheet-btn { flex-grow: 0; }
+  .workspace-shell .sheet-selection {
+    flex: 0 0 auto;
+    margin-left: 0;
+    padding-left: 8px;
+    border-left: 1px solid var(--border);
+    font-size: .68rem;
+  }
+  .workspace-shell .sheet-formula-bar { padding: 4px 8px; gap: 6px; }
+  .workspace-shell .sheet-tabbar { padding: 2px 8px 4px; }
+}
+
+@media (pointer: coarse) {
+  .workspace-shell .tool-btn,
+  .workspace-shell .sheet-tool-group .sheet-btn,
+  .workspace-shell .room-bar button,
+  .workspace-shell .mode-btn,
+  .workspace-toggle,
+  .workspace-shell .editor-find-open,
+  .workspace-shell .outline-jump,
+  .workspace-shell .outline-anchor,
+  .workspace-shell .export-btn,
+  .workspace-shell .export-import,
+  .workspace-shell .peer-follow-btn,
+  .workspace-shell .sheet-tab {
+    min-height: 44px;
+  }
+  .workspace-shell .tool-btn,
+  .workspace-shell .sheet-tool-group .sheet-btn,
+  .workspace-shell .sheet-tab {
+    min-width: 44px;
+  }
 }

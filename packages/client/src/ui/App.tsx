@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import type { CollabMode, RoomKind } from '@colanwrite/shared'
 import { isValidShortCode, resolveBackend } from '@colanwrite/shared'
 import { rememberRoomProtection, wasRoomProtected } from '../api/rooms.ts'
@@ -6,26 +6,35 @@ import { useUserName } from '../hooks/useUserName.ts'
 import { useCollab } from '../collab/useCollab.ts'
 import type { TemplateId } from './templates.ts'
 import { Lobby } from './Lobby.tsx'
-import { DocWorkspace } from './DocWorkspace.tsx'
-import { SheetWorkspace } from './Sheet/SheetWorkspace.tsx'
 import { StatusBadge } from './StatusBadge.tsx'
 import { ModeSwitch } from './ModeSwitch.tsx'
+import { ThemeToggle } from './ThemeToggle.tsx'
 import { RoomBar } from './RoomBar.tsx'
-import { AdminPanel } from './AdminPanel.tsx'
 import { BrandMark } from './BrandMark.tsx'
 import { PeerAvatar, WorkspaceIcon } from './WorkspaceIcon.tsx'
-import { Guide } from './Guide.tsx'
+import {
+  LazyAdminPanel,
+  LazyCollectPage,
+  LazyDocWorkspace,
+  LazyEnrollAdminPage,
+  LazyEnrollPage,
+  LazyGuide,
+  LazySheetWorkspace,
+  LazyStatusPage,
+} from './lazyPages.ts'
 import { clientLog } from '../log.ts'
-import { StatusPage } from './StatusPage.tsx'
-import { EnrollPage } from './Enroll/EnrollPage.tsx'
-import { EnrollAdminPage } from './Enroll/EnrollAdminPage.tsx'
-import { CollectPage } from './Collect/CollectPage.tsx'
 import { useBackendCapabilities, collabEnabled } from '../hooks/useBackendCapabilities.ts'
 import { useDialog } from './Dialog.tsx'
 import { assignWithBackend, withBackendQuery } from './navigation.ts'
 
 const MODE_KEY = 'colanwrite:mode'
 const STANDALONE_PATHS = new Set(['/admin', '/guide', '/status', '/enroll', '/enroll/admin', '/collect', '/collect/new'])
+
+function LazyFallback({ label }: { label: string }) {
+  return (
+    <div className="editor-loading" role="status" aria-live="polite">{label}</div>
+  )
+}
 
 function normalizePathname(pathname: string): string {
   const normalized = pathname.replace(/\/+$/, '')
@@ -217,7 +226,9 @@ export function App() {
   if (pathname === '/admin') {
     return (
       <div className="app-shell">
-        <AdminPanel />
+        <Suspense fallback={<LazyFallback label="正在加载管理面板…" />}>
+          <LazyAdminPanel />
+        </Suspense>
       </div>
     )
   }
@@ -225,7 +236,9 @@ export function App() {
   if (pathname === '/guide') {
     return (
       <div className="app-shell">
-        <Guide />
+        <Suspense fallback={<LazyFallback label="正在加载使用指南…" />}>
+          <LazyGuide />
+        </Suspense>
       </div>
     )
   }
@@ -233,7 +246,9 @@ export function App() {
   if (pathname === '/status') {
     return (
       <div className="app-shell">
-        <StatusPage />
+        <Suspense fallback={<LazyFallback label="正在加载服务状态…" />}>
+          <LazyStatusPage />
+        </Suspense>
       </div>
     )
   }
@@ -242,7 +257,9 @@ export function App() {
   if (pathname === '/enroll/admin') {
     return (
       <div className="app-shell">
-        <EnrollAdminPage />
+        <Suspense fallback={<LazyFallback label="正在加载管理后台…" />}>
+          <LazyEnrollAdminPage />
+        </Suspense>
       </div>
     )
   }
@@ -251,7 +268,9 @@ export function App() {
   if (pathname === '/enroll') {
     return (
       <div className="app-shell">
-        <EnrollPage />
+        <Suspense fallback={<LazyFallback label="正在加载选课系统…" />}>
+          <LazyEnrollPage />
+        </Suspense>
       </div>
     )
   }
@@ -259,7 +278,9 @@ export function App() {
   if (pathname === '/collect' || pathname === '/collect/new') {
     return (
       <div className="app-shell">
-        <CollectPage />
+        <Suspense fallback={<LazyFallback label="正在加载收集表…" />}>
+          <LazyCollectPage />
+        </Suspense>
       </div>
     )
   }
@@ -290,6 +311,9 @@ export function App() {
   return (
     <div className="app-shell workspace-shell" data-sidebar={toolsVisible ? 'open' : 'closed'}>
       <header className="app-header">
+        <h1 className="sr-only">
+          {target.kind === 'sheet' ? '电子表格' : '协作文档'} · 房间 {target.code}
+        </h1>
         <div className="app-header-left">
           <a className="app-title" href={withBackendQuery('/')} title="返回主页"
             onClick={(e) => { e.preventDefault(); void goHome() }}>
@@ -301,6 +325,7 @@ export function App() {
             onJoin={enterRoom} onLeave={() => { void requestLeave() }} />
         </div>
         <div className="app-header-right">
+          <ThemeToggle />
           <ModeSwitch mode={mode} peerCount={peerCount} onChange={changeMode}
             serverDisabled={!canUseServerMode} serverDisabledReason="当前服务不支持服务器模式，请使用 P2P 直连" />
           <label className="workspace-user">
@@ -323,37 +348,40 @@ export function App() {
           serverOrigin={collab.backend?.origin}
           onRetryPassword={protectedP2p ? reenterP2pPassword : undefined} />
         <button type="button" className="workspace-toggle" aria-expanded={toolsVisible}
+          aria-controls="workspace-sidebar"
           title={toolsVisible ? '收起侧栏' : '展开侧栏'} onClick={() => setToolsVisible(visible => !visible)}>
           <WorkspaceIcon name="sidebar" />
           <span>{toolsVisible ? '收起侧栏' : '展开侧栏'}</span>
         </button>
       </div>
 
-      {target.kind === 'sheet' ? (
-        <SheetWorkspace
-          key={`sheet:${target.code}`}
-          collab={collab}
-          room={target.code}
-          loading={loading}
-          isReadOnly={isReadOnly}
-          selfName={effectiveName}
-          selfColor={userColor}
-          ready={sheetReady}
-          seedInitial={!isReadOnly}
-        />
-      ) : (
-        <DocWorkspace
-          key={`doc:${target.code}:${target.template ?? 'none'}`}
-          collab={collab}
-          room={target.code}
-          mode={mode}
-          template={target.template}
-          loading={loading}
-          isReadOnly={isReadOnly}
-          selfName={effectiveName}
-          selfColor={userColor}
-        />
-      )}
+      <Suspense fallback={<LazyFallback label={target.kind === 'sheet' ? '正在加载表格…' : '正在加载编辑器…'} />}>
+        {target.kind === 'sheet' ? (
+          <LazySheetWorkspace
+            key={`sheet:${target.code}`}
+            collab={collab}
+            room={target.code}
+            loading={loading}
+            isReadOnly={isReadOnly}
+            selfName={effectiveName}
+            selfColor={userColor}
+            ready={sheetReady}
+            seedInitial={!isReadOnly}
+          />
+        ) : (
+          <LazyDocWorkspace
+            key={`doc:${target.code}:${target.template ?? 'none'}`}
+            collab={collab}
+            room={target.code}
+            mode={mode}
+            template={target.template}
+            loading={loading}
+            isReadOnly={isReadOnly}
+            selfName={effectiveName}
+            selfColor={userColor}
+          />
+        )}
+      </Suspense>
     </div>
   )
 }

@@ -1,0 +1,318 @@
+/* ========== 选课系统：身份识别 / 学生前端 / 管理后台 ========== */
+.enroll-identity-card,
+.enroll-admin-add-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.enroll-identity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.enroll-identity-head h2 { margin: 0; font-size: 0.95rem; }
+.enroll-identify-form { display: block; }
+.enroll-identify-fields {
+  display: grid;
+  grid-template-columns: auto minmax(160px, 240px) auto minmax(160px, 220px) auto;
+  align-items: center;
+  gap: 8px 10px;
+}
+.enroll-identify-fields label { font-size: 0.8125rem; font-weight: 600; color: var(--text); }
+.enroll-identify-fields .room-input { width: 100%; min-width: 0; }
+.enroll-identity-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.enroll-identity-status p { margin: 0; font-size: 0.875rem; }
+.enroll-identity-status .enroll-hint { flex: 1 1 220px; }
+.enroll-landing-form { margin-top: 2px; }
+.enroll-landing-form .room-input { width: 220px; }
+.enroll-live.is-disabled { color: var(--text-faint); }
+.enroll-live.is-disabled .status-dot { background: var(--text-faint); }
+.enroll-card-badges { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; flex-shrink: 0; }
+.enroll-enrolled-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border: 1px solid var(--success-border);
+  border-radius: 999px;
+  background: var(--success-soft);
+  color: var(--success-strong);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.enroll-privacy-note {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  line-height: 1.5;
+}
+.enroll-admin-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.enroll-admin-list-card,
+.enroll-admin-denied { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.enroll-admin-denied h2,
+.enroll-admin-list-card h2,
+.enroll-admin-add-card h2 { margin: 0; font-size: 1rem; }
+.enroll-admin-denied p { margin: 0; font-size: 0.875rem; }
+.enroll-admin-add-form {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(180px, 1.4fr) minmax(100px, 0.5fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.enroll-admin-add-form label,
+.enroll-admin-edit-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.enroll-admin-courses {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+.enroll-admin-edit-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px auto auto;
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+/* 选课生命周期：未开始 / 进行中 / 已结束 */
+.enroll-phase-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.enroll-phase-badge.is-pending { border-color: var(--warning-border); background: var(--warning-soft); color: var(--warning); }
+.enroll-phase-badge.is-open { border-color: var(--success-border); background: var(--success-soft); color: var(--success-strong); }
+.enroll-phase-badge.is-closed { border-color: var(--border-strong); background: var(--surface-muted); color: var(--text-muted); }
+.enroll-phase-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.enroll-phase-banner.is-pending { border-color: var(--warning-border); background: var(--warning-soft); }
+.enroll-phase-banner.is-closed { border-color: var(--border-strong); background: var(--surface-soft); }
+.enroll-phase-banner h2 { margin: 0 0 3px; font-size: 0.95rem; }
+.enroll-phase-banner p { margin: 0; font-size: 0.8125rem; color: var(--text-muted); line-height: 1.5; }
+.enroll-phase-open { padding: 0 2px; color: var(--success-strong); font-weight: 600; }
+.enroll-phase-note { font-size: 0.75rem; color: var(--text-muted); line-height: 1.4; }
+.enroll-result-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.enroll-result-card h2 { margin: 0; font-size: 1rem; }
+.enroll-result-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.enroll-result-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  min-width: 0;
+}
+.enroll-result-course { font-size: 0.875rem; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.enroll-result-meta { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.enroll-lifecycle-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.enroll-lifecycle-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.enroll-lifecycle-head h2 { margin: 0 0 4px; font-size: 1rem; }
+.enroll-lifecycle-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.enroll-schedule-form { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+.enroll-schedule-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.enroll-schedule-form input {
+  width: 220px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.enroll-rule-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.enroll-rule-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.enroll-rule-badge code,
+.enroll-id-rule-hint code {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.enroll-rule-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.enroll-rule-preset { font-size: 0.78rem; padding: 6px 10px; }
+.enroll-rule-preset.is-active {
+  border-color: var(--primary);
+  color: var(--primary-ink);
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.enroll-rule-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: start;
+}
+.enroll-rule-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.enroll-rule-form input,
+.enroll-rule-form textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.enroll-rule-code,
+.enroll-rule-allowlist { font-family: var(--font-mono); font-size: 0.8rem; }
+.enroll-rule-allowlist-field { grid-column: 1 / -1; }
+.enroll-roster-import { grid-column: 1 / -1; min-width: 0; }
+.enroll-roster-import .btn-secondary {
+  position: relative;
+  overflow: hidden;
+  padding: 8px 12px;
+  color: var(--text);
+}
+.enroll-roster-import .btn-secondary:focus-within { outline: 2px solid var(--primary); }
+.enroll-roster-import input[type=file] {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.enroll-roster-import .btn-secondary:has(:disabled) { opacity: .55; }
+.enroll-roster-preview {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--primary-soft);
+  border-radius: 10px;
+  font-size: .84rem;
+  overflow-wrap: anywhere;
+}
+.enroll-roster-preview p { margin: 6px 0; }
+.enroll-waitlist .enroll-roster-list { max-height: 260px; overflow: auto; }
+.enroll-waitlist .btn-ghost { font-size: .76rem; padding: 4px; }
+.enroll-waitlist .enroll-seat { min-width: 2em; width: auto; }
+.enroll-rule-status {
+  margin: 0;
+  font-size: 0.75rem;
+  grid-column: 1 / -1;
+}
+.enroll-rule-status.is-ok { color: var(--text-faint); }
+.enroll-rule-status.is-error { color: var(--danger); }
+.enroll-rule-form label:nth-of-type(1) { grid-column: 1 / -1; }
+.enroll-rule-test {
+  grid-column: 1 / -1;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.enroll-rule-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.enroll-id-rule-hint { margin: 0; font-size: 0.78rem; }
+.enroll-id-rule-hint code { background: var(--bg); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); }
+
+@media (max-width: 820px) {
+  .enroll-identify-fields { grid-template-columns: 1fr; }
+  .enroll-identify-fields .room-input { width: 100%; }
+  .enroll-admin-add-form { grid-template-columns: 1fr 1fr; }
+  .enroll-admin-add-form button { grid-column: 1 / -1; justify-self: start; }
+  .enroll-rule-form { grid-template-columns: 1fr; }
+  .enroll-rule-form label:nth-of-type(1),
+  .enroll-rule-form label:nth-of-type(2),
+  .enroll-rule-form label:nth-of-type(3),
+  .enroll-rule-status,
+  .enroll-rule-test,
+  .enroll-rule-actions { grid-column: 1 / -1; grid-row: auto; }
+}
+@media (max-width: 640px) {
+  .enroll-admin-edit-form { grid-template-columns: 1fr; }
+  .enroll-schedule-form { align-items: stretch; }
+  .enroll-schedule-form label { flex: 1 1 100%; }
+  .enroll-schedule-form input { width: 100%; }
+}

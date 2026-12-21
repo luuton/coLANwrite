@@ -1,5 +1,5 @@
 import { Icon } from './LobbyIcons.tsx'
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Editor } from '@tiptap/react'
 import { EditorContent, useEditorState } from '@tiptap/react'
 import { Toolbar } from '../editor/Toolbar.tsx'
@@ -38,16 +38,34 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
 
   // 查找替换条的开/关（Ctrl+F 或页脚「查找」按钮打开）
   const [findOpen, setFindOpen] = useState(false)
+  const findReturnFocusRef = useRef<HTMLElement | null>(null)
+  const openFind = useCallback((): void => {
+    const active = document.activeElement
+    findReturnFocusRef.current = active instanceof HTMLElement ? active : null
+    setFindOpen(true)
+  }, [])
+  const closeFind = useCallback((): void => {
+    setFindOpen(false)
+    requestAnimationFrame(() => {
+      const previous = findReturnFocusRef.current
+      findReturnFocusRef.current = null
+      if (previous && previous.isConnected) {
+        previous.focus()
+      } else if (editor && !editor.isDestroyed) {
+        editor.commands.focus()
+      }
+    })
+  }, [editor])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!editor) return
       if (event.key.toLowerCase() !== 'f' || !(event.ctrlKey || event.metaKey) || event.altKey) return
       event.preventDefault()
-      setFindOpen(true)
+      openFind()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [editor])
+  }, [editor, openFind])
 
   // 页面底色是本机偏好：只在本地保存，不写入协同文档
   const [paper, setPaper] = useState<PageThemeId>(() => loadPageTheme())
@@ -78,7 +96,7 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
     <div className="editor-pane" style={{ '--paper': pageThemeValue(paper) } as CSSProperties}>
       <Toolbar editor={editor} disabled={!editable} paper={paper} onPaperChange={changePaper} />
       {findOpen && editor && (
-        <FindBar editor={editor} editable={editable} onClose={() => setFindOpen(false)} />
+        <FindBar editor={editor} editable={editable} onClose={closeFind} />
       )}
       {followName && (
         <div className="editor-follow-banner" role="status">
@@ -104,8 +122,10 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
           type="button"
           className="editor-find-open"
           title="查找替换 (Ctrl+F)"
+          aria-expanded={findOpen}
+          aria-controls="find-bar"
           disabled={!editor}
-          onClick={() => setFindOpen(true)}
+          onClick={openFind}
         >
           <Icon name="search" size={15} /> 查找
         </button>
@@ -115,7 +135,7 @@ export function EditorPane({ editor, doc, author, editable, loading, followName 
         )}
         {notice
           ? <span className="editor-notice" role="status">{notice}</span>
-          : <span className="editor-count" aria-live="polite">{characters} 字</span>}
+          : <span className="editor-count">{characters} 字</span>}
       </div>
       {!editable && (
         <div className="editor-readonly-banner" role="status">

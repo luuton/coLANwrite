@@ -17,6 +17,14 @@ interface DraftColumn {
 }
 
 const COLUMN_TYPES: CollectColumnType[] = ['text', 'number', 'select', 'time']
+const TITLE_FIELD_ID = 'collect-builder-title'
+const ERROR_ID = 'collect-builder-error'
+const PREVIEW_ID = 'collect-builder-preview'
+
+interface BuilderLocalError {
+  message: string
+  fieldId?: string
+}
 
 function parseOptions(text: string): string[] {
   return text.split(/[\n,，]/).map((item) => item.trim()).filter((item) => item.length > 0)
@@ -40,7 +48,14 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
     required: draft.required === true,
     optionsText: (draft.options ?? []).join('\n'),
   })))
-  const [localError, setLocalError] = useState<string | null>(null)
+  const [localError, setLocalError] = useState<BuilderLocalError | null>(null)
+
+  const showLocalError = (message: string, fieldId?: string): void => {
+    setLocalError({ message, fieldId })
+    if (fieldId) {
+      window.setTimeout(() => document.getElementById(fieldId)?.focus(), 0)
+    }
+  }
 
   const updateDraft = (key: number, patch: Partial<DraftColumn>): void => {
     setDrafts((current) => current.map((draft) => (draft.key === key ? { ...draft, ...patch } : draft)))
@@ -56,10 +71,12 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
       required: false,
       optionsText: '',
     }])
+    setLocalError(null)
   }
 
   const removeColumn = (key: number): void => {
     setDrafts((current) => (current.length <= 1 ? current : current.filter((draft) => draft.key !== key)))
+    setLocalError(null)
   }
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -67,15 +84,15 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
     if (busy) return
     const normalizedTitle = title.trim()
     if (!normalizedTitle) {
-      setLocalError('请填写收集表标题')
+      showLocalError('请填写收集表标题', TITLE_FIELD_ID)
       return
     }
     if (normalizedTitle.length > COLLECT_MAX_TITLE_LENGTH) {
-      setLocalError(`标题不能超过 ${COLLECT_MAX_TITLE_LENGTH} 个字符`)
+      showLocalError(`标题不能超过 ${COLLECT_MAX_TITLE_LENGTH} 个字符`, TITLE_FIELD_ID)
       return
     }
     if (drafts.length < 1) {
-      setLocalError('至少需要一列')
+      showLocalError('至少需要一列')
       return
     }
     const columns: CollectColumnDraft[] = []
@@ -83,14 +100,17 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
       const draft = drafts[i]!
       const label = draft.label.trim()
       if (!label) {
-        setLocalError(`第 ${i + 1} 列缺少标题`)
+        showLocalError(`第 ${i + 1} 列缺少标题`, `collect-builder-label-${draft.key}`)
         return
       }
       const column: CollectColumnDraft = { label, type: draft.type, required: draft.required }
       if (draft.type === 'select') {
         const options = parseOptions(draft.optionsText)
         if (options.length < 1 || options.length > COLLECT_MAX_OPTIONS) {
-          setLocalError(`第 ${i + 1} 列（${label}）需要 1-${COLLECT_MAX_OPTIONS} 个不重复选项`)
+          showLocalError(
+            `第 ${i + 1} 列（${label}）需要 1-${COLLECT_MAX_OPTIONS} 个不重复选项`,
+            `collect-builder-options-${draft.key}`,
+          )
           return
         }
         column.options = options
@@ -108,25 +128,31 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
         <label className="collect-builder-title">
           <span>标题</span>
           <input
+            id={TITLE_FIELD_ID}
             className="input"
             value={title}
             onChange={(event) => { setTitle(event.target.value); setLocalError(null) }}
             maxLength={COLLECT_MAX_TITLE_LENGTH}
             placeholder="例如：周五社团活动报名"
             disabled={busy}
+            aria-invalid={localError?.fieldId === TITLE_FIELD_ID ? true : undefined}
+            aria-describedby={localError?.fieldId === TITLE_FIELD_ID ? ERROR_ID : undefined}
           />
         </label>
 
         <div className="collect-builder-columns-head">
           <span>填写列 <small>{drafts.length} / {COLLECT_MAX_COLUMNS}</small></span>
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={addColumn}
-            disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
-          >
-            ＋ 添加列
-          </button>
+          <div className="collect-builder-head-actions">
+            <a className="collect-builder-preview-link" href={`#${PREVIEW_ID}`}>查看预览</a>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={addColumn}
+              disabled={busy || drafts.length >= COLLECT_MAX_COLUMNS}
+            >
+              ＋ 添加列
+            </button>
+          </div>
         </div>
 
         <div className="collect-builder-columns">
@@ -134,6 +160,7 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
             <div className="collect-builder-col" key={draft.key}>
               <span className="collect-builder-index">{index + 1}</span>
               <input
+                id={`collect-builder-label-${draft.key}`}
                 className="input collect-builder-label"
                 value={draft.label}
                 onChange={(event) => updateDraft(draft.key, { label: event.target.value })}
@@ -141,6 +168,8 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
                 placeholder="列标题"
                 aria-label={`第 ${index + 1} 列标题`}
                 disabled={busy}
+                aria-invalid={localError?.fieldId === `collect-builder-label-${draft.key}` ? true : undefined}
+                aria-describedby={localError?.fieldId === `collect-builder-label-${draft.key}` ? ERROR_ID : undefined}
               />
               <select
                 className="input collect-builder-type"
@@ -181,6 +210,7 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
               </button>
               {draft.type === 'select' && (
                 <textarea
+                  id={`collect-builder-options-${draft.key}`}
                   className="input collect-builder-options"
                   value={draft.optionsText}
                   onChange={(event) => updateDraft(draft.key, { optionsText: event.target.value })}
@@ -188,6 +218,8 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
                   rows={2}
                   aria-label={`第 ${index + 1} 列选项`}
                   disabled={busy}
+                  aria-invalid={localError?.fieldId === `collect-builder-options-${draft.key}` ? true : undefined}
+                  aria-describedby={localError?.fieldId === `collect-builder-options-${draft.key}` ? ERROR_ID : undefined}
                 />
               )}
             </div>
@@ -195,7 +227,7 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
         </div>
 
         {(localError || error) && (
-          <p className="field-error" role="alert">{localError ?? error}</p>
+          <p className="field-error" role="alert" id={ERROR_ID}>{localError?.message ?? error}</p>
         )}
         <div className="collect-builder-actions">
           <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -206,7 +238,7 @@ export function FormBuilder({ busy, error, initialTitle, onCreate }: FormBuilder
           </span>
         </div>
       </section>
-      <aside className="builder-preview" aria-label="填写预览">
+      <aside id={PREVIEW_ID} className="builder-preview" aria-label="填写预览">
         <h2>填写预览 <span>共 {drafts.length} 项</span></h2>
         <div className="builder-sheet">
           <h3>{title.trim() || '未命名收集表'}</h3>

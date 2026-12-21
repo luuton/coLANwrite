@@ -737,7 +737,6 @@ export function CollectWorkspace({
         <form
           className="collect-column-editor"
           onSubmit={(event) => void handleSaveColumns(event)}
-          style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid var(--border)', borderRadius: 10 }}
         >
           <div className="collect-summary-head">
             <strong>编辑列</strong>
@@ -747,7 +746,6 @@ export function CollectWorkspace({
             <div
               key={draft.key}
               className="collect-column-row"
-              style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}
             >
               <input
                 className="input"
@@ -817,7 +815,7 @@ export function CollectWorkspace({
         </form>
       )}
 
-      <section className="collect-summary" aria-live="polite">
+      <section className="collect-summary">
         <div className="collect-summary-head">
           <strong>填写汇总</strong>
           {summary && (
@@ -855,11 +853,20 @@ export function CollectWorkspace({
         {summary && summaryLoading && <p className="collect-muted">正在刷新汇总…</p>}
       </section>
 
-      <div className="collect-table-scroll" ref={scrollRef} onScroll={handleScroll}>
+      <div
+        className="collect-table-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        role="grid"
+        aria-label="收集结果表格"
+        aria-rowcount={session.rows.length + 1}
+        aria-colcount={form.columns.length + 4}
+      >
         <div
           className="collect-table-header"
           style={{ ...gridStyle, minWidth: tableMinWidth }}
           role="row"
+          aria-rowindex={1}
         >
           <div className="collect-th collect-th-index" role="columnheader">#</div>
           {form.columns.map((column) => (
@@ -888,6 +895,7 @@ export function CollectWorkspace({
                 className="collect-table-row"
                 key={row.key}
                 role="row"
+                aria-rowindex={absoluteIndex + 2}
                 style={{
                   ...gridStyle,
                   top: absoluteIndex * ROW_HEIGHT,

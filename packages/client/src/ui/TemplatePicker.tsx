@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { validatePassword } from '@colanwrite/shared'
+import { MAX_ENROLL_TITLE_LENGTH, normalizeEnrollTitle } from '@colanwrite/shared/enroll'
 import { TEMPLATES, type TemplateId } from './templates.ts'
 import { AppIcon, Icon } from './LobbyIcons.tsx'
 
@@ -12,13 +13,20 @@ export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
   return !APP_TOOL_IDS.includes(choice)
 }
 
+/** 确认时附带的创建参数：目前仅选课系统使用已校验的标题 */
+export interface NewRoomConfirmMeta {
+  title?: string
+}
+
 interface TemplatePickerProps {
   initial: NewRoomChoice
   password: string
+  /** 选课系统标题输入框的初始值（由当前显示名推导） */
+  defaultEnrollTitle?: string
   /** 收集表/选课系统依赖服务端，P2P 模式下禁用 */
   allowServerApps?: boolean
   onCancel: () => void
-  onConfirm: (choice: NewRoomChoice, password: string) => void
+  onConfirm: (choice: NewRoomChoice, password: string, meta?: NewRoomConfirmMeta) => void
 }
 
 interface AppToolOption {
@@ -49,18 +57,38 @@ const APP_TOOLS: readonly AppToolOption[] = [
  * 新建房间时的选择器：保留原文档模板，同时加入「收集表」「选课系统」应用。
  * 默认停在「空白」，与旧行为一致。
  */
-export function TemplatePicker({ initial, password, allowServerApps = true, onCancel, onConfirm }: TemplatePickerProps) {
+export function TemplatePicker({
+  initial, password, defaultEnrollTitle, allowServerApps = true, onCancel, onConfirm,
+}: TemplatePickerProps) {
   const [selected, setSelected] = useState<NewRoomChoice>(initial)
   const [secret, setSecret] = useState(password)
   const [error, setError] = useState<string | null>(null)
+  const [enrollTitle, setEnrollTitle] = useState(defaultEnrollTitle ?? '')
+  const [enrollError, setEnrollError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const enrollInputRef = useRef<HTMLInputElement>(null)
   const supportsPassword = isTemplateChoice(selected) || selected === 'tool:sheet'
+  const selectChoice = (choice: NewRoomChoice): void => {
+    setSelected(choice)
+    setError(null)
+    setEnrollError(null)
+  }
   const confirm = (): void => {
     const value = supportsPassword ? secret.trim() : ''
     const message = value && validatePassword(value)
     if (message) {
       setError(message)
       inputRef.current?.focus()
+      return
+    }
+    if (selected === 'tool:enroll') {
+      const title = normalizeEnrollTitle(enrollTitle)
+      if (!title) {
+        setEnrollError(`系统标题需为 1-${MAX_ENROLL_TITLE_LENGTH} 个字符`)
+        enrollInputRef.current?.focus()
+        return
+      }
+      onConfirm(selected, '', { title })
       return
     }
     onConfirm(selected, value)
@@ -80,19 +108,55 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
         ? '将创建一个可多人协作的电子表格，进入后可填写数据，并支持导入与导出 Excel 文件。'
         : '模板只决定新房间的初始内容，进入后可以随时修改；已有内容的房间不会被套用。'
 
+  const templateIds = TEMPLATES.map((template) => template.id)
+  const enabledToolIds = APP_TOOLS.filter((tool) => {
+    const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
+    return !(requiresServer && !allowServerApps)
+  }).map((tool) => tool.id)
+  const templateRovingId = templateIds.includes(selected as TemplateId) ? selected : templateIds[0]
+  const toolRovingId = enabledToolIds.includes(selected as (typeof enabledToolIds)[number])
+    ? selected
+    : enabledToolIds[0]
+
+  const handleGroupKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>, ids: readonly NewRoomChoice[]): void => {
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'radio') return
+    const currentId = target.dataset.choice as NewRoomChoice | undefined
+    const currentIndex = currentId ? ids.indexOf(currentId) : -1
+    if (currentIndex < 0 || ids.length === 0) return
+    let nextIndex = -1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % ids.length
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + ids.length) % ids.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = ids.length - 1
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextId = ids[nextIndex]!
+    selectChoice(nextId)
+    for (const button of event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')) {
+      if (button.dataset.choice === nextId) {
+        button.focus()
+        break
+      }
+    }
+  }
+
   return (
     <div className="template-picker">
       <button type="button" className="picker-close" aria-label="关闭模板选择" onClick={onCancel}><Icon name="close" /></button>
       <span className="template-tool-heading">文档模板</span>
-      <div className="template-grid" role="radiogroup" aria-label="文档模板">
+      <div className="template-grid" role="radiogroup" aria-label="文档模板"
+        onKeyDown={(event) => handleGroupKeyDown(event, templateIds)}>
         {TEMPLATES.map((template) => (
           <button
             key={template.id}
             type="button"
             role="radio"
             aria-checked={selected === template.id}
+            tabIndex={template.id === templateRovingId ? 0 : -1}
+            data-choice={template.id}
             className={selected === template.id ? 'template-card is-selected' : 'template-card'}
-            onClick={() => setSelected(template.id)}
+            onClick={() => selectChoice(template.id)}
           >
             <span className="template-name"><Icon name={template.id === 'blank' ? 'add' : template.id === 'minutes' ? 'guide' : template.id === 'todo' ? 'collect' : 'pulse'} />{template.name}</span>
             <span className="template-summary">{template.summary}</span>
@@ -101,7 +165,8 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
       </div>
       <div className="template-tool-section">
         <span className="template-tool-heading">局域网应用</span>
-        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用">
+        <div className="template-grid template-tool-grid" role="radiogroup" aria-label="局域网应用"
+          onKeyDown={(event) => handleGroupKeyDown(event, enabledToolIds)}>
           {APP_TOOLS.map((tool) => {
             const requiresServer = tool.id === 'tool:collect' || tool.id === 'tool:enroll'
             const disabled = requiresServer && !allowServerApps
@@ -111,11 +176,13 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
                 type="button"
                 role="radio"
                 aria-checked={selected === tool.id}
+                tabIndex={tool.id === toolRovingId ? 0 : -1}
+                data-choice={tool.id}
                 aria-disabled={disabled || undefined}
                 disabled={disabled}
                 title={disabled ? '仅服务器模式可用，请先在工作台切换到服务器模式' : undefined}
                 className={selected === tool.id ? 'template-card template-tool-card is-selected' : 'template-card template-tool-card'}
-                onClick={() => setSelected(tool.id)}
+                onClick={() => selectChoice(tool.id)}
               >
                 <span className="template-name"><AppIcon kind={tool.id === 'tool:collect' ? 'collect' : tool.id === 'tool:enroll' ? 'enroll' : 'sheet'} size={28} />{tool.name}{disabled ? '（仅服务器模式）' : ''}</span>
                 <span className="template-summary">{tool.summary}</span>
@@ -125,6 +192,20 @@ export function TemplatePicker({ initial, password, allowServerApps = true, onCa
         </div>
       </div>
       <p className="dialog-desc">{description}</p>
+      {selected === 'tool:enroll' && (
+        <>
+          <label className="create-secret">
+            <Icon name="edit" size={16} />系统标题
+            <input ref={enrollInputRef} className="dialog-input" value={enrollTitle}
+              maxLength={MAX_ENROLL_TITLE_LENGTH} autoComplete="off"
+              aria-invalid={!!enrollError} aria-describedby={enrollError ? 'enroll-title-error' : undefined}
+              onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) confirm() }}
+              onChange={event => { setEnrollTitle(event.target.value); setEnrollError(null) }}
+              placeholder={`1-${MAX_ENROLL_TITLE_LENGTH} 个字符`} />
+          </label>
+          {enrollError && <p className="field-error" id="enroll-title-error" role="alert">{enrollError}</p>}
+        </>
+      )}
       {supportsPassword && (
         <label className="create-secret">
           <Icon name="lock" size={16} />新房间口令

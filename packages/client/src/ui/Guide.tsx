@@ -75,7 +75,15 @@ function GuideContents() {
       // 页尾的短章节通常无法滚到视口顶部，仍需标记为当前章节。
       if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) {
         const target = sections.find(({ id }) => "#" + id === location.hash)
-        setActive(target?.section && target.section.getBoundingClientRect().top >= 0 ? target.id : "more")
+        if (target?.section) {
+          setActive(target.id)
+          return
+        }
+        let last: GuideId | null = null
+        for (const { id, section } of sections) {
+          if (section && section.getBoundingClientRect().top <= 104) last = id
+        }
+        setActive(last ?? "more")
         return
       }
       let current: GuideId = "intro"
@@ -125,8 +133,9 @@ export function Guide() {
   }, [])
 
   return (
+    <>
+    <ReferenceHeader page="guide" />
     <main className="guide">
-      <ReferenceHeader page="guide" />
       <section className="guide-hero">
         <GuideArt />
         <h1>使用指南</h1>
@@ -168,32 +177,32 @@ export function Guide() {
             <h2>两种协作模式</h2>
             <p>在工作台或编辑页顶部可以随时切换。不确定选哪个时，先用服务器模式。</p>
             <div className="guide-table-wrap">
-              <table className="guide-table">
+              <table className="guide-table" aria-label="两种协作模式对比">
                 <thead>
                   <tr>
-                    <th />
-                    <th>P2P 直连</th>
-                    <th>服务器模式</th>
+                    <th scope="col" />
+                    <th scope="col">P2P 直连</th>
+                    <th scope="col">服务器模式</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <th>连接方式</th>
+                    <th scope="row">连接方式</th>
                     <td>设备与设备之间直接连接</td>
                     <td>通过一台主机连接</td>
                   </tr>
                   <tr>
-                    <th>主机作用</th>
+                    <th scope="row">主机作用</th>
                     <td>仅帮助设备发现对方，连接后可停止服务</td>
                     <td>提供页面、房间、协作与邀请</td>
                   </tr>
                   <tr>
-                    <th>适合人数</th>
+                    <th scope="row">适合人数</th>
                     <td>2–14 人</td>
                     <td>20–500 人</td>
                   </tr>
                   <tr>
-                    <th>典型场景</th>
+                    <th scope="row">典型场景</th>
                     <td>临时讨论、小组协作</td>
                     <td>课堂、社团、长期使用</td>
                   </tr>
@@ -406,5 +415,6 @@ export function Guide() {
 
       <SiteFooter />
     </main>
+    </>
   )
 }

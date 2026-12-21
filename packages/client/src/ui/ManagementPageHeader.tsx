@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { BrandMark } from './BrandMark.tsx'
 import { AppIcon, Icon } from './LobbyIcons.tsx'
+import { ThemeToggle } from './ThemeToggle.tsx'
 import { withBackendQuery } from './navigation.ts'
 
 export interface ManagementPageLink {
@@ -40,6 +41,7 @@ export function ManagementNav({ links, children }: { links: ManagementPageLink[]
             {link.target === '_blank' && <Icon name="upRight" size={14} />}
           </a>
         ))}
+        <ThemeToggle />
       </nav>
     </header>
   )

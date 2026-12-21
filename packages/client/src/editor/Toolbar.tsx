@@ -1,6 +1,6 @@
 import { ToolGlyph, WorkspaceIcon } from '../ui/WorkspaceIcon.tsx'
 import { Icon } from '../ui/LobbyIcons.tsx'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEditorState, type Editor } from '@tiptap/react'
 import { useDialog } from '../ui/Dialog.tsx'
 import { normalizeEditorLink } from './link.ts'
@@ -27,6 +27,45 @@ const HIGHLIGHT_COLORS = [
   { name: '粉色', value: '#fecdd3' },
   { name: '橙色', value: '#fed7aa' },
 ] as const
+
+/** 色板的键盘交互：Escape 关闭并把焦点还给触发按钮，方向键/Home/End 在可用按钮间移动。 */
+function handlePaletteKeyDown(
+  event: ReactKeyboardEvent<HTMLDivElement>,
+  palette: HTMLElement | null,
+  trigger: HTMLElement | null,
+  close: () => void,
+): void {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    trigger?.focus()
+    return
+  }
+  if (
+    event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' &&
+    event.key !== 'ArrowUp' && event.key !== 'ArrowDown' &&
+    event.key !== 'Home' && event.key !== 'End'
+  ) return
+  if (!palette) return
+  const items = [...palette.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+  if (items.length === 0) return
+  event.preventDefault()
+  const current = items.indexOf(document.activeElement as HTMLButtonElement)
+  let next = current
+  if (current < 0) {
+    next = event.key === 'ArrowUp' || event.key === 'ArrowLeft' || event.key === 'End' ? items.length - 1 : 0
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    next = (current - 1 + items.length) % items.length
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    next = (current + 1) % items.length
+  } else if (event.key === 'Home') {
+    next = 0
+  } else {
+    next = items.length - 1
+  }
+  items[next]?.focus()
+}
 
 interface ToolbarProps {
   editor: Editor | null
@@ -75,6 +114,8 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
   const [pickerOpen, setPickerOpen] = useState(false)
   const [defaultColor, setDefaultColor] = useState<string>(HIGHLIGHT_COLORS[0].value)
   const pickerRef = useRef<HTMLDivElement | null>(null)
+  const highlightTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const highlightPaletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -175,6 +216,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
 
   return (
     <div className="toolbar" role="toolbar" aria-label="编辑工具栏">
+      <div className="toolbar-track">
       {buttons.map((b) => {
         if (b.label === '文字颜色') {
           return (
@@ -213,7 +255,15 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
         }
         // 高亮做成「开关 + 小箭头」的组合控件，调色板浮在按钮下方
         return (
-          <div key="highlight" className="highlight-tools" ref={pickerRef}>
+          <div
+            key="highlight"
+            className="highlight-tools"
+            ref={pickerRef}
+            onKeyDown={(e) => {
+              if (!pickerOpen) return
+              handlePaletteKeyDown(e, highlightPaletteRef.current, highlightTriggerRef.current, () => setPickerOpen(false))
+            }}
+          >
             <button
               type="button"
               title={b.title}
@@ -227,10 +277,12 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
               <ToolGlyph label={b.label} />
             </button>
             <button
+              ref={highlightTriggerRef}
               type="button"
               className="tool-btn tool-btn-caret"
               title="选择高亮颜色"
               aria-label="选择高亮颜色"
+              aria-haspopup="true"
               aria-expanded={pickerOpen}
               disabled={blocked}
               onMouseDown={(e) => e.preventDefault()}
@@ -239,13 +291,13 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
               <Icon name="down" size={12} />
             </button>
             {pickerOpen && (
-              <div className="highlight-palette" role="group" aria-label="高亮颜色">
+              <div className="highlight-palette" role="group" aria-label="高亮颜色" ref={highlightPaletteRef}>
                 {HIGHLIGHT_COLORS.map((c) => (
                   <button
                     key={c.value}
                     type="button"
                     className={markColor === c.value ? 'swatch is-active' : 'swatch'}
-                    style={{ background: c.value }}
+                    style={{ '--swatch-color': c.value } as CSSProperties}
                     title={c.name}
                     aria-label={c.name + '高亮'}
                     onMouseDown={(e) => e.preventDefault()}
@@ -349,6 +401,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
           </select>
         </div>
       )}
+      </div>
     </div>
   )
 }
@@ -469,6 +522,8 @@ function ColorMenu({
 }: ColorMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const paletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -480,13 +535,22 @@ function ColorMenu({
   }, [open])
 
   return (
-    <div className="color-menu" ref={rootRef}>
+    <div
+      className="color-menu"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (!open) return
+        handlePaletteKeyDown(e, paletteRef.current, triggerRef.current, () => setOpen(false))
+      }}
+    >
       <button
         type="button"
         className={activeColor ? 'tool-btn is-active' : 'tool-btn'}
         title={title}
         aria-label={title}
         aria-pressed={!!activeColor}
+        aria-haspopup="true"
+        aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((v) => !v)}
@@ -494,10 +558,12 @@ function ColorMenu({
         <span className="color-menu-glyph">{label}</span>
       </button>
       <button
+        ref={triggerRef}
         type="button"
         className="tool-btn tool-btn-caret"
         title={title}
         aria-label={title + '色板'}
+        aria-haspopup="true"
         aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
@@ -506,13 +572,13 @@ function ColorMenu({
         <Icon name="down" size={12} />
       </button>
       {open && (
-        <div className="highlight-palette" role="group" aria-label={title}>
+        <div className="highlight-palette" role="group" aria-label={title} ref={paletteRef}>
           {colors.map((color) => (
             <button
               key={color.value}
               type="button"
               className={activeColor === color.value ? 'swatch is-active' : 'swatch'}
-              style={{ background: color.value }}
+              style={{ '--swatch-color': color.value } as CSSProperties}
               title={color.name}
               aria-label={color.name + swatchSuffix}
               onMouseDown={(e) => e.preventDefault()}
@@ -557,6 +623,8 @@ interface PageThemeMenuProps {
 function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const paletteRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -568,12 +636,21 @@ function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
   }, [open])
 
   return (
-    <div className="page-theme-menu" ref={rootRef}>
+    <div
+      className="page-theme-menu"
+      ref={rootRef}
+      onKeyDown={(e) => {
+        if (!open) return
+        handlePaletteKeyDown(e, paletteRef.current, triggerRef.current, () => setOpen(false))
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className="tool-btn page-theme-btn"
         title="页面底色（仅本机显示）"
         aria-label="页面底色"
+        aria-haspopup="true"
         aria-expanded={open}
         disabled={disabled}
         onMouseDown={(e) => e.preventDefault()}
@@ -583,13 +660,13 @@ function PageThemeMenu({ paper, disabled, onPick }: PageThemeMenuProps) {
         页面 <Icon name="down" size={12} />
       </button>
       {open && (
-        <div className="highlight-palette page-theme-palette" role="group" aria-label="页面底色">
+        <div className="highlight-palette page-theme-palette" role="group" aria-label="页面底色" ref={paletteRef}>
           {PAGE_THEMES.map((theme) => (
             <button
               key={theme.id}
               type="button"
               className={paper === theme.id ? 'swatch is-active' : 'swatch'}
-              style={{ background: theme.value }}
+              style={{ '--swatch-color': theme.value } as CSSProperties}
               title={theme.name}
               aria-label={theme.name + '页面底色'}
               onMouseDown={(e) => e.preventDefault()}

@@ -153,10 +153,11 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
               autoComplete="off"
               spellCheck={false}
               aria-invalid={error ? 'true' : 'false'}
+              aria-describedby={error ? 'enroll-system-code-error' : undefined}
             />
             <button type="submit" className="btn-primary">进入选课 <Icon name="arrow" size={18} /></button>
           </form>
-          {error && <p className="field-error" role="alert">{error}</p>}
+          {error && <p className="field-error" role="alert" id="enroll-system-code-error">{error}</p>}
           <p className="enroll-hint">
             想创建选课系统？<a href={withBackendQuery('/')}>前往工作台新建</a>
           </p>
@@ -344,6 +345,11 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const defaultHintText = '字母、数字与 . _ -，长度 1-32；首尾空白会被忽略。'
   const studentIdHintText = studentIdHint ||
     (studentIdPattern === DEFAULT_STUDENT_ID_PATTERN ? defaultHintText : '请按老师要求的格式填写学号。')
+  const studentIdDescribedBy = [
+    'enroll-student-id-rule',
+    ...(idInvalid ? ['enroll-student-id-error'] : []),
+    ...(identifyError ? ['enroll-identify-error'] : []),
+  ].join(' ')
   const pendingCount = Object.keys(pending).length
   const viewer = displayState?.viewer ?? null
   const hasAdminAccess = getOwnedFeatureToken('enroll', systemId) !== null
@@ -539,8 +545,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                   autoComplete="off"
                   spellCheck={false}
                   disabled={identifying || pendingCount > 0}
-                  aria-invalid={idInvalid ? 'true' : 'false'}
-                  aria-describedby="enroll-student-id-rule"
+                  aria-invalid={idInvalid || identifyError ? 'true' : 'false'}
+                  aria-describedby={studentIdDescribedBy}
                 />
                 <label htmlFor="enroll-display-name">显示名（可选）</label>
                 <input
@@ -581,11 +587,11 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
             </div>
           )}
           {showIdentityForm && idInvalid && (
-            <p className="field-error" role="alert">
+            <p className="field-error" role="alert" id="enroll-student-id-error">
               {studentIdRuleErrorText(studentIdHint)}
             </p>
           )}
-          {identifyError && <p className="field-error" role="alert">{identifyError}</p>}
+          {identifyError && <p className="field-error" role="alert" id="enroll-identify-error">{identifyError}</p>}
         </section>
 
         {displayState && seatAlerts.length > 0 && (
@@ -637,8 +643,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         {displayState && (
           <>
             {phase !== 'open' && (
-              <section className={`enroll-phase-banner is-${phase}`} role="status" aria-label="选课状态">
-                <span className={`enroll-phase-badge is-${phase}`}>{enrollPhaseText(phase)}</span>
+              <section className={`enroll-phase-banner is-${phase}`} aria-label="选课状态">
+                <span className={`enroll-phase-badge is-${phase}`} role="status" aria-live="polite">{enrollPhaseText(phase)}</span>
                 <div>
                   <h2>{phase === 'pending' ? '选课尚未开始' : '选课已结束'}</h2>
                   <p>
@@ -655,8 +661,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
               </section>
             )}
             {phase === 'open' && (openCloseAt !== null ? (
-              <section className="enroll-phase-banner is-open" role="status" aria-label="选课状态">
-                <span className="enroll-phase-badge is-open">{enrollPhaseText(phase)}</span>
+              <section className="enroll-phase-banner is-open" aria-label="选课状态">
+                <span className="enroll-phase-badge is-open" role="status" aria-live="polite">{enrollPhaseText(phase)}</span>
                 <div>
                   <h2>选课进行中</h2>
                   <p>

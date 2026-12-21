@@ -98,7 +98,10 @@ export function OutlinePanel({ editor, synced }: OutlinePanelProps) {
 
     const node = editor.view.nodeDOM(item.pos)
     const element = node instanceof HTMLElement ? node : null
-    element?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    element?.scrollIntoView({
+      block: 'start',
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    })
 
     setFlash(index)
     window.setTimeout(() => setFlash((cur) => (cur === index ? -1 : cur)), FLASH_MS)
