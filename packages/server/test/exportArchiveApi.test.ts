@@ -86,7 +86,10 @@ test('服务端跨资源归档 API：逐个校验创建者凭证并流式打包 
   assert.equal(xlsxEntries.size, 2)
   const names = [...xlsxEntries.keys()]
   assert.ok(names.every((name) => name.endsWith('.xlsx')), `xlsx 归档条目名异常：${names.join(', ')}`)
+  assert.ok(names.includes(`选课结果-${systemId}.xlsx`))
+  assert.ok(names.includes(`收集表-${formId}-归档收集表.xlsx`))
   for (const entry of xlsxEntries.values()) {
+    assert.equal(entry.flags, 0x0808)
     assert.equal(entry.method, 0, '外层归档条目应保持 STORED')
     assert.equal(entry.data[0], 0x50)
     assert.equal(entry.data[1], 0x4b)
@@ -107,8 +110,10 @@ test('服务端跨资源归档 API：逐个校验创建者凭证并流式打包 
   assert.match(csvArchive.headers.get('content-disposition') ?? '', /archive-csv-\d{8}\.zip/)
   const csvEntries = readZipEntries(new Uint8Array(await csvArchive.arrayBuffer()))
   assert.equal(csvEntries.size, 2)
+  for (const entry of csvEntries.values()) assert.equal(entry.flags, 0x0808)
   const texts = [...csvEntries.values()].map((entry) => new TextDecoder().decode(entry.data))
-  assert.ok([...csvEntries.keys()].every((name) => name.endsWith('.csv')))
+  assert.ok(csvEntries.has(`选课结果-${systemId}.csv`))
+  assert.ok(csvEntries.has(`收集表-${formId}-归档收集表.csv`))
   assert.ok(texts.some((text) => text.includes('系统短码,系统标题,课程ID')))
   assert.ok(texts.some((text) => text.includes('记录ID,提交时间,填写者,姓名,人数')))
 
