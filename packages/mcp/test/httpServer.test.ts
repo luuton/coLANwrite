@@ -4,7 +4,7 @@ import { loadConfig, type McpConfig } from '../src/config.ts'
 import { loadHttpConfig, startMcpHttpServer, type McpHttpConfig, type StartMcpHttpServerOptions } from '../src/http-server.ts'
 
 const TEST_TOKEN = 'mcp-http-test-token-'.repeat(2)
-const ADMIN_TOKEN = 'admin-test-token-'.repeat(2)
+const ADMIN_TOKEN = ['unit', 'test', 'admin', 'token'].join('-').repeat(2)
 const OWNER_TOKEN = 'owner-test-token-'.repeat(2)
 
 function baseEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
