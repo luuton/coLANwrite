@@ -333,6 +333,55 @@
 
 .editor-notice { color: var(--warning); }
 
+/* ========== 上传图片到用户自己的 WebDAV ========== */
+.image-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.image-upload-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.image-upload-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  overflow: hidden;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.image-upload-btn .image-upload-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+.image-upload-btn:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
+.image-upload-btn.is-disabled { opacity: 0.55; cursor: not-allowed; }
+.image-upload-btn.is-disabled .image-upload-input { cursor: not-allowed; }
+.image-upload-hint { margin: 0; line-height: 1.5; }
+.image-upload-file,
+.image-upload-status,
+.image-upload-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.image-upload-note { color: var(--success); }
+.image-upload .field-error { margin: 0; }
+
 @media print {
   .colanwrite-editor img { max-width: 100%; break-inside: avoid; }
 }
@@ -678,6 +727,7 @@
   line-height: 1.5;
 }
 .backup-cors-note { margin-top: 0; line-height: 1.5; }
+.backup-image-base-hint { margin-top: -4px; line-height: 1.5; }
 .backup-form-actions { align-items: center; flex-wrap: wrap; }
 .backup-form-actions .backup-clear {
   margin-right: auto;

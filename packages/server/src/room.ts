@@ -24,6 +24,8 @@ export interface RoomRecord {
    * null 表示通过匿名方式进入（未走创建流程），此类房间不可被关闭。
    */
   ownerHash: string | null
+  /** 是否不在公开房间列表中显示；仍可通过短码或邀请链接加入 */
+  unlisted: boolean
   /** 房间是否已被创建者关闭；关闭后拒绝新连接 */
   closed: boolean
   /** 关闭时间 */
@@ -85,7 +87,8 @@ export class RoomRegistry {
     title?: string,
     passwordHash: string | null = null,
     ownerHash: string | null = null,
-    kind: RoomKind = 'doc'
+    kind: RoomKind = 'doc',
+    unlisted = false
   ): RoomRecord | null {
     const normalized = normalizeShortCode(code) ?? (isValidShortCode(code) ? code.toUpperCase() : null)
     if (!normalized) return null
@@ -126,6 +129,7 @@ export class RoomRegistry {
       // 使用传入的摘要，而不是写死 null——否则创建时的口令会被丢弃
       passwordHash,
       ownerHash,
+      unlisted,
       closed: false,
       closedAt: null,
     }
@@ -147,12 +151,14 @@ export class RoomRegistry {
     /** 其他命名空间（收集表/选课系统）已占用的短码也必须避开 */
     isTaken?: (code: string) => boolean,
     /** 创建时的房间类型，默认普通文档房间 */
-    kind: RoomKind = 'doc'
+    kind: RoomKind = 'doc',
+    /** 创建时选择不在公开房间列表中显示 */
+    unlisted = false
   ): RoomRecord | null {
     for (let attempt = 0; attempt < 20; attempt++) {
       const code = randomShortCode()
       if (!this.byCode.has(code) && !this.store?.hasDocument(code) && !isTaken?.(code)) {
-        return this.ensure(code, title, passwordHash, ownerHash, kind)
+        return this.ensure(code, title, passwordHash, ownerHash, kind, unlisted)
       }
     }
     return null
@@ -257,8 +263,8 @@ export class RoomRegistry {
 
   list(): RoomSummary[] {
     return [...this.byCode.values()]
-      // 已关闭的房间不再出现在公开列表里
-      .filter((r) => !r.closed)
+      // 已关闭或选择不公开的房间不再出现在公开列表里
+      .filter((r) => !r.closed && !r.unlisted)
       .map((r) => ({
         code: r.code,
         title: r.title,
@@ -270,8 +276,14 @@ export class RoomRegistry {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  /** 管理面板用：包含已关闭房间，附归属与状态 */
-  adminList(): Array<RoomSummary & { closed: boolean; createdAt: number; closedAt: number | null; hasOwner: boolean }> {
+  /** 管理面板用：包含已关闭与不公开房间，附归属与状态 */
+  adminList(): Array<RoomSummary & {
+    closed: boolean
+    createdAt: number
+    closedAt: number | null
+    hasOwner: boolean
+    unlisted: boolean
+  }> {
     return [...this.byCode.values()]
       .map((r) => ({
         code: r.code,
@@ -284,6 +296,7 @@ export class RoomRegistry {
         createdAt: r.createdAt,
         closedAt: r.closedAt,
         hasOwner: r.ownerHash !== null,
+        unlisted: r.unlisted,
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }

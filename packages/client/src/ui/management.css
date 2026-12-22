@@ -119,6 +119,46 @@
 }
 .management-page-heading strong, .enroll-intro-head strong { color: var(--primary-ink); font-family: var(--font-mono); }
 
+/* 共享工作台中的管理页：宽度交给 desk-main 控制，避免再叠加页面级左右内边距。 */
+.management-workbench :is(.collect-page, .enroll-page) {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 0 28px;
+}
+.management-workbench .collect-page-workspace { max-width: 1340px; }
+.management-workbench .collect-state-page .management-page-titlebar { align-self: stretch; }
+
+/* 紧凑页内标题栏：只保留当前页标题、上下文跳转和页内操作。 */
+.management-page-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: clamp(24px, 4vh, 38px) 2px 4px;
+}
+.management-page-titlebar-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 340px;
+  min-width: 0;
+}
+.management-page-titlebar .management-page-heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.management-page-titlebar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.management-page-titlebar-actions .collect-create-link { align-self: center; }
+.management-page-titlebar-actions > .btn { white-space: nowrap; text-decoration: none; }
+
 /* Management lists and short-code tools */
 .management-grid, .collect-builder {
   display: grid;
@@ -634,6 +674,13 @@ html[data-theme="dark"] .builder-preview {
   .enroll-admin-actions .btn-danger { margin-left: 0; }
 }
 @media (max-width: 710px) {
+  .management-workbench :is(.collect-page, .enroll-page) { padding-top: 0; }
+  .management-page-titlebar { padding-top: max(16px, env(safe-area-inset-top)); gap: 12px; }
+  .management-page-titlebar-main { flex-basis: 100%; }
+  .management-page-titlebar .management-page-heading { margin: 0; gap: 12px; }
+  .management-page-titlebar-actions { width: 100%; justify-content: flex-start; }
+  .management-page-titlebar-actions > .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+  .management-page-titlebar-actions .management-page-nav a { font-size: .8125rem; gap: 5px; padding: 8px; }
   :is(.collect-page, .enroll-page, .admin-panel) { padding-top: max(12px, env(safe-area-inset-top)); gap: 16px; }
   .management-page-header { padding: 10px 12px; gap: 7px; border-radius: var(--radius); }
   .management-page-brand { gap: 7px; font-size: 1rem; }

@@ -2,26 +2,33 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { normalizeShortCode } from '@colanwrite/shared'
 import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import {
-  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST,
-  MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
+  DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST, MAX_ENROLL_ADMINS,
+  MAX_ENROLL_ADMIN_LABEL_LENGTH, MAX_ENROLL_STUDENT_ID_LENGTH, MAX_ENROLL_TITLE_LENGTH,
   MAX_STUDENT_ID_HINT_LENGTH, MAX_STUDENT_ID_PATTERN_LENGTH, STUDENT_ID_PATTERN_PRESETS,
-  enrollPhaseText, isValidCapacity, isValidCourseId, normalizeEnrollTitle, normalizeStudentIdHint,
+  enrollAdminCan, enrollAdminRoleLabel, enrollPhaseText, isValidCapacity, isValidCourseId,
+  normalizeEnrollAdminLabel, normalizeEnrollTitle, normalizeStudentIdHint,
   testStudentIdPattern, validateStudentIdPattern,
-  type EnrollAdminState, type EnrollCourseSeed, type EnrollCourseState,
+  type EnrollAdminMember, type EnrollAdminPermission, type EnrollAdminRole, type EnrollAdminState,
+  type EnrollCourseSeed, type EnrollCourseState,
 } from '@colanwrite/shared/enroll'
 import {
   forgetOwnedFeature, getOwnedFeatureToken, loadOwnedFeatures, type OwnedFeature,
 } from '@colanwrite/shared/ownedFeatures'
 import {
-  addEnrollCourse, closeEnrollSystem, deleteEnrollSystem, EnrollApiError,
-  exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, scheduleEnrollClose, scheduleEnrollStart,
-  setEnrollStudentIdRule, startEnrollSystem, updateEnrollCourse, removeWaitlistedStudent,
+  addEnrollCourse, closeEnrollSystem, createEnrollAdmin, deleteEnrollSystem, EnrollApiError,
+  exportEnrollCsv, exportEnrollExcel, fetchAdminEnrollState, removeEnrollCourse, revokeEnrollAdmin,
+  scheduleEnrollClose, scheduleEnrollStart, setEnrollConfirmPolicy, setEnrollStudentIdRule,
+  startEnrollSystem, updateEnrollCourse, removeWaitlistedStudent,
 } from '../../api/enroll.ts'
+import {
+  forgetEnrollAdminToken, getEnrollAdminToken, rememberEnrollAdminToken,
+} from './adminTokenStore.ts'
 import { fetchEnrollAudit } from '../../api/audit.ts'
 import { createExportJobClient, isExportJobAuthError } from '../../api/exportJobs.ts'
 import { AuditPanel } from '../AuditPanel.tsx'
 import { Icon } from '../LobbyIcons.tsx'
 import { ManagementPageHeader } from '../ManagementPageHeader.tsx'
+import { ManagementWorkbench } from '../WorkbenchShell.tsx'
 import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
 import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { SiteFooter } from '../SiteFooter.tsx'
@@ -132,6 +139,9 @@ function AdminLanding({ invalid }: { invalid?: string }) {
   const [error, setError] = useState<string | null>(
     invalid ? '链接中的选课系统短码格式不正确' : null,
   )
+  const [adminCodeInput, setAdminCodeInput] = useState('')
+  const [adminTokenInput, setAdminTokenInput] = useState('')
+  const [adminError, setAdminError] = useState<string | null>(null)
   const visibleOwned = filterOwnedFeatures(owned, ownedQuery)
   const selectedVisible = getSelectedOwnedFeatures(visibleOwned, selected)
   const exportBusy = exportPhase !== null
@@ -150,6 +160,22 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     const code = normalizeShortCode(codeInput)
     if (!code) { setError('请输入有效的 6 位选课系统短码'); return }
     setError(null)
+    openSystem(code)
+  }
+  const handleOpenWithAdminToken = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    const code = normalizeShortCode(adminCodeInput)
+    const token = adminTokenInput.trim()
+    if (!code) { setAdminError('请输入有效的 6 位选课系统短码'); return }
+    if (!token || token.length > 128 || /\s/.test(token)) {
+      setAdminError('请输入创建者签发的管理员凭证')
+      return
+    }
+    if (!rememberEnrollAdminToken(code, token)) {
+      setAdminError('无法在当前浏览器保存管理员凭证（可能处于隐私模式或存储空间不足）')
+      return
+    }
+    setAdminError(null)
     openSystem(code)
   }
   const toggleSelected = (id: string): void => {
@@ -310,17 +336,15 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     return format === 'csv' ? '正在生成 CSV ZIP…' : '正在生成 ZIP…'
   }
   return (
-    <div className="enroll-page enroll-admin-page">
-      <ManagementPageHeader
-        title="选课系统 · 管理后台"
-        description="管理课程与名单，设置选课时间和校验规则。"
-        links={[
-          { href: '/enroll', label: '学生选课页面' },
-          { href: '/', label: '工作台' },
-        ]}
-        action={<a className="btn btn-secondary" href={withBackendQuery('/')}>前往工作台新建 <Icon name="arrow" size={17} /></a>}
-      />
-      <main className="enroll-main management-grid">
+    <ManagementWorkbench kind="enroll">
+      <div className="enroll-page enroll-admin-page">
+        <ManagementPageHeader
+          title="选课系统 · 管理后台"
+          description="管理课程与名单，设置选课时间和校验规则。"
+          links={[{ href: '/enroll', label: '学生选课页面' }]}
+          action={<a className="btn btn-primary" href={withBackendQuery('/?new=enroll')}>＋ 新建选课系统</a>}
+        />
+        <div className="enroll-main management-grid">
         <section className="lobby-card enroll-admin-list-card management-list">
           <div className="collect-list-head">
             <h2>我创建的选课系统 <span>{owned.length}</span></h2>
@@ -426,6 +450,43 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             <p className="collect-muted">仅可打开在当前浏览器拥有管理权限的选课系统。</p>
           </section>
           <section className="lobby-card">
+            <h2><Icon name="lock" />使用管理员凭证</h2>
+            <form className="enroll-admin-token-form" onSubmit={handleOpenWithAdminToken} noValidate>
+              <label htmlFor="enroll-landing-admin-code">
+                <span>选课系统短码</span>
+                <input
+                  id="enroll-landing-admin-code"
+                  className="input room-input"
+                  value={adminCodeInput}
+                  onChange={(event) => { setAdminCodeInput(event.target.value); setAdminError(null) }}
+                  placeholder="6 位选课系统短码"
+                  maxLength={8}
+                  autoComplete="off"
+                  disabled={busy}
+                />
+              </label>
+              <label htmlFor="enroll-landing-admin-token">
+                <span>管理员凭证（由创建者签发）</span>
+                <textarea
+                  id="enroll-landing-admin-token"
+                  className="input enroll-admin-token-input"
+                  value={adminTokenInput}
+                  onChange={(event) => { setAdminTokenInput(event.target.value); setAdminError(null) }}
+                  placeholder="粘贴创建者提供的一次性管理员凭证"
+                  rows={2}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={busy}
+                />
+              </label>
+              <button type="submit" className="btn btn-secondary" disabled={busy || !adminCodeInput.trim() || !adminTokenInput.trim()}>
+                使用管理员凭证打开
+              </button>
+            </form>
+            {adminError && <p className="field-error" role="alert">{adminError}</p>}
+            <p className="collect-muted">管理员凭证只显示一次，由创建者分配角色；凭证仅保存在当前浏览器，遗失后需创建者重新签发。</p>
+          </section>
+          <section className="lobby-card">
             <h2><Icon name="peers" />使用转移码导入管理权限</h2>
             <OwnerTransferRedeemForm
               idPrefix="enroll-landing"
@@ -440,15 +501,17 @@ function AdminLanding({ invalid }: { invalid?: string }) {
             hint="也可在首页「新建房间」中选择「选课系统」直接创建并进入后台；管理凭证丢失不影响学生选课页面继续使用。"
           />
         </aside>
-      </main>
-      <SiteFooter />
-    </div>
+        </div>
+        <SiteFooter />
+      </div>
+    </ManagementWorkbench>
   )
 }
 
 function AdminConsole({ systemId }: { systemId: string }) {
   const dialog = useDialog()
-  const [ownerToken, setOwnerToken] = useState<string | null>(() => getOwnedFeatureToken('enroll', systemId))
+  const [ownerToken, setOwnerToken] = useState<string | null>(() =>
+    getOwnedFeatureToken('enroll', systemId) ?? getEnrollAdminToken(systemId))
   const [state, setState] = useState<EnrollAdminState | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -530,6 +593,23 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const [exportBusy, setExportBusy] = useState(false)
   const [archiveBusy, setArchiveBusy] = useState(false)
   const [archiveStage, setArchiveStage] = useState<'xlsx' | 'csv' | 'pack' | null>(null)
+  const [confirmDropInput, setConfirmDropInput] = useState(true)
+  const [confirmCancelWaitlistInput, setConfirmCancelWaitlistInput] = useState(true)
+  const policyDirtyRef = useRef(false)
+  const [policyBusy, setPolicyBusy] = useState(false)
+  const [policyError, setPolicyError] = useState<string | null>(null)
+  const [adminLabelInput, setAdminLabelInput] = useState('')
+  const [adminRoleInput, setAdminRoleInput] = useState<EnrollAdminRole>('view')
+  const [adminBusy, setAdminBusy] = useState(false)
+  const [adminError, setAdminError] = useState<string | null>(null)
+  const [issuedAdmin, setIssuedAdmin] = useState<{ admin: EnrollAdminMember; token: string } | null>(null)
+  const [copiedAdminToken, setCopiedAdminToken] = useState(false)
+  const [revokingAdminId, setRevokingAdminId] = useState<string | null>(null)
+
+  const role: EnrollAdminPermission = state?.role ?? 'owner'
+  const isOwner = role === 'owner'
+  const canManage = enrollAdminCan(role, 'manage')
+  const canDelete = enrollAdminCan(role, 'delete')
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -637,6 +717,11 @@ function AdminConsole({ systemId }: { systemId: string }) {
   useEffect(() => {
     setAllowlistInput(currentAllowlistText)
   }, [currentAllowlistText])
+  useEffect(() => {
+    if (!state || policyDirtyRef.current) return
+    setConfirmDropInput(state.system.confirmDrop !== false)
+    setConfirmCancelWaitlistInput(state.system.confirmCancelWaitlist !== false)
+  }, [state])
 
   const patternValidation = validateStudentIdPattern(patternInput)
   const trimmedPatternInput = patternInput.trim()
@@ -671,6 +756,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const forgetAccess = (): void => {
     forgetOwnedFeature('enroll', systemId)
+    forgetEnrollAdminToken(systemId)
     setOwnerToken(null)
     setState(null)
     setLoadError(null)
@@ -679,7 +765,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleAddCourse = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (addBusy || importBusy || archiveBusy || !ownerToken) return
+    if (addBusy || importBusy || archiveBusy || !ownerToken || !canManage) return
     const id = newId.trim()
     const title = normalizeEnrollTitle(newTitle)
     const capacity = Number(newCapacity)
@@ -705,7 +791,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const startEdit = (course: EnrollCourseState): void => {
-    if (importBusy || archiveBusy) return
+    if (importBusy || archiveBusy || !canManage) return
     setEditingId(course.id)
     setEditTitle(course.title)
     setEditCapacity(String(course.capacity))
@@ -715,7 +801,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleSaveEdit = async (event: FormEvent<HTMLFormElement>, course: EnrollCourseState): Promise<void> => {
     event.preventDefault()
-    if (courseBusy || importBusy || archiveBusy || !ownerToken) return
+    if (courseBusy || importBusy || archiveBusy || !ownerToken || !canManage) return
     const title = normalizeEnrollTitle(editTitle)
     const capacity = Number(editCapacity)
     if (!title) { setCourseError(`课程标题需为 1-${MAX_ENROLL_TITLE_LENGTH} 个字符`); return }
@@ -738,7 +824,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleRemoveWaiting = async (course: EnrollCourseState, studentId: string) => {
-    if (!ownerToken || courseBusy || archiveBusy || importBusy || state?.system.phase !== 'open') return
+    if (!ownerToken || courseBusy || archiveBusy || importBusy || !canManage || state?.system.phase !== 'open') return
     if (!await dialog.confirm({
       title: '移除候补学生？',
       description: `将学号 ${studentId} 从「${course.title}」的候补队列中移除。若其重新申请，将排在队尾。`,
@@ -757,7 +843,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleRemove = async (course: EnrollCourseState): Promise<void> => {
-    if (courseBusy || importBusy || archiveBusy || !ownerToken || course.roster.length > 0) return
+    if (courseBusy || importBusy || archiveBusy || !ownerToken || !canManage || course.roster.length > 0) return
     const ok = await dialog.confirm({
       title: `移除课程「${course.title}」？`,
       description: '只有无人选课的课程可以移除；移除后课程将从系统中删除。',
@@ -794,7 +880,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file || importBusy || archiveBusy || !state) return
+    if (!file || importBusy || archiveBusy || !state || !canManage) return
     setImportPreview(null)
     setImportProgress(null)
     setImportError(null)
@@ -816,7 +902,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleConfirmImport = async (): Promise<void> => {
-    if (importBusy || archiveBusy || !ownerToken || !state || !importPreview) return
+    if (importBusy || archiveBusy || !ownerToken || !state || !importPreview || !canManage) return
     const { fileName, result } = importPreview
     if (result.errors.length > 0 || result.courses.length === 0) return
 
@@ -906,7 +992,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleStartSystem = async (): Promise<void> => {
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
+    if (state.system.phase !== 'pending') return
     const ok = await dialog.confirm({
       title: `立即开始选课「${state.system.title}」？`,
       description: state.system.startAt !== null
@@ -933,7 +1020,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleScheduleStart = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase !== 'pending') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
+    if (state.system.phase !== 'pending') return
     const startAt = parseDateTimeLocalValue(scheduleInput)
     if (startAt === null) { setPhaseError('请选择有效的定时开始时间'); return }
     if (startAt <= Date.now()) { setPhaseError('定时开始时间必须晚于当前时间'); return }
@@ -957,7 +1045,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCancelSchedule = async (): Promise<void> => {
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
     if (state.system.phase !== 'pending' || state.system.startAt === null) return
     const ok = await dialog.confirm({
       title: '取消定时开始？',
@@ -985,7 +1073,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleScheduleClose = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
+    if (state.system.phase === 'closed') return
     const closeAt = parseDateTimeLocalValue(closeScheduleInput)
     if (closeAt === null) { setPhaseError('请选择有效的定时结束时间'); return }
     if (closeAt <= Date.now()) { setPhaseError('定时结束时间必须晚于当前时间'); return }
@@ -1009,7 +1098,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCancelCloseSchedule = async (): Promise<void> => {
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
     if (state.system.phase === 'closed' || state.system.closeAt === null) return
     const ok = await dialog.confirm({
       title: '取消定时结束？',
@@ -1036,7 +1125,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleCloseSystem = async (): Promise<void> => {
-    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || state.system.phase === 'closed') return
+    if (phaseBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
+    if (state.system.phase === 'closed') return
     const pending = state.system.phase === 'pending'
     const ok = await dialog.confirm({
       title: `关闭选课「${state.system.title}」？`,
@@ -1064,7 +1154,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const handleDeleteSystem = async (): Promise<void> => {
-    if (deleteBusy || importBusy || archiveBusy || !ownerToken || !state) return
+    if (deleteBusy || importBusy || archiveBusy || !ownerToken || !state || !canDelete) return
     const rosterCount = state.courses.reduce((sum, course) => sum + course.roster.length, 0)
     const ok = await dialog.confirm({
       title: `删除选课系统「${state.system.title}」？`,
@@ -1082,6 +1172,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     try {
       await deleteEnrollSystem(systemId, ownerToken)
       forgetOwnedFeature('enroll', systemId)
+      forgetEnrollAdminToken(systemId)
       setOwnerToken(null)
       setState(null)
       assignWithBackend('/enroll/admin')
@@ -1106,7 +1197,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
 
   const handleSaveRule = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    if (ruleBusy || archiveBusy || deleteBusy || !ownerToken || !state) return
+    if (ruleBusy || archiveBusy || deleteBusy || !ownerToken || !state || !canManage) return
     const validated = validateStudentIdPattern(patternInput)
     if (!validated.ok) { setRuleError(validated.error); return }
     const hint = normalizeStudentIdHint(studentIdHintInput)
@@ -1149,6 +1240,92 @@ function AdminConsole({ systemId }: { systemId: string }) {
       else setRuleError(errorText(error))
     } finally {
       setRuleBusy(false)
+    }
+  }
+
+  const handleSaveConfirmPolicy = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (!ownerToken || !state || !canManage || policyBusy) return
+    setPolicyBusy(true)
+    setPolicyError(null)
+    setNotice(null)
+    try {
+      await setEnrollConfirmPolicy(systemId, ownerToken, {
+        confirmDrop: confirmDropInput,
+        confirmCancelWaitlist: confirmCancelWaitlistInput,
+      })
+      policyDirtyRef.current = false
+      setNotice({ kind: 'ok', text: '已保存学生端二次确认策略，学生端会实时应用新设置。' })
+      await refresh()
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setPolicyError(errorText(error))
+    } finally {
+      setPolicyBusy(false)
+    }
+  }
+
+  const handleCreateAdmin = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    if (!ownerToken || !isOwner || adminBusy) return
+    const label = normalizeEnrollAdminLabel(adminLabelInput)
+    if (!label) {
+      setAdminError(`管理员名称需为 1-${MAX_ENROLL_ADMIN_LABEL_LENGTH} 个字符，且不能包含控制字符`)
+      return
+    }
+    setAdminBusy(true)
+    setAdminError(null)
+    setNotice(null)
+    setIssuedAdmin(null)
+    setCopiedAdminToken(false)
+    try {
+      const result = await createEnrollAdmin(systemId, ownerToken, { label, role: adminRoleInput })
+      setIssuedAdmin(result)
+      setAdminLabelInput('')
+      setNotice({ kind: 'ok', text: `已创建管理员「${result.admin.label}」（${enrollAdminRoleLabel(result.admin.role)}）。请立即保存下方凭证。` })
+      await refresh()
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setAdminError(errorText(error))
+    } finally {
+      setAdminBusy(false)
+    }
+  }
+
+  const handleCopyAdminToken = async (): Promise<void> => {
+    if (!issuedAdmin) return
+    const ok = await copyText(issuedAdmin.token)
+    if (ok) {
+      setCopiedAdminToken(true)
+      window.setTimeout(() => setCopiedAdminToken(false), 2000)
+      return
+    }
+    setNotice({ kind: 'error', text: `复制失败，请手动保存管理员凭证：${issuedAdmin.token}` })
+  }
+
+  const handleRevokeAdmin = async (admin: EnrollAdminMember): Promise<void> => {
+    if (!ownerToken || !isOwner || revokingAdminId !== null) return
+    const ok = await dialog.confirm({
+      title: `撤销管理员「${admin.label}」？`,
+      description: `该管理员当前角色为「${enrollAdminRoleLabel(admin.role)}」。撤销后其管理员凭证立即失效，无法再打开本选课系统管理后台；该操作不可恢复。`,
+      confirmText: '撤销管理员',
+      cancelText: '取消',
+      danger: true,
+    })
+    if (!ok) return
+    setRevokingAdminId(admin.id)
+    setAdminError(null)
+    setNotice(null)
+    try {
+      await revokeEnrollAdmin(systemId, ownerToken, admin.id)
+      if (issuedAdmin?.admin.id === admin.id) setIssuedAdmin(null)
+      setNotice({ kind: 'ok', text: `已撤销管理员「${admin.label}」。` })
+      await refresh()
+    } catch (error) {
+      if (isAuthError(error)) { setLoadError(errorText(error)); setLoadErrorAuth(true) }
+      else setNotice({ kind: 'error', text: `撤销管理员失败：${errorText(error)}` })
+    } finally {
+      setRevokingAdminId(null)
     }
   }
 
@@ -1283,100 +1460,101 @@ function AdminConsole({ systemId }: { systemId: string }) {
         ? '正在生成结束归档 3 / 3：本地打包 ZIP 与 manifest.json…'
         : '正在生成结束归档…'
 
+  const policyDirty = !!state && (
+    confirmDropInput !== (state.system.confirmDrop !== false) ||
+    confirmCancelWaitlistInput !== (state.system.confirmCancelWaitlist !== false)
+  )
+
   const studentLink = `/enroll?system=${encodeURIComponent(systemId)}`
 
   if (!ownerToken) {
     return (
-      <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description="仅创建者可进入，用于管理课程、名单与选课时间。"
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: studentLink, label: '学生选课页面' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
-        <main className="enroll-main">
-          <section className="lobby-card enroll-admin-denied" role="alert">
-            <h2>仅创建者可见</h2>
-            <p>当前浏览器没有选课系统 {systemId} 的管理权限，无法打开管理后台或查看完整名单。</p>
-            <p className="collect-muted">
-              如果你要选课，请打开学生选课页面。管理权限仅在创建时保存到当前浏览器，没有后门也不能远程找回；
-              但原设备仍持有管理权限时可以生成一次性转移码，请在管理后台列表中使用转移码导入。
-            </p>
-            <div className="collect-state-actions">
-              <a className="btn btn-primary" href={withBackendQuery(studentLink)}>打开学生选课页面</a>
-              <a className="btn btn-ghost" href={withBackendQuery('/enroll/admin')}>返回管理后台</a>
-            </div>
-          </section>
-        </main>
-        <SiteFooter />
-      </div>
+      <ManagementWorkbench kind="enroll">
+        <div className="enroll-page enroll-admin-page">
+          <ManagementPageHeader
+            title="选课系统管理后台"
+            description="需要创建者或管理员凭证，用于查看与管理课程、名单和选课时间。"
+            links={[{ href: '/enroll/admin', label: '管理后台列表' }]}
+          />
+          <div className="enroll-main">
+            <section className="lobby-card enroll-admin-denied" role="alert">
+              <h2>需要管理权限</h2>
+              <p>当前浏览器没有选课系统 {systemId} 的管理权限，无法打开管理后台或查看完整名单。</p>
+              <p className="collect-muted">
+                如果你要选课，请打开学生选课页面。创建者凭证仅在创建时保存到当前浏览器，管理员凭证由创建者签发且只显示一次；
+                可在管理后台列表粘贴管理员凭证，或由原设备生成一次性转移码导入创建者权限。
+              </p>
+              <div className="collect-state-actions">
+                <a className="btn btn-primary" href={withBackendQuery(studentLink)}>打开学生选课页面</a>
+                <a className="btn btn-ghost" href={withBackendQuery('/enroll/admin')}>返回管理后台</a>
+              </div>
+            </section>
+          </div>
+          <SiteFooter />
+        </div>
+      </ManagementWorkbench>
     )
   }
 
   if (loadError && !state) {
     return (
-      <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description={loadErrorAuth ? '管理权限已失效或系统已不存在。' : '无法读取管理数据。'}
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
-        <main className="enroll-main">
-          <section className="enroll-empty" role="alert">
-            <p>{loadErrorAuth ? '管理权限已失效或该系统已被删除，无法打开管理后台。' : `读取管理数据失败：${loadError}`}</p>
-            <div className="collect-state-actions">
-              <button type="button" className="btn-primary" onClick={() => void manualRefresh()}>重试</button>
-              {loadErrorAuth && (
-                <button type="button" className="btn-secondary" onClick={forgetAccess}>移除当前浏览器的管理权限并返回</button>
-              )}
-            </div>
-          </section>
-        </main>
-        <SiteFooter />
-      </div>
+      <ManagementWorkbench kind="enroll">
+        <div className="enroll-page enroll-admin-page">
+          <ManagementPageHeader
+            title="选课系统管理后台"
+            description={loadErrorAuth ? '管理权限已失效或系统已不存在。' : '无法读取管理数据。'}
+            links={[{ href: '/enroll/admin', label: '管理后台列表' }]}
+          />
+          <div className="enroll-main">
+            <section className="enroll-empty" role="alert">
+              <p>{loadErrorAuth ? '管理权限已失效或该系统已被删除，无法打开管理后台。' : `读取管理数据失败：${loadError}`}</p>
+              <div className="collect-state-actions">
+                <button type="button" className="btn-primary" onClick={() => void manualRefresh()}>重试</button>
+                {loadErrorAuth && (
+                  <button type="button" className="btn-secondary" onClick={forgetAccess}>移除当前浏览器的管理权限并返回</button>
+                )}
+              </div>
+            </section>
+          </div>
+          <SiteFooter />
+        </div>
+      </ManagementWorkbench>
     )
   }
 
   if (!state) {
     return (
-      <div className="enroll-page enroll-admin-page">
-        <ManagementPageHeader
-          title="选课系统管理后台"
-          description="正在加载管理数据。"
-          links={[
-            { href: '/enroll/admin', label: '管理后台列表' },
-            { href: '/', label: '工作台' },
-          ]}
-        />
-        <main className="enroll-main">
-          <p className="enroll-empty" role="status">
-            {loading ? '正在加载管理数据…' : '暂无管理数据'}
-          </p>
-        </main>
-        <SiteFooter />
-      </div>
+      <ManagementWorkbench kind="enroll">
+        <div className="enroll-page enroll-admin-page">
+          <ManagementPageHeader
+            title="选课系统管理后台"
+            description="正在加载管理数据。"
+            links={[{ href: '/enroll/admin', label: '管理后台列表' }]}
+          />
+          <div className="enroll-main">
+            <p className="enroll-empty" role="status">
+              {loading ? '正在加载管理数据…' : '暂无管理数据'}
+            </p>
+          </div>
+          <SiteFooter />
+        </div>
+      </ManagementWorkbench>
     )
   }
 
   return (
-    <div className="enroll-page enroll-admin-page">
-      <ManagementPageHeader
-        title={state.system.title}
-        description={<>管理后台 · 短码 <strong>{systemId}</strong>。完整名单仅创建者可见，学生端不会看到他人信息。</>}
-        links={[
-          { href: '/enroll/admin', label: '管理后台列表' },
-          { href: studentLink, label: '学生选课页面', target: '_blank' },
-          { href: '/', label: '工作台' },
-        ]}
-      />
+    <ManagementWorkbench kind="enroll">
+      <div className="enroll-page enroll-admin-page">
+        <ManagementPageHeader
+          title={state.system.title}
+          description={<>管理后台（{enrollAdminRoleLabel(role)}） · 短码 <strong>{systemId}</strong>。完整名单仅管理后台可见，学生端不会看到他人信息。</>}
+          links={[
+            { href: '/enroll/admin', label: '管理后台列表' },
+            { href: studentLink, label: '学生选课页面', target: '_blank' },
+          ]}
+        />
 
-      <main className="enroll-main">
+        <div className="enroll-main">
         {notice && (
           <p className={`enroll-notice is-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
             {notice.text}
@@ -1388,6 +1566,11 @@ function AdminConsole({ systemId }: { systemId: string }) {
             {loadErrorAuth && (
               <button type="button" className="btn-ghost" onClick={forgetAccess}>移除当前浏览器的管理权限</button>
             )}
+          </p>
+        )}
+        {!canManage && (
+          <p className="enroll-notice is-info" role="status">
+            当前凭证为「{enrollAdminRoleLabel(role)}」权限：可查看后台数据、导出与审计记录，不能修改课程、规则、名单或选课时间。
           </p>
         )}
         <section className="enroll-intro">
@@ -1417,16 +1600,18 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   {archiveBusy ? '正在归档…' : '一键归档 ZIP'}
                 </button>
               )}
-              <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy || hasActiveJob}>
-                {deleteBusy ? '正在删除…' : '删除选课系统'}
-              </button>
+              {canDelete && (
+                <button type="button" className="btn btn-danger" onClick={() => void handleDeleteSystem()} disabled={deleteBusy || exportBusy || importBusy || archiveBusy || hasActiveJob}>
+                  {deleteBusy ? '正在删除…' : '删除选课系统'}
+                </button>
+              )}
             </div>
           </div>
           {archiveBusy && (
             <p className="collect-muted" role="status">{archiveStageText}</p>
           )}
           <p className="enroll-hint">
-            这是创建者专属页面。邀请学生选课时，请复制学生选课链接。
+            当前身份：{enrollAdminRoleLabel(role)}。邀请学生选课时，请复制学生选课链接。
           </p>
         </section>
 
@@ -1491,7 +1676,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-primary"
                   onClick={() => void handleStartSystem()}
-                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                 >
                   {phaseBusy === 'start' ? '正在开始…' : '手动开始选课'}
                 </button>
@@ -1499,7 +1684,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-ghost"
                   onClick={() => void handleCloseSystem()}
-                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                 >
                   {phaseBusy === 'close' ? '正在关闭…' : '关闭选课'}
                 </button>
@@ -1513,13 +1698,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="datetime-local"
                     value={scheduleInput}
                     onChange={(event) => { scheduleDirtyRef.current = true; setScheduleInput(event.target.value); setPhaseError(null) }}
-                    disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                    disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                   />
                 </label>
                 <button
                   type="submit"
                   className="btn-secondary"
-                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !scheduleInput.trim()}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage || !scheduleInput.trim()}
                 >
                   {phaseBusy === 'schedule' ? '正在保存…' : state.system.startAt !== null ? '更新定时开始' : '保存定时开始'}
                 </button>
@@ -1528,7 +1713,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="button"
                     className="btn-ghost"
                     onClick={() => void handleCancelSchedule()}
-                    disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                    disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                   >
                     {phaseBusy === 'cancel' ? '正在取消…' : '取消定时'}
                   </button>
@@ -1542,7 +1727,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 type="button"
                 className="btn btn-danger"
                 onClick={() => void handleCloseSystem()}
-                disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
               >
                 {phaseBusy === 'close' ? '正在关闭…' : '关闭选课'}
               </button>
@@ -1560,13 +1745,13 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="datetime-local"
                   value={closeScheduleInput}
                   onChange={(event) => { closeScheduleDirtyRef.current = true; setCloseScheduleInput(event.target.value); setPhaseError(null) }}
-                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                 />
               </label>
               <button
                 type="submit"
                 className="btn-secondary"
-                disabled={!!phaseBusy || archiveBusy || deleteBusy || !closeScheduleInput.trim()}
+                disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage || !closeScheduleInput.trim()}
               >
                 {phaseBusy === 'schedule-close' ? '正在保存…' : state.system.closeAt !== null ? '更新定时结束' : '保存定时结束'}
               </button>
@@ -1575,7 +1760,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   type="button"
                   className="btn-ghost"
                   onClick={() => void handleCancelCloseSchedule()}
-                  disabled={!!phaseBusy || archiveBusy || deleteBusy}
+                  disabled={!!phaseBusy || archiveBusy || deleteBusy || !canManage}
                 >
                   {phaseBusy === 'cancel-close' ? '正在取消…' : '取消定时结束'}
                 </button>
@@ -1619,7 +1804,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   setPatternInput(preset.pattern)
                   setRuleError(null)
                 }}
-                disabled={ruleBusy || archiveBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage}
               >
                 {preset.label}
               </button>
@@ -1636,7 +1821,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 maxLength={MAX_STUDENT_ID_PATTERN_LENGTH}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || archiveBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage}
                 aria-invalid={!patternValidation.ok && patternInput.length > 0 ? 'true' : 'false'}
                 aria-describedby="admin-student-id-pattern-status"
               />
@@ -1655,11 +1840,11 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 onChange={(event) => { setStudentIdHintInput(event.target.value); setRuleError(null) }}
                 maxLength={MAX_STUDENT_ID_HINT_LENGTH}
                 placeholder="例如：请输入 10 位学号"
-                disabled={ruleBusy || archiveBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage}
                 aria-invalid={trimmedHintInput === null ? 'true' : 'false'}
               />
             </label>
-            <RosterImport key={patternInput} disabled={ruleBusy || archiveBusy || deleteBusy || !patternValidation.ok}
+            <RosterImport key={patternInput} disabled={ruleBusy || archiveBusy || deleteBusy || !canManage || !patternValidation.ok}
               pattern={patternInput} onApply={text => { setAllowlistInput(text); setRuleError(null) }} />
             <label htmlFor="admin-student-id-allowlist" className="enroll-rule-allowlist-field">
               <span>允许名单（可选，每行或逗号分隔，最多 {MAX_ENROLL_ALLOWLIST} 个；留空表示不启用）</span>
@@ -1672,7 +1857,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 placeholder={'2026001\n2026002'}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || archiveBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage}
                 aria-invalid={allowlistError !== null ? 'true' : 'false'}
               />
             </label>
@@ -1692,7 +1877,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 placeholder="输入示例学号查看是否匹配"
                 autoComplete="off"
                 spellCheck={false}
-                disabled={ruleBusy || archiveBusy || deleteBusy}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage}
                 aria-invalid={patternTestResult === false ? 'true' : 'false'}
               />
             </label>
@@ -1709,7 +1894,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={ruleBusy || archiveBusy || deleteBusy || !patternValidation.ok || !ruleDirty || trimmedHintInput === null || !allowlistParsed.ok || allowlistInvalidId !== null}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage || !patternValidation.ok || !ruleDirty || trimmedHintInput === null || !allowlistParsed.ok || allowlistInvalidId !== null}
               >
                 {ruleBusy ? '正在保存…' : '保存校验规则'}
               </button>
@@ -1717,7 +1902,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                 type="button"
                 className="btn-ghost"
                 onClick={() => { setPatternInput(DEFAULT_STUDENT_ID_PATTERN); setRuleError(null) }}
-                disabled={ruleBusy || archiveBusy || deleteBusy || (trimmedPatternInput === DEFAULT_STUDENT_ID_PATTERN && state.system.studentIdPattern === DEFAULT_STUDENT_ID_PATTERN)}
+                disabled={ruleBusy || archiveBusy || deleteBusy || !canManage || (trimmedPatternInput === DEFAULT_STUDENT_ID_PATTERN && state.system.studentIdPattern === DEFAULT_STUDENT_ID_PATTERN)}
               >
                 恢复默认规则
               </button>
@@ -1728,6 +1913,67 @@ function AdminConsole({ systemId }: { systemId: string }) {
               {ruleError ?? `学生端提示不能超过 ${MAX_STUDENT_ID_HINT_LENGTH} 个字符`}
             </p>
           )}
+          <hr className="enroll-rule-divider" />
+          <div className="enroll-confirm-policy">
+            <div className="enroll-lifecycle-head">
+              <div>
+                <h3>学生端操作确认策略</h3>
+                <p className="enroll-hint">
+                  控制学生在选课页面退课或退出候补时是否需要弹出二次确认。关闭后点击按钮会直接提交对应操作；已选名额与候补排名规则不变。
+                </p>
+              </div>
+            </div>
+            <form className="enroll-confirm-policy-form" onSubmit={(event) => void handleSaveConfirmPolicy(event)}>
+              <label className="enroll-confirm-policy-option" htmlFor="admin-confirm-drop">
+                <input
+                  id="admin-confirm-drop"
+                  type="checkbox"
+                  checked={confirmDropInput}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                    policyDirtyRef.current = next !== (state.system.confirmDrop !== false) ||
+                      confirmCancelWaitlistInput !== (state.system.confirmCancelWaitlist !== false)
+                    setConfirmDropInput(next)
+                    setPolicyError(null)
+                  }}
+                  disabled={policyBusy || archiveBusy || deleteBusy || !canManage}
+                />
+                <span>
+                  <strong>退课前二次确认</strong>
+                  <small>关闭后学生点击「退课」立即退课，不再弹出确认框。</small>
+                </span>
+              </label>
+              <label className="enroll-confirm-policy-option" htmlFor="admin-confirm-cancel-waitlist">
+                <input
+                  id="admin-confirm-cancel-waitlist"
+                  type="checkbox"
+                  checked={confirmCancelWaitlistInput}
+                  onChange={(event) => {
+                    const next = event.target.checked
+                    policyDirtyRef.current = confirmDropInput !== (state.system.confirmDrop !== false) ||
+                      next !== (state.system.confirmCancelWaitlist !== false)
+                    setConfirmCancelWaitlistInput(next)
+                    setPolicyError(null)
+                  }}
+                  disabled={policyBusy || archiveBusy || deleteBusy || !canManage}
+                />
+                <span>
+                  <strong>退出候补前二次确认</strong>
+                  <small>关闭后学生点击「退出候补」立即退出，不再弹出确认框。</small>
+                </span>
+              </label>
+              <div className="enroll-rule-actions">
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={policyBusy || archiveBusy || deleteBusy || !canManage || !policyDirty}
+                >
+                  {policyBusy ? '正在保存…' : '保存确认策略'}
+                </button>
+              </div>
+            </form>
+            {policyError && <p className="field-error" role="alert">{policyError}</p>}
+          </div>
         </section>
 
         <div
@@ -1739,27 +1985,30 @@ function AdminConsole({ systemId }: { systemId: string }) {
         >
         <section className="lobby-card enroll-admin-add-card">
           <h2>添加课程</h2>
+          {!canManage && (
+            <p className="enroll-hint" role="status">当前凭证为「{enrollAdminRoleLabel(role)}」权限，不能添加或导入课程。</p>
+          )}
           <form className="enroll-admin-add-form" onSubmit={(event) => void handleAddCourse(event)} noValidate>
             <label htmlFor="admin-new-course-id">
               <span>课程编号</span>
               <input id="admin-new-course-id" className="input" value={newId}
                 onChange={(event) => { setNewId(event.target.value); setAddError(null) }}
-                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy || importBusy || archiveBusy} />
+                placeholder="例如 cs101" maxLength={32} autoComplete="off" spellCheck={false} disabled={addBusy || importBusy || archiveBusy || !canManage} />
             </label>
             <label htmlFor="admin-new-course-title">
               <span>标题</span>
               <input id="admin-new-course-title" className="input" value={newTitle}
                 onChange={(event) => { setNewTitle(event.target.value); setAddError(null) }}
-                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy || importBusy || archiveBusy} />
+                placeholder="例如 分布式系统" maxLength={MAX_ENROLL_TITLE_LENGTH} disabled={addBusy || importBusy || archiveBusy || !canManage} />
             </label>
             <label htmlFor="admin-new-course-capacity">
               <span>容量</span>
               <input id="admin-new-course-capacity" className="input" type="number" min={1}
                 max={MAX_COURSE_CAPACITY} value={newCapacity}
                 onChange={(event) => { setNewCapacity(event.target.value); setAddError(null) }}
-                disabled={addBusy || importBusy || archiveBusy} />
+                disabled={addBusy || importBusy || archiveBusy || !canManage} />
             </label>
-            <button type="submit" className="btn-primary" disabled={addBusy || importBusy || archiveBusy}>
+            <button type="submit" className="btn-primary" disabled={addBusy || importBusy || archiveBusy || !canManage}>
               {addBusy ? '正在添加…' : '添加课程'}
             </button>
           </form>
@@ -1783,7 +2032,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               type="button"
               className="btn-secondary"
               onClick={() => importInputRef.current?.click()}
-              disabled={importBusy || archiveBusy}
+              disabled={importBusy || archiveBusy || !canManage}
             >
               {importBusy && !importProgress ? '正在解析文件…' : '选择 CSV/Excel 文件'}
             </button>
@@ -1792,12 +2041,12 @@ function AdminConsole({ systemId }: { systemId: string }) {
               type="file"
               accept=".csv,.xlsx"
               hidden
-              disabled={importBusy || archiveBusy}
+              disabled={importBusy || archiveBusy || !canManage}
               aria-label="选择课程导入文件（CSV 或 Excel）"
               onChange={(event) => { void handleImportFile(event) }}
             />
             {importPreview && (
-              <button type="button" className="btn-ghost" onClick={clearImportPreview} disabled={importBusy || archiveBusy}>
+              <button type="button" className="btn-ghost" onClick={clearImportPreview} disabled={importBusy || archiveBusy || !canManage}>
                 清除预览
               </button>
             )}
@@ -1863,7 +2112,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                     type="button"
                     className="btn-primary"
                     onClick={() => void handleConfirmImport()}
-                    disabled={importBusy || archiveBusy}
+                    disabled={importBusy || archiveBusy || !canManage}
                   >
                     {importBusy && importProgress
                       ? `正在导入 ${importProgress.done}/${importProgress.total}…`
@@ -1889,7 +2138,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
             state.courses.map((course) => {
               const editing = editingId === course.id
               const busy = courseBusy === course.id
-              const controlsDisabled = busy || importBusy || archiveBusy
+              const controlsDisabled = busy || importBusy || archiveBusy || !canManage
               const percent = course.capacity > 0
                 ? Math.min(100, Math.round((course.used / course.capacity) * 100))
                 : 0
@@ -1924,7 +2173,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
                   </div>
 
                   <div className="enroll-roster">
-                    <h3>完整公示名单（仅创建者后台可见）</h3>
+                    <h3>完整名单（仅管理后台可见）</h3>
                     {course.roster.length === 0 ? (
                       <p className="enroll-roster-empty">暂无已选学生</p>
                     ) : (
@@ -2013,16 +2262,103 @@ function AdminConsole({ systemId }: { systemId: string }) {
           aria-labelledby="enroll-tab-enroll-access"
           hidden={activeTab !== 'enroll-access'}
         >
-          <OwnerTransferGenerator
-            kind="enroll"
-            id={systemId}
-            ownerToken={ownerToken}
-            buttonLabel="转移管理权限"
-            onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
-          />
+          {isOwner && (
+            <section className="lobby-card enroll-admins-card" aria-labelledby="enroll-admins-heading">
+              <div className="enroll-lifecycle-head">
+                <div>
+                  <h2 id="enroll-admins-heading"><Icon name="users" />管理员与角色</h2>
+                  <p className="enroll-hint">
+                    创建者可按角色签发管理员凭证：仅查看可查看后台、导出与审计；可管理还可管理课程、规则、时间与候补；可删除还可删除整个选课系统。
+                    管理员不能管理其他管理员或生成转移码。每个凭证只显示一次，最多 {MAX_ENROLL_ADMINS} 个；如需调整角色，请撤销后重新签发。
+                  </p>
+                </div>
+              </div>
+              {issuedAdmin && (
+                <div className="enroll-issued-admin" role="status" aria-live="polite">
+                  <strong>管理员「{issuedAdmin.admin.label}」的凭证（{enrollAdminRoleLabel(issuedAdmin.admin.role)}）</strong>
+                  <p className="enroll-hint">请立即复制并交给本人。关闭或刷新页面后将无法再次查看该凭证；遗失后只能撤销并重新签发。</p>
+                  <div className="enroll-issued-admin-row">
+                    <code className="enroll-admin-token-value">{issuedAdmin.token}</code>
+                    <button type="button" className="btn-secondary" onClick={() => void handleCopyAdminToken()}>
+                      {copiedAdminToken ? '已复制凭证' : '复制凭证'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <form className="enroll-admin-create-form" onSubmit={(event) => void handleCreateAdmin(event)} noValidate>
+                <label htmlFor="admin-new-label">
+                  <span>管理员名称</span>
+                  <input
+                    id="admin-new-label"
+                    className="input"
+                    value={adminLabelInput}
+                    onChange={(event) => { setAdminLabelInput(event.target.value); setAdminError(null) }}
+                    placeholder="例如 助教小王"
+                    maxLength={MAX_ENROLL_ADMIN_LABEL_LENGTH}
+                    autoComplete="off"
+                    disabled={adminBusy}
+                  />
+                </label>
+                <label htmlFor="admin-new-role">
+                  <span>角色</span>
+                  <select
+                    id="admin-new-role"
+                    className="input"
+                    value={adminRoleInput}
+                    onChange={(event) => { setAdminRoleInput(event.target.value as EnrollAdminRole); setAdminError(null) }}
+                    disabled={adminBusy}
+                  >
+                    <option value="view">仅查看</option>
+                    <option value="manage">可管理</option>
+                    <option value="delete">可删除</option>
+                  </select>
+                </label>
+                <button type="submit" className="btn-primary" disabled={adminBusy || !adminLabelInput.trim()}>
+                  {adminBusy ? '正在签发…' : '签发管理员凭证'}
+                </button>
+              </form>
+              {adminError && <p className="field-error" role="alert">{adminError}</p>}
+              <div className="enroll-admin-members">
+                <h3>已创建管理员（{(state.admins ?? []).length} / {MAX_ENROLL_ADMINS}）</h3>
+                {(state.admins ?? []).length === 0 ? (
+                  <p className="collect-muted">还没有管理员。创建者之外的人需要使用上方签发的凭证进入管理后台。</p>
+                ) : (
+                  <ul className="enroll-admin-member-list">
+                    {(state.admins ?? []).map((admin) => (
+                      <li key={admin.id} className="enroll-admin-member">
+                        <div>
+                          <strong>{admin.label}</strong>
+                          <span className="enroll-role-badge">{enrollAdminRoleLabel(admin.role)}</span>
+                          <span className="collect-muted">创建于 {formatDateTime(admin.createdAt)}</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() => void handleRevokeAdmin(admin)}
+                          disabled={revokingAdminId !== null}
+                          aria-label={`撤销管理员「${admin.label}」`}
+                        >
+                          {revokingAdminId === admin.id ? '正在撤销…' : '撤销'}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          )}
+          {isOwner && (
+            <OwnerTransferGenerator
+              kind="enroll"
+              id={systemId}
+              ownerToken={ownerToken}
+              buttonLabel="转移管理权限"
+              onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
+            />
+          )}
           <AuditPanel
             title="操作审计"
-            description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，创建者视图不显示请求来源 IP 地址。"
+            description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，管理后台视图不显示请求来源 IP 地址。"
             className="lobby-card"
             kindFilter={false}
             load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
@@ -2033,9 +2369,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
             emptyText="暂无该选课系统的操作审计记录。"
           />
         </div>
-      </main>
-      <SiteFooter />
-    </div>
+        </div>
+        <SiteFooter />
+      </div>
+    </ManagementWorkbench>
   )
 }
 

@@ -7,6 +7,7 @@ import {
   addSheet,
   createEmptyWorkbook,
   setCell,
+  setSheetRule,
 } from '@colanwrite/shared/sheet'
 import { buildStoredZip, crc32 } from '@colanwrite/shared/xlsx'
 import { readZipEntries } from '../../server/test/xlsxZipReader.ts'
@@ -496,4 +497,29 @@ test('本地导出表格：空表、单行表、非法/重复表头自动跳过�
   const emptyAsyncFiles = unzipSync(await buildWorkbookXlsxAsync(new Y.Doc(), { compressStream: zlibCompressStream }))
   assert.equal(emptyAsyncFiles['xl/tables/table1.xml'], undefined)
   assert.equal(readEntry(emptyAsyncFiles, 'xl/worksheets/sheet1.xml').includes('tableParts'), false)
+})
+
+test('本地导出数据验证：房间下拉规则写入 dataValidations，同步/异步一致', async () => {
+  const doc = new Y.Doc()
+  const sheet = createEmptyWorkbook(doc, '登记')
+  setCell(doc, sheet.id, 0, 0, '姓名')
+  setCell(doc, sheet.id, 0, 1, '状态')
+  setCell(doc, sheet.id, 1, 0, '张三')
+  setCell(doc, sheet.id, 1, 1, '是')
+  setCell(doc, sheet.id, 2, 0, '李四')
+  setCell(doc, sheet.id, 2, 1, '否')
+  setSheetRule(doc, sheet.id, 1, { start: 1, end: 2, options: ['是', '否'] })
+
+  const check = (bytes: Uint8Array): void => {
+    const files = unzipSync(bytes)
+    const sheetXml = readEntry(files, 'xl/worksheets/sheet1.xml')
+    assert.ok(sheetXml.includes('</sheetData><dataValidations count="1">'))
+    assert.ok(sheetXml.includes('<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="stop" sqref="B2:B3"><formula1>&quot;是,否&quot;</formula1></dataValidation>'))
+    assert.ok(sheetXml.indexOf('</dataValidations>') < sheetXml.indexOf('<tableParts'))
+  }
+
+  const sync = buildWorkbookXlsx(doc)
+  check(sync)
+  check(await buildWorkbookXlsxAsync(doc, { compressStream: zlibCompressStream }))
+  assert.deepEqual(await buildWorkbookXlsxAsync(doc, { compressStream: null }), sync)
 })

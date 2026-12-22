@@ -7,6 +7,7 @@ import {
   type EnrollIdentityInfo, type EnrollPublicState,
 } from '@colanwrite/shared/enroll'
 import { getOwnedFeatureToken } from '@colanwrite/shared/ownedFeatures'
+import { getEnrollAdminToken } from './adminTokenStore.ts'
 import {
   cancelWaitlist, dropCourse, EnrollApiError, enrollCourse, fetchPublicEnrollState, identifyEnrollStudent, joinWaitlist,
 } from '../../api/enroll.ts'
@@ -352,7 +353,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   ].join(' ')
   const pendingCount = Object.keys(pending).length
   const viewer = displayState?.viewer ?? null
-  const hasAdminAccess = getOwnedFeatureToken('enroll', systemId) !== null
+  const hasAdminAccess = getOwnedFeatureToken('enroll', systemId) !== null ||
+    getEnrollAdminToken(systemId) !== null
+  const confirmDrop = displayState?.system.confirmDrop !== false
+  const confirmCancelWaitlist = displayState?.system.confirmCancelWaitlist !== false
 
   const handleIdentify = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -471,14 +475,29 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
 
   const handleDropClick = async (courseId: string, title: string): Promise<void> => {
     if (Object.hasOwn(pendingRef.current, courseId)) return
-    const ok = await dialog.confirm({
-      title: `退掉「${title}」？`,
-      description: '退课后如有候补同学，系统会按顺序自动递补。重新选课可能需要排队。',
-      confirmText: '退课',
-      cancelText: '再想想',
-      danger: true,
-    })
-    if (ok) await handleEnrollAction('drop', courseId)
+    if (confirmDrop) {
+      const ok = await dialog.confirm({
+        title: `退掉「${title}」？`,
+        description: '退课后如有候补同学，系统会按顺序自动递补。重新选课可能需要排队。',
+        confirmText: '退课',
+        cancelText: '再想想',
+        danger: true,
+      })
+      if (!ok) return
+    }
+    await handleEnrollAction('drop', courseId)
+  }
+
+  const handleCancelWaitlistClick = async (courseId: string): Promise<void> => {
+    if (Object.hasOwn(pendingRef.current, courseId)) return
+    if (confirmCancelWaitlist) {
+      const ok = await dialog.confirm({
+        title: '退出候补？', description: '退出后将失去当前排名，再次加入会排在队尾。',
+        confirmText: '退出候补', cancelText: '保留排名', danger: true,
+      })
+      if (!ok) return
+    }
+    await handleEnrollAction('cancel', courseId)
   }
 
   const phase = displayState?.system.phase ?? 'open'
@@ -711,10 +730,10 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
               </section>
             )}
             <p className="enroll-hint enroll-privacy-note">
-              这里只显示课程名额与你的个人选课状态，完整名单仅创建者在管理后台可见。
+              这里只显示课程名额与你的个人选课状态，完整名单仅在管理后台可见。
             </p>
             {displayState.courses.length === 0 ? (
-              <p className="enroll-empty">暂无课程，请等待创建者在管理后台添加。</p>
+              <p className="enroll-empty">暂无课程，请等待管理员在管理后台添加。</p>
             ) : (
               <section className="enroll-courses" aria-label="课程列表">
                 {displayState.courses.map((course) => {
@@ -801,12 +820,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
                           </button>
                         ) : waiting ? (
                           <button type="button" className="btn-secondary" disabled={!canAct}
-                            onClick={async () => {
-                              if (await dialog.confirm({
-                                title: '退出候补？', description: '退出后将失去当前排名，再次加入会排在队尾。',
-                                confirmText: '退出候补', cancelText: '保留排名', danger: true,
-                              })) await handleEnrollAction('cancel', course.id)
-                            }}>退出候补</button>
+                            onClick={() => void handleCancelWaitlistClick(course.id)}>退出候补</button>
                         ) : course.remaining === 0 && canAct && course.waitingCount !== undefined ? (
                           <>
                             <button type="button" className="btn-primary"

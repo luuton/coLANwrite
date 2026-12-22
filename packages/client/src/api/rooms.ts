@@ -36,13 +36,15 @@ export interface RoomDetail {
   users?: number
   /** 是否需要口令才能进入 */
   hasPassword?: boolean
+  /** 是否不在公开房间列表中显示；仍可通过短码或邀请链接加入 */
+  unlisted?: boolean
   /** 仅创建时返回一次，客户端应存入 localStorage */
   ownerToken?: string
 }
 
 type RawRoomDetail = Omit<RoomDetail, 'kind'> & { kind?: unknown }
 type RawRoomSummary = Omit<RoomSummary, 'kind'> & { kind?: unknown }
-type RawAdminRoom = Omit<AdminRoom, 'kind'> & { kind?: unknown }
+type RawAdminRoom = Omit<AdminRoom, 'kind' | 'unlisted'> & { kind?: unknown; unlisted?: unknown }
 
 /** 旧服务端没有 kind 字段时按普通文档房间处理。 */
 function normalizeRoomKind(value: unknown): RoomKind {
@@ -50,7 +52,7 @@ function normalizeRoomKind(value: unknown): RoomKind {
 }
 
 function normalizeRoomDetail(raw: RawRoomDetail): RoomDetail {
-  return { ...raw, kind: normalizeRoomKind(raw.kind) }
+  return { ...raw, kind: normalizeRoomKind(raw.kind), unlisted: raw.unlisted === true }
 }
 
 function normalizeRoomSummary(raw: RawRoomSummary): RoomSummary {
@@ -101,14 +103,16 @@ export async function listRooms(): Promise<RoomSummary[]> {
 export async function createRoom(
   title?: string,
   password?: string,
-  kind: RoomKind = 'doc'
+  kind: RoomKind = 'doc',
+  unlisted = false
 ): Promise<RoomDetail> {
   // 文档房间保持旧请求体；电子表格必须显式声明类型，由服务端固定下来。
-  const body: { title?: string; password?: string; kind?: RoomKind } = {
+  const body: { title?: string; password?: string; kind?: RoomKind; unlisted?: boolean } = {
     title,
     password: password || undefined,
   }
   if (kind === 'sheet') body.kind = kind
+  if (unlisted) body.unlisted = true
   const room = await getJson<RawRoomDetail>('/api/rooms', {
     method: 'POST',
     body: JSON.stringify(body),
@@ -166,6 +170,8 @@ export interface AdminRoom {
   createdAt: number
   closedAt: number | null
   hasOwner: boolean
+  /** 是否选择不在公开房间列表中显示 */
+  unlisted: boolean
   /** 该房间文档在服务器上的字节数 */
   diskBytes: number
 }
@@ -242,7 +248,11 @@ export async function adminRooms(token: string): Promise<AdminData> {
   })
   return {
     ...data,
-    rooms: (data.rooms ?? []).map((room) => ({ ...room, kind: normalizeRoomKind(room.kind) })),
+    rooms: (data.rooms ?? []).map((room) => ({
+      ...room,
+      kind: normalizeRoomKind(room.kind),
+      unlisted: room.unlisted === true,
+    })),
   }
 }
 

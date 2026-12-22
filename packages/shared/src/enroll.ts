@@ -99,6 +99,57 @@ export interface EnrollSystem {
   studentIdHint: string
   /** 是否启用了允许名单；公开快照只暴露这个布尔值，不包含任何学号 */
   allowlistEnabled: boolean
+  /** 学生退课时是否需要二次确认；旧服务未返回时按 true 处理 */
+  confirmDrop?: boolean
+  /** 学生退出候补时是否需要二次确认；旧服务未返回时按 true 处理 */
+  confirmCancelWaitlist?: boolean
+}
+
+/** 选课系统管理员角色：仅查看 → 可管理（课程/规则/时间/候补）→ 可删除（含删除系统） */
+export type EnrollAdminRole = 'view' | 'manage' | 'delete'
+/** 管理权限主体：创建者（owner）拥有全部权限（含管理员管理与转移码） */
+export type EnrollAdminPermission = EnrollAdminRole | 'owner'
+
+export const ENROLL_ADMIN_ROLES: readonly EnrollAdminRole[] = ['view', 'manage', 'delete']
+export const MAX_ENROLL_ADMINS = 20
+export const MAX_ENROLL_ADMIN_LABEL_LENGTH = 40
+
+export interface EnrollAdminMember {
+  id: string
+  label: string
+  role: EnrollAdminRole
+  createdAt: number
+}
+
+export function isEnrollAdminRole(value: unknown): value is EnrollAdminRole {
+  return typeof value === 'string' && (ENROLL_ADMIN_ROLES as readonly string[]).includes(value)
+}
+
+export function normalizeEnrollAdminLabel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const label = raw.trim()
+  if (!label || label.length > MAX_ENROLL_ADMIN_LABEL_LENGTH) return null
+  if (/[\u0000-\u001f\u007f]/.test(label)) return null
+  return label
+}
+
+export function enrollAdminRoleLabel(role: EnrollAdminPermission): string {
+  switch (role) {
+    case 'owner': return '创建者'
+    case 'view': return '仅查看'
+    case 'manage': return '可管理'
+    case 'delete': return '可删除'
+  }
+}
+
+/** 权限是否达到所需级别；view < manage < delete < owner */
+export function enrollAdminCan(
+  permission: EnrollAdminPermission | undefined,
+  required: EnrollAdminPermission,
+): boolean {
+  if (!permission) return false
+  const rank: Record<EnrollAdminPermission, number> = { view: 1, manage: 2, delete: 3, owner: 4 }
+  return rank[permission] >= rank[required]
 }
 
 /** 学生端可见的课程信息：不含名单、不含任何他人学号 */
@@ -152,6 +203,10 @@ export interface EnrollAdminState {
   courses: EnrollCourseState[]
   /** 本系统的允许名单（仅创建者管理接口返回，不随公开快照/广播发送） */
   allowedStudentIds: string[]
+  /** 当前访问者的管理权限；旧服务未返回时客户端按 owner 兼容 */
+  role?: EnrollAdminPermission
+  /** 已创建的管理员（不含凭证摘要；仅创建者可见成员列表，旧服务未返回时为空） */
+  admins?: EnrollAdminMember[]
 }
 
 export interface EnrollStatePush {

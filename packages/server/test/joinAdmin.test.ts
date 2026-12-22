@@ -114,10 +114,27 @@ test('统一短码解析：房间/收集表/选课系统可由同一加入入口
   const sheetList = await jsonReq(app.base, 'GET', '/api/rooms')
   assert.equal(sheetList.body.rooms.find((r: { code: string }) => r.code === sheetRoom.body.code).kind, 'sheet')
 
-  // 非法房间类型应直接拒绝且不创建房间
+  // 不公开房间：创建时返回标记，不出现在公开列表与局域网通告数据源，仍可按短码查询和加入
+  const unlistedRoom = await jsonReq(app.base, 'POST', '/api/rooms', {
+    title: '统一入口不公开房', unlisted: true,
+  })
+  assert.equal(unlistedRoom.status, 201)
+  assert.equal(unlistedRoom.body.unlisted, true)
+  const listedCodes = (await jsonReq(app.base, 'GET', '/api/rooms')).body.rooms.map((r: { code: string }) => r.code)
+  assert.ok(!listedCodes.includes(unlistedRoom.body.code), '不公开房间不应出现在 GET /api/rooms')
+  assert.equal(listedCodes.includes(sheetRoom.body.code), true, '默认房间仍出现在公开列表')
+  const unlistedDetail = await jsonReq(app.base, 'GET', `/api/rooms/${unlistedRoom.body.code}`)
+  assert.equal(unlistedDetail.status, 200)
+  assert.equal(unlistedDetail.body.unlisted, true)
+  assert.equal(unlistedDetail.body.hasPassword, false)
+  assert.equal((await jsonReq(app.base, 'GET', `/api/join/${unlistedRoom.body.code}`)).status, 200)
+
+  // 非法房间类型/公开设置应直接拒绝且不创建房间
   const beforeInvalid = await jsonReq(app.base, 'GET', '/api/rooms')
   assert.equal((await jsonReq(app.base, 'POST', '/api/rooms', { title: '非法类型', kind: 'slides' })).status, 400)
   assert.equal((await jsonReq(app.base, 'POST', '/api/rooms', { title: '非法类型', kind: 1 })).status, 400)
+  assert.equal((await jsonReq(app.base, 'POST', '/api/rooms', { title: '非法公开设置', unlisted: 'yes' })).status, 400)
+  assert.equal((await jsonReq(app.base, 'POST', '/api/rooms', { title: '非法公开设置', unlisted: 1 })).status, 400)
   const afterInvalid = await jsonReq(app.base, 'GET', '/api/rooms')
   assert.equal(afterInvalid.body.rooms.length, beforeInvalid.body.rooms.length)
 
@@ -218,6 +235,10 @@ test('统一短码解析：房间/收集表/选课系统可由同一加入入口
   const listedSheet = adminList.body.rooms.find((item: { code: string }) => item.code === sheetRoom.body.code)
   assert.ok(listedSheet, '后台应列出表格房间')
   assert.equal(listedSheet.kind, 'sheet')
+  assert.equal(listedSheet.unlisted, false)
+  const listedUnlisted = adminList.body.rooms.find((item: { code: string }) => item.code === unlistedRoom.body.code)
+  assert.ok(listedUnlisted, '后台应列出不公开房间')
+  assert.equal(listedUnlisted.unlisted, true)
   const rawList = JSON.stringify(adminList.body)
   assert.ok(!rawList.includes(formOwner), '后台列表不得泄露收集表创建者 token')
   assert.ok(!rawList.includes(systemOwner), '后台列表不得泄露选课系统创建者 token')

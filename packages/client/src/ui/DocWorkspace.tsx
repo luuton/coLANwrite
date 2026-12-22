@@ -204,6 +204,7 @@ export function DocWorkspace({
         author={selfName}
         editable={!replaying && !isReadOnly}
         loading={loading}
+        room={room}
         followName={followedPeer?.name ?? null}
         onStopFollow={stopFollowing}
       />

@@ -286,12 +286,16 @@ function WebDavForm({ initial, room, onCancel, onSaved, onCleared }: WebDavFormP
   const [password, setPassword] = useState(initial?.password ?? '')
   const [path, setPath] = useState(initial?.path ?? DEFAULT_WEBDAV_PATH)
   const [alsoJson, setAlsoJson] = useState(initial?.alsoJson ?? false)
+  const [imagePublicBase, setImagePublicBase] = useState(initial?.imagePublicBase ?? '')
   const [error, setError] = useState<string | null>(null)
 
   let preview: WebDavTarget | null = null
   if (url.trim()) {
     try {
-      const normalized = normalizeWebDavConfig({ url, username, password, path, alsoJson }, { room })
+      const normalized = normalizeWebDavConfig(
+        { url, username, password, path, alsoJson, imagePublicBase },
+        { room },
+      )
       preview = resolveWebDavTarget(normalized, room)
     } catch {
       // 输入过程中不急着报错，保存时再统一校验。
@@ -305,7 +309,7 @@ function WebDavForm({ initial, room, onCancel, onSaved, onCleared }: WebDavFormP
     try {
       const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:'
       const next = normalizeWebDavConfig(
-        { url, username, password, path, alsoJson },
+        { url, username, password, path, alsoJson, imagePublicBase },
         { room, isSecurePage },
       )
       const saved = saveWebDavConfig(next)
@@ -387,6 +391,24 @@ function WebDavForm({ initial, room, onCancel, onSaved, onCleared }: WebDavFormP
           将写入：<span className="backup-target-preview">{preview.yjsUrl}</span>
         </p>
       )}
+
+      <label className="backup-form-field">
+        <span>图片公共访问地址前缀（可选）</span>
+        <input
+          className="dialog-input"
+          value={imagePublicBase}
+          onChange={(event) => { setImagePublicBase(event.target.value); setError(null) }}
+          placeholder="https://img.example.com/images"
+          spellCheck={false}
+          autoComplete="off"
+          aria-label="图片公共访问地址前缀"
+          aria-describedby="backup-image-base-hint"
+        />
+      </label>
+      <p id="backup-image-base-hint" className="metric-note backup-image-base-hint">
+        上传图片时用它生成文档里的图片链接（对应 WebDAV 目录的公开访问地址）。
+        留空则直接使用 WebDAV 文件地址，需服务允许匿名读取。
+      </p>
 
       <label className="backup-form-check">
         <input

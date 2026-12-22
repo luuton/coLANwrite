@@ -17,7 +17,8 @@
     "./sheet": "./src/sheet.ts",
     "./xlsx": "./src/xlsx.ts",
     "./ownerTransfer": "./src/ownerTransfer.ts",
-    "./exportJobs": "./src/exportJobs.ts"
+    "./exportJobs": "./src/exportJobs.ts",
+    "./exportArchive": "./src/exportArchive.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

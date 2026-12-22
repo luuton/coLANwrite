@@ -15,7 +15,6 @@ import { forgetOwnedFeature } from '@colanwrite/shared/ownedFeatures'
 import { useDialog } from '../Dialog.tsx'
 import { ServerCheck } from '../ServerCheck.tsx'
 import { Icon } from '../LobbyIcons.tsx'
-import { ManagementNav } from '../ManagementPageHeader.tsx'
 import { copyText } from '../clipboard.ts'
 import { appShareUrl } from '../navigation.ts'
 import { buildFileName, downloadBlob } from '../export/download.ts'
@@ -559,10 +558,8 @@ export function CollectWorkspace({
 
   return (
     <div className="collect-workspace">
-      <ManagementNav links={[]}>
-        <button type="button" className="btn-ghost collect-back" onClick={handleExitClick} disabled={deleting}>← 收集表列表</button>
-      </ManagementNav>
       <header className="collect-topbar">
+        <button type="button" className="btn-ghost collect-back" onClick={handleExitClick} disabled={deleting}>← 收集表列表</button>
         <div className="collect-title-group">
           <h1>{form.title}</h1>
           <span className="collect-code" title="收集表短码，可用于邀请他人填写">短码 {form.id}</span>

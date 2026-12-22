@@ -7,6 +7,7 @@ import { normalizeShortCode } from '@colanwrite/shared/protocol'
 import { generateOwnerToken } from '@colanwrite/shared/roomOwner'
 import { hashPassword } from '@colanwrite/shared/roomAuth'
 import { collectShardDocName } from '@colanwrite/shared/collect'
+import { enrollAdminCan, type EnrollAdminPermission } from '@colanwrite/shared/enroll'
 import {
   normalizeOwnerTransferCode, OWNER_TRANSFER_CODE_LENGTH,
   type OwnerTransferKind, type OwnerTransferRedeemResponse,
@@ -35,7 +36,12 @@ import { logger } from './logger.ts'
 import { requestIp } from './request.ts'
 import { streamCollectWorkbook, streamEnrollWorkbook, type StreamingExportWorkbook } from './excel-export.ts'
 import { CSV_MIME, streamCollectCsv, streamEnrollCsv } from './csv-export.ts'
-import { XLSX_MIME } from '@colanwrite/shared/xlsx'
+import { XLSX_MIME, streamZip } from '@colanwrite/shared/xlsx'
+import {
+  EXPORT_ARCHIVE_MAX_RESOURCES, EXPORT_ARCHIVE_MAX_TOKEN_LENGTH,
+  exportArchiveFilename, isExportArchiveFormat, isExportArchiveKind,
+  type ExportArchiveFormat,
+} from '@colanwrite/shared/exportArchive'
 
 const log = logger.child('api')
 const audit = logger.child('audit')
@@ -150,7 +156,7 @@ function encodeRfc5987(value: string): string {
 /** 流式发送 .xlsx / .csv：分块写出，无 Content-Length；返回实际写入字节数供审计与测试 */
 async function sendStreamingExport(
   res: ServerResponse,
-  payload: StreamingExportWorkbook,
+  payload: Pick<StreamingExportWorkbook, 'filename' | 'asciiFilename' | 'chunks'>,
   contentType: string,
 ): Promise<number> {
   res.writeHead(200, {
@@ -439,6 +445,54 @@ async function authorizeOwner(
   return true
 }
 
+/**
+ * 选课系统管理鉴权：支持创建者与管理员凭证，并按所需权限级别校验。
+ * 返回实际权限（owner/view/manage/delete）；失败时已写出响应并返回 null。
+ * 凭证无效计入失败冷却；凭证有效但权限不足只返回 403，不计入失败次数。
+ */
+async function authorizeEnrollAccess(
+  req: IncomingMessage,
+  res: ServerResponse,
+  service: EnrollService,
+  guards: FeatureGuards,
+  systemId: string,
+  required: EnrollAdminPermission,
+): Promise<EnrollAdminPermission | null> {
+  if (!service.hasSystem(systemId)) {
+    json(res, 404, { error: '选课系统不存在' })
+    return null
+  }
+  const ip = requestIp(req)
+  const key = `enroll-owner|${ip}|${systemId}`
+  const blockedMs = guards.cooldown.blockedFor(key)
+  if (blockedMs > 0) {
+    log.warn('owner-auth-throttled', { kind: 'enroll', id: systemId, ip, retryAfterMs: blockedMs })
+    rateLimited(res, '管理权限尝试过于频繁，请稍后再试', blockedMs)
+    return null
+  }
+  const token = bearerToken(req)
+  if (!token) { json(res, 401, { error: '需要管理权限' }); return null }
+  const permission = await service.verifyAccess(systemId, token)
+  if (!permission) {
+    const justBlocked = guards.cooldown.recordFailure(key)
+    audit.warn('owner-auth-failed', {
+      kind: 'enroll', id: systemId, ip,
+      ...(justBlocked ? { blockMs: guards.cooldown.blockDurationMs } : {}),
+    })
+    json(res, 403, { error: '管理权限无效' })
+    return null
+  }
+  if (!enrollAdminCan(permission, required)) {
+    audit.warn('enroll-admin-forbidden', {
+      system: systemId, role: permission, required, ip,
+    })
+    json(res, 403, { error: '当前管理权限不足，无法执行该操作' })
+    return null
+  }
+  guards.cooldown.recordSuccess(key)
+  return permission
+}
+
 async function authorizeEnrollOwner(
   req: IncomingMessage,
   res: ServerResponse,
@@ -446,12 +500,7 @@ async function authorizeEnrollOwner(
   guards: FeatureGuards,
   systemId: string,
 ): Promise<boolean> {
-  const exists = service.hasSystem(systemId)
-  return authorizeOwner(
-    req, res, guards, 'enroll', systemId,
-    (token) => service.verifyOwner(systemId, token),
-    '选课系统不存在', exists,
-  )
+  return (await authorizeEnrollAccess(req, res, service, guards, systemId, 'owner')) !== null
 }
 
 async function authorizeFormOwner(
@@ -521,7 +570,7 @@ export async function handleEnrollApi(
     const tail = match[2] ?? ''
 
     if (tail === 'audit' && req.method === 'GET') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      if (!(await authorizeEnrollAccess(req, res, service, guards, systemId, 'view'))) return true
       const auditStore = context.auditStore
       if (!auditStore) { json(res, 404, { error: '操作审计未启用' }); return true }
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -615,17 +664,19 @@ export async function handleEnrollApi(
     }
 
     if (tail === 'admin' && req.method === 'GET') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
-      const state = service.adminSnapshot(systemId)
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'view')
+      if (!role) return true
+      const state = service.adminSnapshot(systemId, role)
       if (!state) { json(res, 404, { error: '选课系统不存在' }); return true }
       json(res, 200, { state })
       return true
     }
 
     if (tail === 'delete' && req.method === 'POST') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'delete')
+      if (!role) return true
       const deleted = await service.deleteSystem(systemId)
-      audit.info('enroll-system-deleted', { system: deleted.id, actor: 'owner', ip: requestIp(req) })
+      audit.info('enroll-system-deleted', { system: deleted.id, actor: role, ip: requestIp(req) })
       json(res, 200, { ok: true, id: deleted.id })
       return true
     }
@@ -651,37 +702,89 @@ export async function handleEnrollApi(
     }
 
     if (req.method === 'POST' && tail === 'identity-config') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
       const body = await readJsonObject(req, pathname)
       if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
       const system = await service.setStudentIdRule(systemId, body)
-      audit.info('enroll-identity-rule-updated', { system: systemId, ip: requestIp(req) })
+      audit.info('enroll-identity-rule-updated', { system: systemId, actor: role, ip: requestIp(req) })
       json(res, 200, { system })
+      return true
+    }
+
+    if (req.method === 'POST' && tail === 'confirm-policy') {
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
+      if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
+      const body = await readJsonObject(req, pathname)
+      if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
+      const system = await service.setConfirmPolicy(systemId, body)
+      audit.info('enroll-confirm-policy-updated', {
+        system: systemId,
+        confirmDrop: system.confirmDrop,
+        confirmCancelWaitlist: system.confirmCancelWaitlist,
+        actor: role,
+        ip: requestIp(req),
+      })
+      json(res, 200, { system })
+      return true
+    }
+
+    if (tail === 'admins' && req.method === 'GET') {
+      if (!(await authorizeEnrollAccess(req, res, service, guards, systemId, 'owner'))) return true
+      const state = service.adminSnapshot(systemId, 'owner')
+      json(res, 200, { admins: state?.admins ?? [] })
+      return true
+    }
+
+    if (tail === 'admins' && req.method === 'POST') {
+      if (!(await authorizeEnrollAccess(req, res, service, guards, systemId, 'owner'))) return true
+      if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
+      const body = await readJsonObject(req, pathname)
+      if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
+      const created = await service.createAdmin(systemId, body)
+      audit.info('enroll-admin-created', {
+        system: systemId, admin: created.admin.id, role: created.admin.role, actor: 'owner', ip: requestIp(req),
+      })
+      json(res, 201, created)
+      return true
+    }
+
+    const adminRoute = /^admins\/([^/]+)\/revoke$/.exec(tail)
+    if (adminRoute && req.method === 'POST') {
+      if (!(await authorizeEnrollAccess(req, res, service, guards, systemId, 'owner'))) return true
+      if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
+      const adminId = decodeSegment(adminRoute[1]!)
+      if (adminId === null) { json(res, 400, { error: '管理员编号格式不正确' }); return true }
+      await service.revokeAdmin(systemId, adminId)
+      audit.info('enroll-admin-revoked', { system: systemId, admin: adminId, actor: 'owner', ip: requestIp(req) })
+      json(res, 200, { ok: true, id: adminId })
       return true
     }
 
     if (await handleExportJobsRoute({
       req, res, pathname, tail, kind: 'enroll', resourceId: systemId, context,
-      authorize: () => authorizeEnrollOwner(req, res, service, guards, systemId),
+      authorize: async () => (await authorizeEnrollAccess(req, res, service, guards, systemId, 'view')) !== null,
     })) return true
 
     if ((tail === 'export.xlsx' || tail === 'export.csv') && req.method === 'GET') {
-      const format = tail === 'export.csv' ? 'csv' : 'xlsx'
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'view')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'export', systemId)) return true
       const release = acquireExport(res, guards, 'enroll', systemId)
       if (!release) return true
+      const format = tail === 'export.csv' ? 'csv' : 'xlsx'
       try {
         const state = service.adminSnapshot(systemId)
         if (!state) { json(res, 404, { error: '选课系统不存在' }); return true }
         try {
           const payload = format === 'csv' ? streamEnrollCsv(state) : streamEnrollWorkbook(state)
           const bytes = await sendStreamingExport(res, payload, format === 'csv' ? CSV_MIME : XLSX_MIME)
-          audit.info('enroll-exported', { system: systemId, actor: 'owner', format, bytes, ip: requestIp(req) })
+          audit.info('enroll-exported', { system: systemId, actor: role, format, bytes, ip: requestIp(req) })
         } catch (error) {
           if (!res.headersSent) throw error
-          log.warn('enroll-export-stream-failed', { system: systemId, actor: 'owner', format, ip: requestIp(req), error })
+          log.warn('enroll-export-stream-failed', { system: systemId, actor: role, format, ip: requestIp(req), error })
           res.destroy()
         }
       } finally {
@@ -691,19 +794,20 @@ export async function handleEnrollApi(
     }
 
     if (req.method === 'POST' && (tail === 'start' || tail === 'close' || tail === 'schedule' || tail === 'schedule-close')) {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
       if (tail === 'schedule' || tail === 'schedule-close') {
         const body = await readJsonObject(req, pathname)
         if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
         if (tail === 'schedule') {
           const system = await service.scheduleStart(systemId, body)
-          audit.info('enroll-system-scheduled', { system: systemId, startAt: system.startAt, ip: requestIp(req) })
+          audit.info('enroll-system-scheduled', { system: systemId, actor: role, startAt: system.startAt, ip: requestIp(req) })
           json(res, 200, { system })
           return true
         }
         const system = await service.scheduleClose(systemId, body)
-        audit.info('enroll-system-close-scheduled', { system: systemId, closeAt: system.closeAt, ip: requestIp(req) })
+        audit.info('enroll-system-close-scheduled', { system: systemId, actor: role, closeAt: system.closeAt, ip: requestIp(req) })
         json(res, 200, { system })
         return true
       }
@@ -711,22 +815,23 @@ export async function handleEnrollApi(
         ? await service.startSystem(systemId)
         : await service.closeSystem(systemId)
       audit.info(tail === 'start' ? 'enroll-system-started' : 'enroll-system-closed', {
-        system: systemId, actor: 'owner', ip: requestIp(req),
+        system: systemId, actor: role, ip: requestIp(req),
       })
       json(res, 200, { system })
       return true
     }
 
     if (req.method === 'POST' && tail === 'waitlist/remove') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
       const body = await readJsonObject(req, pathname)
       if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
       await service.removeWaitlistedStudent(systemId, body)
       audit.info('enroll-waitlist-removed', {
-        system: systemId, courseId: body['courseId'], actor: 'owner', ip: requestIp(req),
+        system: systemId, courseId: body['courseId'], actor: role, ip: requestIp(req),
       })
-      json(res, 200, { state: service.adminSnapshot(systemId) })
+      json(res, 200, { state: service.adminSnapshot(systemId, role) })
       return true
     }
 
@@ -770,19 +875,21 @@ export async function handleEnrollApi(
     }
 
     if (tail === 'courses' && req.method === 'POST') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
       const body = await readJsonObject(req, pathname)
       if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
       const course = await service.addCourse(systemId, body)
-      audit.info('enroll-course-added', { system: systemId, course: course.id, ip: requestIp(req) })
+      audit.info('enroll-course-added', { system: systemId, course: course.id, actor: role, ip: requestIp(req) })
       json(res, 201, { course })
       return true
     }
 
     const courseRoute = /^courses\/([^/]+)\/(update|remove)$/.exec(tail)
     if (courseRoute && req.method === 'POST') {
-      if (!(await authorizeEnrollOwner(req, res, service, guards, systemId))) return true
+      const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'manage')
+      if (!role) return true
       if (!allowFeatureRequest(req, res, guards, 'settings', systemId)) return true
       const courseId = decodeSegment(courseRoute[1]!)
       if (courseId === null) { json(res, 400, { error: '课程编号格式不正确' }); return true }
@@ -790,12 +897,12 @@ export async function handleEnrollApi(
         const body = await readJsonObject(req, pathname)
         if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
         const course = await service.updateCourse(systemId, courseId, body)
-        audit.info('enroll-course-updated', { system: systemId, course: course.id, ip: requestIp(req) })
+        audit.info('enroll-course-updated', { system: systemId, course: course.id, actor: role, ip: requestIp(req) })
         json(res, 200, { course })
         return true
       }
       await service.removeCourse(systemId, courseId)
-      audit.info('enroll-course-removed', { system: systemId, course: courseId, ip: requestIp(req) })
+      audit.info('enroll-course-removed', { system: systemId, course: courseId, actor: role, ip: requestIp(req) })
       json(res, 200, { ok: true })
       return true
     }
@@ -1099,6 +1206,206 @@ export async function handleFormsApi(
 export interface OwnerTransferServices {
   enroll?: EnrollService | null
   forms?: CollectService | null
+}
+
+/** 归档内条目名唯一化：保留扩展名，重名追加 -2、-3… */
+function uniqueArchiveEntryName(rawName: string, used: Set<string>): string {
+  const cleaned = rawName.replace(/[\u0000-\u001f\u007f]/g, '').replace(/[\\/]+/g, '-').trim() || 'export'
+  if (!used.has(cleaned)) return cleaned
+  const dot = cleaned.lastIndexOf('.')
+  const base = dot > 0 ? cleaned.slice(0, dot) : cleaned
+  const extension = dot > 0 ? cleaned.slice(dot) : ''
+  for (let index = 2; ; index++) {
+    const candidate = `${base}-${index}${extension}`
+    if (!used.has(candidate)) return candidate
+  }
+}
+
+/**
+ * 服务端跨资源流式归档：
+ *   POST /api/export-archive { format?: 'xlsx'|'csv', resources: [{ kind, id, ownerToken }, ...] }
+ * 每个资源必须提供自己的创建者凭证，逐个校验后占用全部导出互斥锁，再按请求顺序
+ * 用 streamZip 边生成边发送 ZIP（外层条目保持 STORED，不再二次压缩）。
+ * 任一资源不存在/凭证无效/导出互斥时整体失败，不返回部分归档；令牌不写入日志。
+ */
+export async function handleExportArchiveApi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+  services: OwnerTransferServices,
+  context: FeatureApiContext = getDefaultFeatureApiContext(),
+): Promise<boolean> {
+  if (pathname !== '/api/export-archive') return false
+  if (req.method !== 'POST') {
+    json(res, 404, { error: 'not found' })
+    return true
+  }
+  const { guards } = context
+  const enroll = services.enroll
+  const forms = services.forms
+  if (!enroll && !forms) {
+    json(res, 404, { error: '导出功能暂未开放' })
+    return true
+  }
+  if (!allowFeatureRequest(req, res, guards, 'export', 'archive')) return true
+  const body = await readJsonObject(req, pathname)
+  if (!body) {
+    json(res, 400, { error: '提交内容有误，请重试' })
+    return true
+  }
+  const rawFormat = body['format'] ?? 'xlsx'
+  if (!isExportArchiveFormat(rawFormat)) {
+    json(res, 400, { error: '导出格式仅支持 xlsx 或 csv' })
+    return true
+  }
+  const format: ExportArchiveFormat = rawFormat
+  const rawResources = body['resources']
+  if (!Array.isArray(rawResources) || rawResources.length === 0) {
+    json(res, 400, { error: '请选择至少一个要归档的资源' })
+    return true
+  }
+  if (rawResources.length > EXPORT_ARCHIVE_MAX_RESOURCES) {
+    json(res, 400, { error: `一次最多归档 ${EXPORT_ARCHIVE_MAX_RESOURCES} 个资源` })
+    return true
+  }
+
+  const resources: Array<{
+    kind: 'enroll' | 'collect'
+    id: string
+    ownerToken: string
+  }> = []
+  const seen = new Set<string>()
+  let validationError: string | null = null
+  for (const raw of rawResources) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      validationError = '归档资源格式不正确'
+      break
+    }
+    const item = raw as Record<string, unknown>
+    if (!isExportArchiveKind(item['kind'])) {
+      validationError = '归档资源类型仅支持 enroll 或 collect'
+      break
+    }
+    const id = normalizeShortCode(typeof item['id'] === 'string' ? item['id'] : '')
+    if (!id) {
+      validationError = '归档资源短码格式不正确'
+      break
+    }
+    const token = item['ownerToken']
+    if (typeof token !== 'string' || token.length === 0 || token.length > EXPORT_ARCHIVE_MAX_TOKEN_LENGTH) {
+      validationError = '归档资源凭证格式不正确'
+      break
+    }
+    const key = `${item['kind']}|${id}`
+    if (seen.has(key)) {
+      validationError = '归档列表中存在重复资源'
+      break
+    }
+    seen.add(key)
+    resources.push({ kind: item['kind'], id, ownerToken: token })
+  }
+  if (validationError) {
+    json(res, 400, { error: validationError })
+    return true
+  }
+
+  const ip = requestIp(req)
+  for (const resource of resources) {
+    if (resource.kind === 'enroll') {
+      if (!enroll) { json(res, 404, { error: '选课功能暂未开放' }); return true }
+      if (!enroll.hasSystem(resource.id)) { json(res, 404, { error: '选课系统不存在' }); return true }
+    } else {
+      if (!forms) { json(res, 404, { error: '收集表功能暂未开放' }); return true }
+      if (!forms.get(resource.id)) { json(res, 404, { error: '收集表不存在' }); return true }
+    }
+  }
+
+  for (const resource of resources) {
+    const guardKind = resource.kind === 'enroll' ? 'enroll' : 'collect'
+    const cooldownKey = `${guardKind}-owner|${ip}|${resource.id}`
+    const blockedMs = guards.cooldown.blockedFor(cooldownKey)
+    if (blockedMs > 0) {
+      log.warn('owner-auth-throttled', {
+        kind: guardKind, id: resource.id, ip, retryAfterMs: blockedMs,
+      })
+      rateLimited(res, '管理权限尝试过于频繁，请稍后再试', blockedMs)
+      return true
+    }
+    const valid = resource.kind === 'enroll'
+      ? await enroll!.verifyOwner(resource.id, resource.ownerToken)
+      : await forms!.verifyOwner(resource.id, resource.ownerToken)
+    if (!valid) {
+      const justBlocked = guards.cooldown.recordFailure(cooldownKey)
+      audit.warn('owner-auth-failed', {
+        kind: guardKind, id: resource.id, ip,
+        ...(justBlocked ? { blockMs: guards.cooldown.blockDurationMs } : {}),
+      })
+      json(res, 403, { error: '管理权限无效' })
+      return true
+    }
+    guards.cooldown.recordSuccess(cooldownKey)
+  }
+
+  const releases: Array<() => void> = []
+  const releaseAll = (): void => {
+    for (const release of releases.splice(0)) release()
+  }
+  const entryNames = new Set<string>()
+  const entries: Array<{
+    name: string
+    chunks: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>
+  }> = []
+  try {
+    for (const resource of resources) {
+      const release = guards.exportGate.tryAcquire(`${resource.kind}|${resource.id}`)
+      if (!release) {
+        log.warn('export-busy', { kind: resource.kind, id: resource.id, job: 'archive' })
+        json(res, 409, { error: '所选资源中有导出任务正在进行，请稍后重试' })
+        return true
+      }
+      releases.push(release)
+    }
+    for (const resource of resources) {
+      if (resource.kind === 'enroll') {
+        const state = enroll!.adminSnapshot(resource.id)
+        if (!state) { json(res, 404, { error: '选课系统不存在' }); return true }
+        const payload = format === 'csv' ? streamEnrollCsv(state) : streamEnrollWorkbook(state)
+        const name = uniqueArchiveEntryName(payload.filename, entryNames)
+        entryNames.add(name)
+        entries.push({ name, chunks: payload.chunks })
+      } else {
+        const data = forms!.exportData(resource.id)
+        if (!data) { json(res, 404, { error: '收集表不存在' }); return true }
+        const payload = format === 'csv'
+          ? streamCollectCsv(data.form, data.rows)
+          : streamCollectWorkbook(data.form, data.rows, { summary: data.summary })
+        const name = uniqueArchiveEntryName(payload.filename, entryNames)
+        entryNames.add(name)
+        entries.push({ name, chunks: payload.chunks })
+      }
+    }
+    const filenames = exportArchiveFilename(format)
+    try {
+      const bytes = await sendStreamingExport(res, {
+        filename: filenames.filename,
+        asciiFilename: filenames.asciiFilename,
+        chunks: streamZip(entries),
+      }, 'application/zip')
+      audit.info('export-archive-generated', {
+        resources: resources.map((resource) => `${resource.kind}:${resource.id}`),
+        format,
+        bytes,
+        ip,
+      })
+    } catch (error) {
+      if (!res.headersSent) throw error
+      log.warn('export-archive-stream-failed', { format, ip, error })
+      res.destroy()
+    }
+  } finally {
+    releaseAll()
+  }
+  return true
 }
 
 /**

@@ -903,3 +903,215 @@ test('xlsx：未启用表格/数据验证时保持旧版条目集合与工作表
   ])
   assert.deepEqual(same, bytes)
 })
+
+interface Zip64ParseResult {
+  entries: Map<string, ZipEntry>
+  eocdCount: number
+  eocdCdSize: number
+  eocdCdOffset: number
+  zip64: boolean
+  zip64Count: number
+  zip64CdOffset: number
+  versions: number[]
+}
+
+function readZip64(raw: Uint8Array): Zip64ParseResult {
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const readU64 = (offset: number): number =>
+    view.getUint32(offset, true) + view.getUint32(offset + 4, true) * 0x1_0000_0000
+  let eocd = -1
+  for (let i = raw.length - 22; i >= 0; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break }
+  }
+  assert.notEqual(eocd, -1, '缺少 EOCD')
+  const eocdCount = view.getUint16(eocd + 10, true)
+  const eocdCdSize = view.getUint32(eocd + 12, true)
+  const eocdCdOffset = view.getUint32(eocd + 16, true)
+  let zip64 = false
+  let count = eocdCount
+  let cdSize = eocdCdSize
+  let cdOffset = eocdCdOffset
+  let zip64Count = 0
+  let zip64CdOffset = 0
+  if (eocdCount === 0xffff || eocdCdOffset === 0xffffffff || eocdCdSize === 0xffffffff) {
+    zip64 = true
+    const locator = eocd - 20
+    assert.ok(locator >= 0)
+    assert.equal(view.getUint32(locator, true), 0x07064b50, '缺少 ZIP64 EOCD locator')
+    assert.equal(view.getUint32(locator + 4, true), 0)
+    assert.equal(view.getUint32(locator + 16, true), 1)
+    const zip64Offset = readU64(locator + 8)
+    assert.equal(view.getUint32(zip64Offset, true), 0x06064b50, '缺少 ZIP64 EOCD')
+    assert.equal(readU64(zip64Offset + 4), 44)
+    assert.equal(view.getUint16(zip64Offset + 12, true), 45)
+    assert.equal(view.getUint16(zip64Offset + 14, true), 45)
+    const entriesOnDisk = readU64(zip64Offset + 24)
+    zip64Count = readU64(zip64Offset + 32)
+    assert.equal(entriesOnDisk, zip64Count)
+    cdSize = readU64(zip64Offset + 40)
+    cdOffset = readU64(zip64Offset + 48)
+    zip64CdOffset = cdOffset
+    count = zip64Count
+  }
+  let cursor = cdOffset
+  let centralTotal = 0
+  const entries = new Map<string, ZipEntry>()
+  const versions: number[] = []
+  for (let i = 0; i < count; i++) {
+    assert.equal(view.getUint32(cursor, true), 0x02014b50)
+    const versionMadeBy = view.getUint16(cursor + 4, true)
+    const versionNeeded = view.getUint16(cursor + 6, true)
+    versions.push(versionNeeded)
+    const flags = view.getUint16(cursor + 8, true)
+    const method = view.getUint16(cursor + 10, true)
+    const dosTime = view.getUint16(cursor + 12, true)
+    const dosDate = view.getUint16(cursor + 14, true)
+    const crc = view.getUint32(cursor + 16, true)
+    let compressedSize = view.getUint32(cursor + 20, true)
+    let uncompressedSize = view.getUint32(cursor + 24, true)
+    const nameLen = view.getUint16(cursor + 28, true)
+    const extraLen = view.getUint16(cursor + 30, true)
+    const commentLen = view.getUint16(cursor + 32, true)
+    let localOffset = view.getUint32(cursor + 42, true)
+    const name = decode(raw.subarray(cursor + 46, cursor + 46 + nameLen))
+    let extraCursor = cursor + 46 + nameLen
+    const extraEnd = extraCursor + extraLen
+    let centralZip64 = false
+    while (extraCursor + 4 <= extraEnd) {
+      const id = view.getUint16(extraCursor, true)
+      const size = view.getUint16(extraCursor + 2, true)
+      extraCursor += 4
+      if (id === 0x0001) {
+        centralZip64 = true
+        let field = extraCursor
+        if (uncompressedSize === 0xffffffff) { uncompressedSize = readU64(field); field += 8 }
+        if (compressedSize === 0xffffffff) { compressedSize = readU64(field); field += 8 }
+        if (localOffset === 0xffffffff) { localOffset = readU64(field); field += 8 }
+      }
+      extraCursor += size
+    }
+    assert.equal(decode(raw.subarray(localOffset + 30, localOffset + 30 + view.getUint16(localOffset + 26, true))), name)
+    const localVersionNeeded = view.getUint16(localOffset + 4, true)
+    const localFlags = view.getUint16(localOffset + 6, true)
+    assert.equal(localFlags, flags)
+    let localCompressed = view.getUint32(localOffset + 18, true)
+    let localUncompressed = view.getUint32(localOffset + 22, true)
+    const localNameLen = view.getUint16(localOffset + 26, true)
+    const localExtraLen = view.getUint16(localOffset + 28, true)
+    let localExtraCursor = localOffset + 30 + localNameLen
+    const localExtraEnd = localExtraCursor + localExtraLen
+    let localZip64 = false
+    while (localExtraCursor + 4 <= localExtraEnd) {
+      const id = view.getUint16(localExtraCursor, true)
+      const size = view.getUint16(localExtraCursor + 2, true)
+      localExtraCursor += 4
+      if (id === 0x0001) {
+        localZip64 = true
+        if (localCompressed === 0xffffffff && localUncompressed === 0xffffffff) {
+          localUncompressed = readU64(localExtraCursor)
+          localCompressed = readU64(localExtraCursor + 8)
+        }
+      }
+      localExtraCursor += size
+    }
+    const hasDescriptor = (flags & 0x0008) !== 0
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen
+    const compressed = raw.subarray(dataStart, dataStart + compressedSize)
+    if (hasDescriptor) {
+      assert.equal(view.getUint32(localOffset + 14, true), 0)
+      if (!localZip64) {
+        assert.equal(localCompressed, 0)
+        assert.equal(localUncompressed, 0)
+      }
+      const desc = dataStart + compressedSize
+      assert.equal(view.getUint32(desc, true), 0x08074b50)
+      assert.equal(view.getUint32(desc + 4, true), crc)
+      if (localZip64) {
+        assert.equal(readU64(desc + 8), compressedSize)
+        assert.equal(readU64(desc + 16), uncompressedSize)
+      } else {
+        assert.equal(view.getUint32(desc + 8, true), compressedSize)
+        assert.equal(view.getUint32(desc + 12, true), uncompressedSize)
+      }
+    } else {
+      assert.equal(view.getUint32(localOffset + 14, true), crc)
+      if (localZip64) {
+        assert.equal(localCompressed, compressedSize)
+        assert.equal(localUncompressed, uncompressedSize)
+      } else {
+        assert.equal(localCompressed, compressedSize)
+        assert.equal(localUncompressed, uncompressedSize)
+      }
+    }
+    if (centralZip64) assert.equal(versionMadeBy, 45)
+    if (centralZip64) assert.equal(versionNeeded, 45)
+    if (localZip64) assert.equal(localVersionNeeded, 45)
+    const data = method === 0 ? compressed : new Uint8Array(inflateRawSync(compressed))
+    assert.equal(data.length, uncompressedSize)
+    assert.equal(crc32(data), crc)
+    entries.set(name, {
+      name, data, crc, method, flags, versionNeeded, compressedSize, uncompressedSize,
+      localOffset, dosTime, dosDate,
+    })
+    centralTotal += 46 + nameLen + extraLen + commentLen
+    cursor += 46 + nameLen + extraLen + commentLen
+  }
+  assert.equal(centralTotal, cdSize, '中央目录大小应与记录一致')
+  return {
+    entries, eocdCount, eocdCdSize, eocdCdOffset, zip64,
+    zip64Count, zip64CdOffset, versions,
+  }
+}
+
+test('ZIP64：强制 zip64 写出 EOCD64/locator、扩展字段与 64 位描述符，内容可正确读取', async () => {
+  const encoder = new TextEncoder()
+  const entries = [
+    { name: 'a.txt', data: encoder.encode('hello zip64 '.repeat(50)) },
+    { name: '中文目录/表.bin', data: encoder.encode('中文内容') },
+  ]
+  const sync = buildStoredZip(entries, { zip64: true, compress: deflateRawSync })
+  const parsedSync = readZip64(sync)
+  assert.equal(parsedSync.zip64, true)
+  assert.equal(parsedSync.eocdCount, 0xffff)
+  assert.equal(parsedSync.eocdCdSize, 0xffffffff)
+  assert.equal(parsedSync.eocdCdOffset, 0xffffffff)
+  assert.equal(parsedSync.zip64Count, 2)
+  assert.deepEqual(parsedSync.versions, [45, 45])
+  for (const entry of entries) {
+    const got = parsedSync.entries.get(entry.name)!
+    assert.deepEqual(got.data, entry.data)
+    assert.equal(got.method, 8)
+  }
+
+  const streamEntries = entries.map((entry) => ({ name: entry.name, chunks: [entry.data] }))
+  const chunks: Uint8Array[] = []
+  for await (const chunk of streamZip(streamEntries, { zip64: true })) chunks.push(chunk)
+  const streamed = concatChunks(chunks)
+  const parsedStream = readZip64(streamed)
+  assert.equal(parsedStream.zip64, true)
+  assert.equal(parsedStream.zip64Count, 2)
+  assert.deepEqual(parsedStream.versions, [45, 45])
+  assert.equal(parsedStream.entries.get('a.txt')!.flags, 0x0008)
+  for (const entry of entries) {
+    assert.deepEqual(parsedStream.entries.get(entry.name)!.data, entry.data)
+  }
+})
+
+test('ZIP64：条目数 ≥65535 自动切换到 ZIP64 EOCD 且所有条目可读', () => {
+  const count = 65535
+  const entries = Array.from({ length: count }, (_, index) => ({
+    name: `f${index}`,
+    data: index === 0 || index === count - 1 ? new Uint8Array([index & 0xff]) : new Uint8Array(0),
+  }))
+  const zip = buildStoredZip(entries)
+  const parsed = readZip64(zip)
+  assert.equal(parsed.zip64, true)
+  assert.equal(parsed.zip64Count, count)
+  assert.equal(parsed.eocdCount, 0xffff)
+  assert.equal(parsed.entries.size, count)
+  // 单个小条目自身不需要 ZIP64 扩展字段，只有 EOCD 因条目数达到 65535 切换为 ZIP64
+  assert.equal(parsed.versions[0], 20)
+  assert.equal(parsed.versions[count - 1], 20)
+  assert.deepEqual(parsed.entries.get('f0')!.data, new Uint8Array([0]))
+  assert.equal(parsed.entries.get('f32768')!.data.length, 0)
+})

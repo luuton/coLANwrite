@@ -1,17 +1,21 @@
+import { randomUUID } from 'node:crypto'
 import { normalizeShortCode, randomShortCode } from '@colanwrite/shared/protocol'
-import { isValidOwnerToken } from '@colanwrite/shared/roomOwner'
+import { generateOwnerToken, isValidOwnerToken } from '@colanwrite/shared/roomOwner'
 import { hashPassword, timingSafeEqual } from '@colanwrite/shared/roomAuth'
 import {
   DEFAULT_STUDENT_ID_PATTERN, ENROLL_NONCE_TTL_MS,
-  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_COURSE_WAITLIST, MAX_ENROLL_ALLOWLIST,
+  MAX_COURSES, MAX_COURSE_CAPACITY, MAX_COURSE_WAITLIST, MAX_ENROLL_ADMINS, MAX_ENROLL_ADMIN_LABEL_LENGTH,
+  MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_NONCES, MAX_ENROLL_SYSTEMS, MAX_ENROLL_TITLE_LENGTH, MAX_STUDENT_ID_HINT_LENGTH,
-  isValidCapacity, isValidCourseId, isValidEnrollCloseAt, isValidEnrollStartAt, isValidNonce,
-  normalizeEnrollDisplayName, normalizeEnrollTitle, normalizeStudentIdCandidate,
-  normalizeStudentIdHint, studentIdRuleErrorText, testStudentIdPattern, validateStudentIdPattern,
-  type EnrollAdminState, type EnrollCourseState,
-  type EnrollCourseUpdateInput, type EnrollFailureReason, type EnrollIdentifyFailureReason,
-  type EnrollIdentifyResponse, type EnrollIdentityInfo, type EnrollPhase, type EnrollPublicIdentityInfo,
-  type EnrollPublicState, type EnrollRequest, type EnrollResponse, type EnrollSystem,
+  isEnrollAdminRole, isValidCapacity, isValidCourseId, isValidEnrollCloseAt, isValidEnrollStartAt,
+  isValidNonce, normalizeEnrollAdminLabel, normalizeEnrollDisplayName, normalizeEnrollTitle,
+  normalizeStudentIdCandidate, normalizeStudentIdHint, studentIdRuleErrorText, testStudentIdPattern,
+  validateStudentIdPattern,
+  type EnrollAdminMember, type EnrollAdminPermission, type EnrollAdminState,
+  type EnrollCourseState, type EnrollCourseUpdateInput, type EnrollFailureReason,
+  type EnrollIdentifyFailureReason, type EnrollIdentifyResponse, type EnrollIdentityInfo,
+  type EnrollPhase, type EnrollPublicIdentityInfo, type EnrollPublicState, type EnrollRequest,
+  type EnrollResponse, type EnrollSystem,
 } from '@colanwrite/shared/enroll'
 import { logger } from './logger.ts'
 import {
@@ -23,6 +27,7 @@ import {
   parseSeedCourses,
   systemInstanceId,
   type CourseRecord,
+  type EnrollAdminRecord,
   type EnrollStoreOptions,
   type NonceEntry,
   type NonceKind,
@@ -149,7 +154,13 @@ function publicSystem(system: SystemRecord): EnrollSystem {
     studentIdPattern: system.studentIdPattern,
     studentIdHint: system.studentIdHint,
     allowlistEnabled: system.allowedStudentIds.length > 0,
+    confirmDrop: system.confirmDrop,
+    confirmCancelWaitlist: system.confirmCancelWaitlist,
   }
+}
+
+function publicAdminMember(admin: EnrollAdminRecord): EnrollAdminMember {
+  return { id: admin.id, label: admin.label, role: admin.role, createdAt: admin.createdAt }
 }
 function adminCourse(course: CourseRecord): EnrollCourseState {
   return {
@@ -408,11 +419,24 @@ export class EnrollService {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  async verifyOwner(id: string, token: unknown): Promise<boolean> {
+  /**
+   * 解析创建者或管理员的 Bearer 凭证：返回权限级别（owner/view/manage/delete），
+   * 无效或格式不正确返回 null。凭证只会与保存的 SHA-256 摘要做恒定时间比较。
+   */
+  async verifyAccess(id: string, token: unknown): Promise<EnrollAdminPermission | null> {
     const record = this.systemRecord(id)
-    if (!record || !record.ownerHash || typeof token !== 'string' || !isValidOwnerToken(token)) return false
+    if (!record || typeof token !== 'string' || !isValidOwnerToken(token)) return null
     const digest = await hashPassword(token)
-    return timingSafeEqual(digest, record.ownerHash)
+    if (record.ownerHash && timingSafeEqual(digest, record.ownerHash)) return 'owner'
+    for (const admin of record.admins ?? []) {
+      if (timingSafeEqual(digest, admin.tokenHash)) return admin.role
+    }
+    return null
+  }
+
+  /** 仅校验是否为创建者凭证（用于转移码、管理员管理等 owner 专属操作） */
+  async verifyOwner(id: string, token: unknown): Promise<boolean> {
+    return (await this.verifyAccess(id, token)) === 'owner'
   }
 
   /**
@@ -475,6 +499,9 @@ export class EnrollService {
         studentIdPattern: DEFAULT_STUDENT_ID_PATTERN,
         studentIdHint: '',
         allowedStudentIds: [],
+        confirmDrop: true,
+        confirmCancelWaitlist: true,
+        admins: [],
         courses,
         instanceId: newSystemInstanceId(),
       }
@@ -957,8 +984,11 @@ export class EnrollService {
     }
   }
 
-  /** 完整管理快照：含公示名单，只允许在创建者鉴权通过后使用 */
-  adminSnapshot(systemIdRaw: string): EnrollAdminState | null {
+  /** 完整管理快照：含公示名单，只允许在创建者/管理员鉴权通过后使用 */
+  adminSnapshot(
+    systemIdRaw: string,
+    role: EnrollAdminPermission = 'owner',
+  ): EnrollAdminState | null {
     const record = this.systemRecord(systemIdRaw)
     if (!record) return null
     return {
@@ -967,7 +997,91 @@ export class EnrollService {
       updatedAt: record.updatedAt,
       courses: record.courses.map(adminCourse),
       allowedStudentIds: [...record.allowedStudentIds],
+      role,
+      admins: role === 'owner' ? (record.admins ?? []).map(publicAdminMember) : [],
     }
+  }
+
+  /**
+   * 创建者添加管理员并签发一次性凭证：服务端只保存摘要，凭证仅在返回值中出现一次。
+   * 管理员管理不改变公开状态版本、不触发广播。
+   */
+  async createAdmin(
+    systemIdRaw: string,
+    input: unknown,
+  ): Promise<{ admin: EnrollAdminMember; token: string }> {
+    if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
+    const label = normalizeEnrollAdminLabel(input.label)
+    if (label === null) {
+      throw new EnrollValidationError(`管理员名称需为 1-${MAX_ENROLL_ADMIN_LABEL_LENGTH} 个字符且不含控制字符`)
+    }
+    if (!isEnrollAdminRole(input.role)) {
+      throw new EnrollValidationError('管理员角色仅支持 view、manage 或 delete')
+    }
+    const role = input.role
+    const token = generateOwnerToken()
+    const tokenHash = await hashPassword(token)
+    const admin = await this.mutateSystem(systemIdRaw, (system) => {
+      const admins = system.admins ?? (system.admins = [])
+      if (admins.length >= MAX_ENROLL_ADMINS) {
+        throw new EnrollConflictError(`管理员数量已达上限（最多 ${MAX_ENROLL_ADMINS} 个）`)
+      }
+      const now = this.now()
+      const record: EnrollAdminRecord = {
+        id: randomUUID(),
+        label,
+        role,
+        tokenHash,
+        createdAt: now,
+      }
+      admins.push(record)
+      system.updatedAt = now
+      return { value: publicAdminMember(record), persist: true, broadcast: false }
+    })
+    return { admin, token }
+  }
+
+  /** 创建者撤销指定管理员；下一个请求起该凭证立即失效 */
+  async revokeAdmin(systemIdRaw: string, adminId: unknown): Promise<void> {
+    if (typeof adminId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(adminId)) {
+      throw new EnrollValidationError('管理员编号格式不正确')
+    }
+    await this.mutateSystem<void>(systemIdRaw, (system) => {
+      const admins = system.admins ?? (system.admins = [])
+      const index = admins.findIndex((admin) => admin.id === adminId)
+      if (index < 0) throw new EnrollNotFoundError('管理员不存在')
+      admins.splice(index, 1)
+      system.updatedAt = this.now()
+      return { value: undefined, persist: true, broadcast: false }
+    })
+  }
+
+  /** 配置学生端退课/退出候补的二次确认策略；公开状态同步更新并广播 */
+  async setConfirmPolicy(systemIdRaw: string, input: unknown): Promise<EnrollSystem> {
+    if (!isRecord(input)) throw new EnrollValidationError('请求格式不正确')
+    const hasDrop = Object.prototype.hasOwnProperty.call(input, 'confirmDrop')
+    const hasCancel = Object.prototype.hasOwnProperty.call(input, 'confirmCancelWaitlist')
+    if (!hasDrop && !hasCancel) {
+      throw new EnrollValidationError('没有可更新的确认策略')
+    }
+    if (hasDrop && typeof input.confirmDrop !== 'boolean') {
+      throw new EnrollValidationError('退课二次确认策略必须是布尔值')
+    }
+    if (hasCancel && typeof input.confirmCancelWaitlist !== 'boolean') {
+      throw new EnrollValidationError('退出候补二次确认策略必须是布尔值')
+    }
+    return this.mutateSystem(systemIdRaw, (system) => {
+      const nextDrop = hasDrop ? input.confirmDrop as boolean : system.confirmDrop
+      const nextCancel = hasCancel ? input.confirmCancelWaitlist as boolean : system.confirmCancelWaitlist
+      if (nextDrop === system.confirmDrop && nextCancel === system.confirmCancelWaitlist) {
+        return { value: publicSystem(system), persist: false, broadcast: false }
+      }
+      system.confirmDrop = nextDrop
+      system.confirmCancelWaitlist = nextCancel
+      system.stateVersion += 1
+      system.updatedAt = this.now()
+      return { value: publicSystem(system), persist: true, broadcast: true }
+    })
   }
 
   async addCourse(systemIdRaw: string, input: unknown): Promise<EnrollCourseState> {

@@ -683,7 +683,7 @@ Excel 单表上限是 104 万行 × 16384 列。**这个量级在 CRDT 上做不
 
 ### 5.8 实现记录（2026-12-18）
 
-**已按独立房间类型落地**：`kind='sheet'`（与文档房间 `kind='doc'` 并列，持久化于 `rooms.json` v2，v1 缺省按文档兼容），共用短码、口令、观察者、邀请（链接带 `type=sheet`）、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘。它仍与 TipTap 的 `extension-table` 严格区分（见 5.5）：文档里的表格是 ProseMirror 排版节点，电子表格是独立网格工作区与独立 Y.Doc，二者互不嵌入。详细决策见 [docs/decisions.md](../../docs/decisions.md) ADR-018。
+**已按独立房间类型落地**：`kind='sheet'`（与文档房间 `kind='doc'` 并列，持久化于 `rooms.json` v3，v1 缺省按文档兼容，v1/v2 的 `unlisted` 缺省按公开在列表兼容），共用短码、口令、观察者、邀请（链接带 `type=sheet`）、P2P/服务器模式、离线缓存与 `<短码>.ydoc` 落盘。它仍与 TipTap 的 `extension-table` 严格区分（见 5.5）：文档里的表格是 ProseMirror 排版节点，电子表格是独立网格工作区与独立 Y.Doc，二者互不嵌入。详细决策见 [docs/decisions.md](../../docs/decisions.md) ADR-018。
 
 **与上述早期评估的差异（如实记录）**：
 

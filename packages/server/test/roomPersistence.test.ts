@@ -24,8 +24,9 @@ test('重启恢复标题、口令和创建者归属，在线人数归零且不�
   first.setUsers(room.name, 3)
 
   const saved = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(saved.version, 2)
+  assert.equal(saved.version, 3)
   assert.equal(saved.rooms[0].kind, 'doc')
+  assert.equal(saved.rooms[0].unlisted, false)
   assert.equal('users' in saved.rooms[0], false)
 
   const second = new RoomRegistry()
@@ -133,12 +134,15 @@ test('损坏、未知版本和字段缺失均拒绝启动，绝不覆盖原注�
   }
   const invalid = [
     '{broken-json',
-    JSON.stringify({ version: 3, rooms: [] }),
+    JSON.stringify({ version: 4, rooms: [] }),
     JSON.stringify({ version: 1, rooms: [{ code: 'ABC234' }] }),
     JSON.stringify({ version: 2, rooms: [validLegacyRoom] }),
+    JSON.stringify({ version: 3, rooms: [validLegacyRoom] }),
     JSON.stringify({ version: 1, rooms: [{ ...validLegacyRoom, kind: 'slides' }] }),
     JSON.stringify({ version: 2, rooms: [{ ...validLegacyRoom, kind: 'slides' }] }),
     JSON.stringify({ version: 2, rooms: [{ ...validLegacyRoom, kind: null }] }),
+    JSON.stringify({ version: 3, rooms: [{ ...validLegacyRoom, kind: 'doc' }] }),
+    JSON.stringify({ version: 3, rooms: [{ ...validLegacyRoom, kind: 'doc', unlisted: 'yes' }] }),
   ]
   for (const content of invalid) {
     writeFileSync(file, content)
@@ -149,7 +153,7 @@ test('损坏、未知版本和字段缺失均拒绝启动，绝不覆盖原注�
   }
 })
 
-test('版本 1 缺少 kind 的记录加载为 doc，并按版本 2 写回', (t) => {
+test('版本 1 缺少 kind 的记录加载为 doc，并按版本 3 写回', (t) => {
   const { file } = workspace(t)
   const legacyRoom = {
     code: 'ABC234', name: 'ABC234', title: '旧版房间',
@@ -160,11 +164,31 @@ test('版本 1 缺少 kind 的记录加载为 doc，并按版本 2 写回', (t) 
   const registry = new RoomRegistry()
   assert.equal(registry.enablePersistence(file).restored, 1)
   assert.equal(registry.get('ABC234')!.kind, 'doc')
+  assert.equal(registry.get('ABC234')!.unlisted, false)
   assert.equal(registry.list()[0]!.kind, 'doc')
 
   const saved = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(saved.version, 2)
+  assert.equal(saved.version, 3)
   assert.equal(saved.rooms[0].kind, 'doc')
+  assert.equal(saved.rooms[0].unlisted, false)
+})
+
+test('版本 2 缺少 unlisted 的记录按公开在列表加载，并按版本 3 写回', (t) => {
+  const { file } = workspace(t)
+  const v2Room = {
+    code: 'ABC234', name: 'ABC234', title: 'v2 房间', kind: 'doc',
+    createdAt: 1000, updatedAt: 2000, idleSince: null,
+    passwordHash: null, ownerHash: null, closed: false, closedAt: null,
+  }
+  writeFileSync(file, JSON.stringify({ version: 2, rooms: [v2Room] }))
+  const registry = new RoomRegistry()
+  assert.equal(registry.enablePersistence(file).restored, 1)
+  assert.equal(registry.get('ABC234')!.unlisted, false)
+  assert.equal(registry.list().length, 1)
+
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.version, 3)
+  assert.equal(saved.rooms[0].unlisted, false)
 })
 
 test('房间类型写入后可往返恢复，已有房间不因 ensure 改变类型', (t) => {
@@ -177,14 +201,38 @@ test('房间类型写入后可往返恢复，已有房间不因 ensure 改变类
   assert.equal(first.ensure('SHT234', undefined, null, null, 'doc')!.kind, 'sheet')
 
   const saved = JSON.parse(readFileSync(file, 'utf8'))
-  assert.equal(saved.version, 2)
+  assert.equal(saved.version, 3)
   assert.equal(saved.rooms[0].kind, 'sheet')
+  assert.equal(saved.rooms[0].unlisted, false)
 
   const second = new RoomRegistry()
   second.enablePersistence(file)
   assert.equal(second.get('SHT234')!.kind, 'sheet')
   assert.equal(second.list()[0]!.kind, 'sheet')
   assert.equal(second.adminList()[0]!.kind, 'sheet')
+})
+
+test('不公开设置往返恢复，重启后仍不出现在公开列表且管理列表可见', (t) => {
+  const { file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  const hidden = first.ensure('HND234', '不公开房间', null, OWNER_HASH, 'sheet', true)!
+  assert.equal(hidden.unlisted, true)
+  // 对已有房间 ensure 不得改变不公开设置
+  assert.equal(first.ensure('HND234')!.unlisted, true)
+  assert.equal(first.list().length, 0)
+  assert.equal(first.adminList()[0]!.unlisted, true)
+
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(saved.version, 3)
+  assert.equal(saved.rooms[0].unlisted, true)
+
+  const second = new RoomRegistry()
+  second.enablePersistence(file)
+  assert.equal(second.get('HND234')!.unlisted, true)
+  assert.equal(second.get('HND234')!.kind, 'sheet')
+  assert.equal(second.list().length, 0)
+  assert.equal(second.adminList()[0]!.unlisted, true)
 })
 
 test('原子替换失败时回滚内存，清理临时文件且不报告修改成功', (t) => {

@@ -94,6 +94,7 @@
   }
   .sheet-formula-bar input { min-height: 44px; }
   .backend-open-btn { min-height: 44px; }
+  .image-upload-btn { min-height: 44px; }
   .collect-more-actions > summary,
   .status-report summary { min-height: 44px; }
   .management-permission-help summary { display: flex; align-items: center; min-height: 44px; }

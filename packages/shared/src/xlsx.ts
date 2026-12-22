@@ -846,18 +846,26 @@ export type ZipCompressor = (data: Uint8Array) => Uint8Array | null
 
 export interface ZipBuildOptions {
   compress?: ZipCompressor
+  /** 强制写出 ZIP64 结构（即使当前条目很小；用于测试或需要统一 ZIP64 的调用方） */
+  zip64?: boolean
 }
 
 const DOS_TIME = 0
 // 固定 DOS 1980-01-01 00:00:00，输出可复现
 const DOS_DATE = (0 << 9) | (1 << 5) | 1
 const ZIP_VERSION_NEEDED = 20
+const ZIP_VERSION_ZIP64 = 45
 const ZIP_FLAG_DATA_DESCRIPTOR = 0x0008
 const ZIP_FLAG_UTF8 = 0x0800
 const ZIP_SIG_LOCAL = 0x04034b50
 const ZIP_SIG_CENTRAL = 0x02014b50
 const ZIP_SIG_EOCD = 0x06054b50
+const ZIP_SIG_EOCD64 = 0x06064b50
+const ZIP_SIG_EOCD64_LOCATOR = 0x07064b50
 const ZIP_SIG_DATA_DESCRIPTOR = 0x08074b50
+const ZIP64_EXTRA_ID = 0x0001
+const ZIP_UINT16_MAX = 0xffff
+const ZIP_UINT32_MAX = 0xffffffff
 
 function needsUtf8NameFlag(name: string): boolean {
   for (let i = 0; i < name.length; i++) {
@@ -866,24 +874,124 @@ function needsUtf8NameFlag(name: string): boolean {
   return false
 }
 
+function writeZipUint64(view: DataView, offset: number, value: number, label: string): void {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(`ZIP ${label}超出范围`)
+  const big = BigInt(value)
+  view.setUint32(offset, Number(big & 0xffffffffn), true)
+  view.setUint32(offset + 4, Number(big >> 32n), true)
+}
+
+function buildCentralExtraField(params: {
+  uncompressedSize: number
+  compressedSize: number
+  localOffset: number
+  sizesZip64: boolean
+  offsetZip64: boolean
+}): Uint8Array {
+  const dataLength = (params.sizesZip64 ? 16 : 0) + (params.offsetZip64 ? 8 : 0)
+  if (dataLength === 0) return new Uint8Array(0)
+  const extra = new Uint8Array(4 + dataLength)
+  const view = new DataView(extra.buffer)
+  view.setUint16(0, ZIP64_EXTRA_ID, true)
+  view.setUint16(2, dataLength, true)
+  let cursor = 4
+  if (params.sizesZip64) {
+    writeZipUint64(view, cursor, params.uncompressedSize, '未压缩大小')
+    writeZipUint64(view, cursor + 8, params.compressedSize, '压缩大小')
+    cursor += 16
+  }
+  if (params.offsetZip64) {
+    writeZipUint64(view, cursor, params.localOffset, '本地头偏移')
+  }
+  return extra
+}
+
+function buildLocalZip64Extra(uncompressedSize: number, compressedSize: number): Uint8Array {
+  const extra = new Uint8Array(20)
+  const view = new DataView(extra.buffer)
+  view.setUint16(0, ZIP64_EXTRA_ID, true)
+  view.setUint16(2, 16, true)
+  writeZipUint64(view, 4, uncompressedSize, '未压缩大小')
+  writeZipUint64(view, 12, compressedSize, '压缩大小')
+  return extra
+}
+
+interface ZipEndRecords {
+  eocd: Uint8Array
+  zip64: Uint8Array | null
+  locator: Uint8Array | null
+}
+
+function buildZipEndRecords(params: {
+  entryCount: number
+  centralSize: number
+  centralOffset: number
+  forceZip64?: boolean
+}): ZipEndRecords {
+  const useZip64 = params.forceZip64 === true ||
+    params.entryCount >= ZIP_UINT16_MAX ||
+    params.centralSize > ZIP_UINT32_MAX ||
+    params.centralOffset > ZIP_UINT32_MAX
+  const eocd = new Uint8Array(22)
+  const ev = new DataView(eocd.buffer)
+  ev.setUint32(0, ZIP_SIG_EOCD, true)
+  ev.setUint16(4, 0, true)
+  ev.setUint16(6, 0, true)
+  ev.setUint16(8, useZip64 ? ZIP_UINT16_MAX : params.entryCount, true)
+  ev.setUint16(10, useZip64 ? ZIP_UINT16_MAX : params.entryCount, true)
+  ev.setUint32(12, useZip64 ? ZIP_UINT32_MAX : params.centralSize, true)
+  ev.setUint32(16, useZip64 ? ZIP_UINT32_MAX : params.centralOffset, true)
+  ev.setUint16(20, 0, true)
+  if (!useZip64) return { eocd, zip64: null, locator: null }
+
+  const zip64Offset = params.centralOffset + params.centralSize
+  const zip64 = new Uint8Array(56)
+  const zv = new DataView(zip64.buffer)
+  zv.setUint32(0, ZIP_SIG_EOCD64, true)
+  writeZipUint64(zv, 4, 44, 'ZIP64 EOCD 长度')
+  zv.setUint16(12, ZIP_VERSION_ZIP64, true)
+  zv.setUint16(14, ZIP_VERSION_ZIP64, true)
+  zv.setUint32(16, 0, true)
+  zv.setUint32(20, 0, true)
+  writeZipUint64(zv, 24, params.entryCount, '条目数')
+  writeZipUint64(zv, 32, params.entryCount, '总条目数')
+  writeZipUint64(zv, 40, params.centralSize, '中央目录大小')
+  writeZipUint64(zv, 48, params.centralOffset, '中央目录偏移')
+
+  const locator = new Uint8Array(20)
+  const lv = new DataView(locator.buffer)
+  lv.setUint32(0, ZIP_SIG_EOCD64_LOCATOR, true)
+  lv.setUint32(4, 0, true)
+  writeZipUint64(lv, 8, zip64Offset, 'ZIP64 EOCD 偏移')
+  lv.setUint32(16, 1, true)
+  return { eocd, zip64, locator }
+}
+
 /**
  * 生成 ZIP（默认 STORED；提供 options.compress 时对返回非 null 的条目写 DEFLATE method 8）。
  * 文件名按 UTF-8 写入；含非 ASCII 字符时在本地头与中央目录设置 EFS 标志位（bit 11）。
  * 固定时间戳使相同输入产生确定性字节。
- * 压缩条目仍写入未压缩数据的 CRC32、各自的压缩/未压缩大小与 version needed 20。
+ * 支持 ZIP64：条目数 ≥65535、单条目/归档大小或偏移超过 32 位时自动写入 ZIP64 扩展字段与
+ * ZIP64 EOCD/locator；普通小归档仍保持现有 32 位结构与 version needed 20。
+ * 压缩条目仍写入未压缩数据的 CRC32、各自的压缩/未压缩大小。
  */
 export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBuildOptions = {}): Uint8Array {
   if (entries.length === 0) throw new Error('ZIP 至少需要一个文件')
-  if (entries.length > 65535) throw new Error('ZIP 文件数量超过上限')
+  if (!Number.isSafeInteger(entries.length) || entries.length > ZIP_UINT32_MAX) {
+    throw new Error('ZIP 文件数量超过上限')
+  }
+  const forceZip64 = options.zip64 === true
   const encoder = new TextEncoder()
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
   let offset = 0
+  let usedZip64 = forceZip64
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
     if (nameBytes.length > 0xffff) throw new Error('ZIP 文件名过长')
-    if (entry.data.length > 0xffffffff) throw new Error('ZIP 单个文件过大')
+    const uncompressedSize = entry.data.length
+    if (!Number.isSafeInteger(uncompressedSize) || uncompressedSize < 0) throw new Error('ZIP 单个文件过大')
     const crc = crc32(entry.data)
     const flags = needsUtf8NameFlag(entry.name) ? ZIP_FLAG_UTF8 : 0
 
@@ -893,73 +1001,90 @@ export function buildStoredZip(entries: readonly ZipEntryInput[], options: ZipBu
       const compressed = options.compress(entry.data)
       if (compressed !== null) {
         if (!(compressed instanceof Uint8Array)) throw new Error('ZIP 压缩器必须返回 Uint8Array 或 null')
-        if (compressed.length > 0xffffffff) throw new Error('ZIP 压缩后单个文件过大')
+        if (!Number.isSafeInteger(compressed.length) || compressed.length < 0) {
+          throw new Error('ZIP 压缩后单个文件过大')
+        }
         method = 8
         payload = compressed
       }
     }
+    const compressedSize = payload.length
+    const localZip64 = forceZip64 || compressedSize > ZIP_UINT32_MAX || uncompressedSize > ZIP_UINT32_MAX
+    const sizesZip64 = localZip64
+    const offsetZip64 = forceZip64 || offset > ZIP_UINT32_MAX
+    const centralZip64 = sizesZip64 || offsetZip64
+    usedZip64 = usedZip64 || centralZip64
 
-    const local = new Uint8Array(30 + nameBytes.length)
+    const localExtra = localZip64 ? buildLocalZip64Extra(uncompressedSize, compressedSize) : new Uint8Array(0)
+    const local = new Uint8Array(30 + nameBytes.length + localExtra.length)
     const lv = new DataView(local.buffer)
     lv.setUint32(0, ZIP_SIG_LOCAL, true)
-    lv.setUint16(4, ZIP_VERSION_NEEDED, true)
+    lv.setUint16(4, localZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
     lv.setUint16(6, flags, true)
     lv.setUint16(8, method, true)
     lv.setUint16(10, DOS_TIME, true)
     lv.setUint16(12, DOS_DATE, true)
     lv.setUint32(14, crc, true)
-    lv.setUint32(18, payload.length, true)
-    lv.setUint32(22, entry.data.length, true)
+    lv.setUint32(18, localZip64 ? ZIP_UINT32_MAX : compressedSize, true)
+    lv.setUint32(22, localZip64 ? ZIP_UINT32_MAX : uncompressedSize, true)
     lv.setUint16(26, nameBytes.length, true)
-    lv.setUint16(28, 0, true)
+    lv.setUint16(28, localExtra.length, true)
     local.set(nameBytes, 30)
+    if (localExtra.length > 0) local.set(localExtra, 30 + nameBytes.length)
     localParts.push(local, payload)
 
-    const central = new Uint8Array(46 + nameBytes.length)
+    const centralExtra = buildCentralExtraField({
+      uncompressedSize,
+      compressedSize,
+      localOffset: offset,
+      sizesZip64,
+      offsetZip64,
+    })
+    const central = new Uint8Array(46 + nameBytes.length + centralExtra.length)
     const cv = new DataView(central.buffer)
     cv.setUint32(0, ZIP_SIG_CENTRAL, true)
-    cv.setUint16(4, ZIP_VERSION_NEEDED, true)
-    cv.setUint16(6, ZIP_VERSION_NEEDED, true)
+    cv.setUint16(4, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
+    cv.setUint16(6, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
     cv.setUint16(8, flags, true)
     cv.setUint16(10, method, true)
     cv.setUint16(12, DOS_TIME, true)
     cv.setUint16(14, DOS_DATE, true)
     cv.setUint32(16, crc, true)
-    cv.setUint32(20, payload.length, true)
-    cv.setUint32(24, entry.data.length, true)
+    cv.setUint32(20, sizesZip64 ? ZIP_UINT32_MAX : compressedSize, true)
+    cv.setUint32(24, sizesZip64 ? ZIP_UINT32_MAX : uncompressedSize, true)
     cv.setUint16(28, nameBytes.length, true)
-    cv.setUint16(30, 0, true)
+    cv.setUint16(30, centralExtra.length, true)
     cv.setUint16(32, 0, true)
     cv.setUint16(34, 0, true)
     cv.setUint16(36, 0, true)
     cv.setUint32(38, 0, true)
-    cv.setUint32(42, offset, true)
+    cv.setUint32(42, offsetZip64 ? ZIP_UINT32_MAX : offset, true)
     central.set(nameBytes, 46)
+    if (centralExtra.length > 0) central.set(centralExtra, 46 + nameBytes.length)
     centralParts.push(central)
 
-    offset += local.length + payload.length
-    if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+    offset += local.length + compressedSize
+    if (!Number.isSafeInteger(offset)) throw new Error('ZIP 文件过大（超出范围）')
   }
 
   const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0)
-  const eocd = new Uint8Array(22)
-  const ev = new DataView(eocd.buffer)
-  ev.setUint32(0, ZIP_SIG_EOCD, true)
-  ev.setUint16(4, 0, true)
-  ev.setUint16(6, 0, true)
-  ev.setUint16(8, entries.length, true)
-  ev.setUint16(10, entries.length, true)
-  ev.setUint32(12, centralSize, true)
-  ev.setUint32(16, offset, true)
-  ev.setUint16(20, 0, true)
-
-  const total = offset + centralSize + eocd.length
-  if (total > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+  if (!Number.isSafeInteger(centralSize)) throw new Error('ZIP 文件过大（超出范围）')
+  const end = buildZipEndRecords({
+    entryCount: entries.length,
+    centralSize,
+    centralOffset: offset,
+    forceZip64: usedZip64,
+  })
+  const endSize = centralSize + (end.zip64?.length ?? 0) + (end.locator?.length ?? 0) + end.eocd.length
+  const total = offset + endSize
+  if (!Number.isSafeInteger(total)) throw new Error('ZIP 文件过大（超出范围）')
   const out = new Uint8Array(total)
   let cursor = 0
   for (const part of localParts) { out.set(part, cursor); cursor += part.length }
   for (const part of centralParts) { out.set(part, cursor); cursor += part.length }
-  out.set(eocd, cursor)
+  if (end.zip64) { out.set(end.zip64, cursor); cursor += end.zip64.length }
+  if (end.locator) { out.set(end.locator, cursor); cursor += end.locator.length }
+  out.set(end.eocd, cursor)
   return out
 }
 
@@ -1223,6 +1348,8 @@ export interface ZipStreamEntry {
   chunks: AsyncIterable<Uint8Array | string> | Iterable<Uint8Array | string>
   /** 覆盖全局压缩开关；解压/未提供 compressStream 时保持 STORED */
   compress?: boolean
+  /** 该条目预计/允许超过 4 GiB，强制使用 ZIP64 本地头、描述符与中央目录字段 */
+  zip64?: boolean
 }
 
 export interface ZipStreamOptions {
@@ -1230,6 +1357,8 @@ export interface ZipStreamOptions {
   compress?: boolean
   /** 异步流式 DEFLATE 压缩器（如 Node createDeflateRaw 适配）；启用 compress 时必须提供 */
   compressStream?: (source: AsyncIterable<Uint8Array>) => AsyncIterable<Uint8Array>
+  /** 强制写出 ZIP64 结构（测试或需要统一 ZIP64 的调用方） */
+  zip64?: boolean
 }
 
 async function* zipStringByteChunks(
@@ -1248,20 +1377,27 @@ async function* zipStringByteChunks(
  * 条目通过 data descriptor（通用标志位 bit 3）记录 CRC 与大小，因此无需预先缓存整个条目；
  * 本地文件头中大小/CRC 为 0，中央目录与 EOCD 在最后输出。
  * 压缩流由注入的 compressStream 提供（本地文件头 method 8、version needed 20）。
+ * 支持 ZIP64：条目数 ≥65535、偏移/大小超过 32 位，或调用方/条目声明 zip64 时写出
+ * ZIP64 本地扩展字段、24 字节 data descriptor（64 位大小）与 ZIP64 EOCD/locator；
+ * 普通小归档保持现有 32 位结构与确定性输出。
  */
 export async function* streamZip(
   entries: readonly ZipStreamEntry[],
   options: ZipStreamOptions = {},
 ): AsyncGenerator<Uint8Array, void, void> {
   if (entries.length === 0) throw new Error('ZIP 至少需要一个文件')
-  if (entries.length > 65535) throw new Error('ZIP 文件数量超过上限')
+  if (!Number.isSafeInteger(entries.length) || entries.length > ZIP_UINT32_MAX) {
+    throw new Error('ZIP 文件数量超过上限')
+  }
   const defaultCompress = options.compress === true
   if (defaultCompress && !options.compressStream) {
     throw new Error('启用流式 ZIP 压缩需要提供 compressStream')
   }
+  const forceZip64 = options.zip64 === true
   const encoder = new TextEncoder()
   const centralParts: Uint8Array[] = []
   let offset = 0
+  let usedZip64 = forceZip64
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
@@ -1272,21 +1408,25 @@ export async function* streamZip(
     }
     const method = compress ? 8 : 0
     const localOffset = offset
+    const entryZip64 = forceZip64 || entry.zip64 === true
+    usedZip64 = usedZip64 || entryZip64
 
-    const local = new Uint8Array(30 + nameBytes.length)
+    const localExtra = entryZip64 ? buildLocalZip64Extra(0, 0) : new Uint8Array(0)
+    const local = new Uint8Array(30 + nameBytes.length + localExtra.length)
     const lv = new DataView(local.buffer)
     lv.setUint32(0, ZIP_SIG_LOCAL, true)
-    lv.setUint16(4, ZIP_VERSION_NEEDED, true)
+    lv.setUint16(4, entryZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
     lv.setUint16(6, ZIP_FLAG_DATA_DESCRIPTOR, true)
     lv.setUint16(8, method, true)
     lv.setUint16(10, DOS_TIME, true)
     lv.setUint16(12, DOS_DATE, true)
     lv.setUint32(14, 0, true)
-    lv.setUint32(18, 0, true)
-    lv.setUint32(22, 0, true)
+    lv.setUint32(18, entryZip64 ? ZIP_UINT32_MAX : 0, true)
+    lv.setUint32(22, entryZip64 ? ZIP_UINT32_MAX : 0, true)
     lv.setUint16(26, nameBytes.length, true)
-    lv.setUint16(28, 0, true)
+    lv.setUint16(28, localExtra.length, true)
     local.set(nameBytes, 30)
+    if (localExtra.length > 0) local.set(localExtra, 30 + nameBytes.length)
     yield local
     offset += local.length
 
@@ -1296,7 +1436,10 @@ export async function* streamZip(
     async function* tapped(): AsyncGenerator<Uint8Array, void, void> {
       for await (const chunk of raw) {
         uncompressedSize += chunk.length
-        if (uncompressedSize > 0xffffffff) throw new Error('ZIP 单个文件过大')
+        if (!Number.isSafeInteger(uncompressedSize)) throw new Error('ZIP 单个文件过大')
+        if (uncompressedSize > ZIP_UINT32_MAX && !entryZip64) {
+          throw new Error('ZIP 单个文件超过 4 GiB，流式条目需声明 zip64')
+        }
         crcState.update(chunk)
         yield chunk
       }
@@ -1308,9 +1451,12 @@ export async function* streamZip(
     for await (const chunk of output) {
       if (!(chunk instanceof Uint8Array)) throw new Error('ZIP 流式压缩器必须产出 Uint8Array')
       compressedSize += chunk.length
-      if (compressedSize > 0xffffffff) throw new Error('ZIP 压缩后单个文件过大')
+      if (!Number.isSafeInteger(compressedSize)) throw new Error('ZIP 单个文件过大')
+      if (compressedSize > ZIP_UINT32_MAX && !entryZip64) {
+        throw new Error('ZIP 压缩后单个文件超过 4 GiB，流式条目需声明 zip64')
+      }
       offset += chunk.length
-      if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+      if (!Number.isSafeInteger(offset)) throw new Error('ZIP 文件过大（超出范围）')
       yield chunk
     }
     if (!compress) {
@@ -1318,57 +1464,71 @@ export async function* streamZip(
     }
     const crc = crcState.digest()
 
-    const descriptor = new Uint8Array(16)
+    const descriptor = new Uint8Array(entryZip64 ? 24 : 16)
     const dv = new DataView(descriptor.buffer)
     dv.setUint32(0, ZIP_SIG_DATA_DESCRIPTOR, true)
     dv.setUint32(4, crc, true)
-    dv.setUint32(8, compressedSize, true)
-    dv.setUint32(12, uncompressedSize, true)
+    if (entryZip64) {
+      writeZipUint64(dv, 8, compressedSize, '压缩大小')
+      writeZipUint64(dv, 16, uncompressedSize, '未压缩大小')
+    } else {
+      dv.setUint32(8, compressedSize, true)
+      dv.setUint32(12, uncompressedSize, true)
+    }
     yield descriptor
     offset += descriptor.length
-    if (offset > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+    if (!Number.isSafeInteger(offset)) throw new Error('ZIP 文件过大（超出范围）')
 
-    const central = new Uint8Array(46 + nameBytes.length)
+    const sizesZip64 = entryZip64 || compressedSize > ZIP_UINT32_MAX || uncompressedSize > ZIP_UINT32_MAX
+    const offsetZip64 = entryZip64 || localOffset > ZIP_UINT32_MAX
+    const centralZip64 = sizesZip64 || offsetZip64
+    usedZip64 = usedZip64 || centralZip64
+    const centralExtra = buildCentralExtraField({
+      uncompressedSize,
+      compressedSize,
+      localOffset,
+      sizesZip64,
+      offsetZip64,
+    })
+    const central = new Uint8Array(46 + nameBytes.length + centralExtra.length)
     const cv = new DataView(central.buffer)
     cv.setUint32(0, ZIP_SIG_CENTRAL, true)
-    cv.setUint16(4, ZIP_VERSION_NEEDED, true)
-    cv.setUint16(6, ZIP_VERSION_NEEDED, true)
+    cv.setUint16(4, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
+    cv.setUint16(6, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
     cv.setUint16(8, ZIP_FLAG_DATA_DESCRIPTOR, true)
     cv.setUint16(10, method, true)
     cv.setUint16(12, DOS_TIME, true)
     cv.setUint16(14, DOS_DATE, true)
     cv.setUint32(16, crc, true)
-    cv.setUint32(20, compressedSize, true)
-    cv.setUint32(24, uncompressedSize, true)
+    cv.setUint32(20, sizesZip64 ? ZIP_UINT32_MAX : compressedSize, true)
+    cv.setUint32(24, sizesZip64 ? ZIP_UINT32_MAX : uncompressedSize, true)
     cv.setUint16(28, nameBytes.length, true)
-    cv.setUint16(30, 0, true)
+    cv.setUint16(30, centralExtra.length, true)
     cv.setUint16(32, 0, true)
     cv.setUint16(34, 0, true)
     cv.setUint16(36, 0, true)
     cv.setUint32(38, 0, true)
-    cv.setUint32(42, localOffset, true)
+    cv.setUint32(42, offsetZip64 ? ZIP_UINT32_MAX : localOffset, true)
     central.set(nameBytes, 46)
+    if (centralExtra.length > 0) central.set(centralExtra, 46 + nameBytes.length)
     centralParts.push(central)
   }
 
   const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0)
-  const eocd = new Uint8Array(22)
-  const ev = new DataView(eocd.buffer)
-  ev.setUint32(0, ZIP_SIG_EOCD, true)
-  ev.setUint16(4, 0, true)
-  ev.setUint16(6, 0, true)
-  ev.setUint16(8, entries.length, true)
-  ev.setUint16(10, entries.length, true)
-  ev.setUint32(12, centralSize, true)
-  ev.setUint32(16, offset, true)
-  ev.setUint16(20, 0, true)
-
-  const tailSize = centralSize + eocd.length
-  if (offset + tailSize > 0xffffffff) throw new Error('ZIP 文件过大（超出 32 位限制）')
+  if (!Number.isSafeInteger(centralSize)) throw new Error('ZIP 文件过大（超出范围）')
+  const end = buildZipEndRecords({
+    entryCount: entries.length,
+    centralSize,
+    centralOffset: offset,
+    forceZip64: usedZip64,
+  })
+  const tailSize = centralSize + (end.zip64?.length ?? 0) + (end.locator?.length ?? 0) + end.eocd.length
   const tail = new Uint8Array(tailSize)
   let cursor = 0
   for (const part of centralParts) { tail.set(part, cursor); cursor += part.length }
-  tail.set(eocd, cursor)
+  if (end.zip64) { tail.set(end.zip64, cursor); cursor += end.zip64.length }
+  if (end.locator) { tail.set(end.locator, cursor); cursor += end.locator.length }
+  tail.set(end.eocd, cursor)
   if (tail.length > 0) yield tail
 }
 

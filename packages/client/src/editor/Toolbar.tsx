@@ -7,6 +7,10 @@ import { normalizeEditorLink } from './link.ts'
 import { altFromUrl, normalizeImageUrl } from './image.ts'
 import { CODE_LANGUAGES } from './codeLanguages.ts'
 import { PAGE_THEMES, pageThemeValue, type PageThemeId } from '../ui/pageTheme.ts'
+import {
+  WEBDAV_IMAGE_ACCEPT, WebDavError, loadWebDavConfig, uploadWebDavImage,
+  type WebDavConfig,
+} from '../storage/webdav.ts'
 
 /** 文字颜色：深色系，白底上足够清晰 */
 const TEXT_COLORS = [
@@ -74,6 +78,8 @@ interface ToolbarProps {
   /** 页面底色（本机偏好，由外部保存，工具栏只负责选择） */
   paper?: string
   onPaperChange?: (id: PageThemeId) => void
+  /** 当前房间号，用于把上传的图片归档到对应 WebDAV 子目录 */
+  room?: string
 }
 
 interface ToolButton {
@@ -123,7 +129,7 @@ function selectToolState({ editor: current }: { editor: Editor | null }) {
   }
 }
 
-export function Toolbar({ editor, disabled = false, paper, onPaperChange }: ToolbarProps) {
+export function Toolbar({ editor, disabled = false, paper, onPaperChange, room }: ToolbarProps) {
   const dialog = useDialog()
   const state = useEditorState({ editor, selector: selectToolState })
   // 高亮：按钮开关 + 旁边的小箭头展开调色板。
@@ -202,7 +208,7 @@ export function Toolbar({ editor, disabled = false, paper, onPaperChange }: Tool
     if (blocked || !editor.isEditable) return
     await dialog.custom({
       title: '插入图片',
-      render: ({ close }) => <ImageForm editor={editor} close={close} />,
+      render: ({ close }) => <ImageForm editor={editor} close={close} room={room} />,
     })
     if (!editor.isDestroyed) editor.commands.focus()
   }
@@ -465,14 +471,73 @@ function LinkForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => 
 }
 
 
-function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) => void }) {
+function formatImageBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+function altFromFileName(filename: string): string {
+  const base = filename.replace(/\\/g, '/').split('/').pop() ?? ''
+  return base.replace(/\.[a-z0-9]{1,8}$/i, '').trim() || '图片'
+}
+
+function ImageForm({ editor, close, room }: { editor: Editor; close: (ok?: boolean) => void; room?: string }) {
   const [address, setAddress] = useState('')
   const [alt, setAlt] = useState('')
   const [error, setError] = useState('')
   const [broken, setBroken] = useState(false)
+  const [webdav] = useState<WebDavConfig | null>(() => loadWebDavConfig())
+  const [uploading, setUploading] = useState(false)
+  const [selectedFile, setSelectedFile] = useState<{ name: string; size: number } | null>(null)
+  const [uploadNote, setUploadNote] = useState('')
+  const [uploadError, setUploadError] = useState('')
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
   const src = normalizeImageUrl(address)
 
+  const upload = async (file: File): Promise<void> => {
+    if (!webdav || uploading) return
+    const displayName = file.name || '未命名图片'
+    setUploading(true)
+    setSelectedFile({ name: displayName, size: file.size })
+    setUploadNote('')
+    setUploadError('')
+    setError('')
+    try {
+      const result = await uploadWebDavImage({
+        config: webdav,
+        file,
+        filename: file.name || 'image',
+        room,
+        pageOrigin: typeof location !== 'undefined' ? location.origin : undefined,
+      })
+      if (!mountedRef.current) return
+      setAddress(result.url)
+      setBroken(false)
+      setAlt((current) => current.trim() ? current : altFromFileName(file.name))
+      const baseNote = `已上传 ${displayName}（${formatImageBytes(result.bytes)}）并填入地址，点击「插入图片」写入文档。`
+      setUploadNote(result.usesPublicBase
+        ? baseNote
+        : `${baseNote} 未配置图片公共访问地址前缀，链接使用 WebDAV 文件地址，仅在服务允许匿名读取时可显示。`)
+    } catch (cause) {
+      if (!mountedRef.current) return
+      setUploadError(cause instanceof WebDavError
+        ? cause.message
+        : '图片上传失败，请检查 WebDAV 设置或网络后重试。')
+    } finally {
+      if (mountedRef.current) setUploading(false)
+    }
+  }
+
   const apply = () => {
+    if (uploading) {
+      setError('图片仍在上传，请稍候再插入')
+      return
+    }
     const url = normalizeImageUrl(address)
     if (!url) {
       setError('请输入以 http:// 或 https:// 开头的图片地址')
@@ -491,7 +556,7 @@ function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) =>
       <label className="link-field">图片地址
         <input className="dialog-input" aria-label="图片地址" placeholder="https://example.com/chart.png"
           value={address} autoFocus
-          onChange={(e) => { setAddress(e.target.value); setError(''); setBroken(false) }}
+          onChange={(e) => { setAddress(e.target.value); setError(''); setBroken(false); setUploadNote('') }}
           aria-invalid={!!error} aria-describedby="editor-image-hint" />
       </label>
       <label className="link-field">替代文字（可留空）
@@ -499,8 +564,47 @@ function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) =>
           value={alt} onChange={(e) => setAlt(e.target.value)} />
       </label>
       <p id="editor-image-hint" className="dialog-desc">
-        只支持图片链接。图片不会上传到服务器，也不支持粘贴内嵌图片——那样会让文档体积暴涨。
+        只支持图片链接（可上传到自己的 WebDAV 或填写外链）。图片不会上传到 coLANwrite 服务器，也不支持粘贴内嵌图片——那样会让文档体积暴涨。
       </p>
+      <div className="image-upload">
+        <span className="image-upload-title">上传图片到我的 WebDAV</span>
+        {webdav ? (
+          <>
+            <label className={uploading ? 'btn-secondary image-upload-btn is-disabled' : 'btn-secondary image-upload-btn'}>
+              {uploading ? '上传中…' : '选择图片上传'}
+              <input
+                className="image-upload-input"
+                type="file"
+                accept={WEBDAV_IMAGE_ACCEPT}
+                disabled={uploading}
+                aria-label="选择要上传到 WebDAV 的图片"
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  event.target.value = ''
+                  if (file) void upload(file)
+                }}
+              />
+            </label>
+            <p className="dialog-desc image-upload-hint">
+              图片只会从当前浏览器上传到你自己的 WebDAV，不经过 coLANwrite 服务器；文档只保存图片链接。
+            </p>
+            {selectedFile && (
+              <p className="image-upload-file">
+                已选择：{selectedFile.name}（{formatImageBytes(selectedFile.size)}）
+              </p>
+            )}
+            {uploading && selectedFile && (
+              <p className="image-upload-status" role="status">
+                正在上传 {selectedFile.name}（{formatImageBytes(selectedFile.size)}）…
+              </p>
+            )}
+            {uploadNote && <p className="image-upload-note" role="status">{uploadNote}</p>}
+            {uploadError && <p className="field-error" role="alert">{uploadError}</p>}
+          </>
+        ) : (
+          <p className="dialog-desc image-upload-hint">可在云备份设置中配置 WebDAV 后上传图片。</p>
+        )}
+      </div>
       {src && !broken && (
         <img className="image-preview" src={src} alt="预览" onError={() => setBroken(true)} />
       )}
@@ -508,7 +612,7 @@ function ImageForm({ editor, close }: { editor: Editor; close: (ok?: boolean) =>
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={() => close()}>取消</button>
-        <button type="submit" className="btn-primary">插入图片</button>
+        <button type="submit" className="btn-primary" disabled={uploading}>插入图片</button>
       </div>
     </form>
   )

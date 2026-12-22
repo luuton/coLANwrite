@@ -2,8 +2,9 @@
 
 > 最后核对：2026-12-21，v0.5.0（dev @ `c949b38`）。本文为 MCP 配置与工具参考手册；决策背景见 [decisions.md](./decisions.md)。
 
-`packages/mcp` 是 coLANwrite 的本地 stdio MCP 服务，零第三方依赖，直接通过 HTTP(S) 调用 coLANwrite 的公开/创建者/管理接口，
-把房间、收集表、选课系统与 Excel/CSV 导出暴露为 MCP 工具。它运行在本机，不额外监听端口；任何能继承环境变量的本机 MCP 客户端都可以使用。
+`packages/mcp` 是 coLANwrite 的 MCP 服务，零第三方依赖，直接通过 HTTP(S) 调用 coLANwrite 的公开/创建者/管理接口，
+把房间、收集表、选课系统与 Excel/CSV 导出暴露为 MCP 工具。默认使用本地 stdio 传输，不额外监听端口；任何能继承环境变量的本机 MCP 客户端都可以使用。
+也支持可选的远程 Streamable HTTP 传输（见下文「远程 Streamable HTTP（可选）」），默认仅绑定回环地址并要求专用令牌。
 
 ## 启动
 
@@ -20,7 +21,7 @@ node --experimental-strip-types packages/mcp/src/index.ts
 `npm ci`/`npm install` 或构建，以免安装日志写入 stdout；依赖缺失时只在 stderr 提示先执行
 `npm ci`（或 `npm install`）后退出。Node 缺失时同样只在 stderr 报错。
 
-通常由 MCP 客户端按配置启动，不需要手工运行。stdio 传输规则：
+通常由 MCP 客户端按配置启动，不需要手工运行。默认 stdio 传输规则：
 
 - stdin/stdout 每行一条 JSON-RPC 2.0 消息（`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`、`resources/list`、`resources/templates/list`、`resources/read`、`prompts/list`、`prompts/get`）。通知（无 `id` 或 `notifications/*`）不返回响应；未知方法返回 `-32601`。工具执行期间可按客户端要求输出 `notifications/progress` 通知（见下）。
 - **stdout 只输出协议消息**；诊断日志走 stderr。启动脚本自身不向 stdout 打印任何横幅、提示或安装日志，
@@ -28,6 +29,102 @@ node --experimental-strip-types packages/mcp/src/index.ts
   时服务启动会在 stderr 打印 base URL、工具数与导出目录。
 - 不要把 `start.cmd`/`start.sh` 或会 `echo` 横幅、执行 `npm install` 的脚本配置成 MCP `command`。
 - 工具成功时返回 `content:[{type:"text",text:"<JSON>"}]`；失败时返回 `isError:true` 与中文错误文本（不会抛出未捕获异常）。
+
+## 远程 Streamable HTTP（可选）
+
+除默认的本地 stdio 外，`packages/mcp` 还可通过零依赖 Node `http` 服务提供 MCP Streamable HTTP 传输（协议版本 `2025-06-18`，兼容协商 `2024-11-05`/`2025-03-26`），端点固定为 `/mcp`。
+设置 `COLANWRITE_MCP_HTTP_PORT`（例如 `3921`）或设置 `COLANWRITE_MCP_TRANSPORT=http` 即启用 HTTP 模式，否则保持原有 stdio 行为不变。
+HTTP 模式下的启动日志只写 stderr，不向 stdout 输出（例如 `[colanwrite-mcp] Streamable HTTP 已启动：http://127.0.0.1:3921/mcp`），且不会打印令牌。
+
+```bash
+# Linux/macOS：HTTP 模式（COLANWRITE_MCP_HTTP_TOKEN 至少 32 位，建议用 openssl rand -hex 32 生成）
+COLANWRITE_URL=https://<coLANwrite 主机>:8443 \
+COLANWRITE_MCP_HTTP_TOKEN=<专用随机长令牌> \
+COLANWRITE_MCP_HTTP_PORT=3921 \
+npm run mcp
+```
+
+```powershell
+# Windows PowerShell
+$env:COLANWRITE_URL = "https://<coLANwrite 主机>:8443"
+$env:COLANWRITE_MCP_HTTP_TOKEN = "<专用随机长令牌>"
+$env:COLANWRITE_MCP_HTTP_PORT = "3921"
+npm run mcp
+```
+
+### HTTP 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `COLANWRITE_MCP_HTTP_PORT` | 未设置（关闭 HTTP 模式） | 设置后启用 HTTP 传输；`0` 表示由系统分配随机端口；仅在 `COLANWRITE_MCP_TRANSPORT=http` 而未设置端口时使用默认 `3921` |
+| `COLANWRITE_MCP_TRANSPORT` | `stdio` | `stdio` 为默认本地传输；`http` 启用 Streamable HTTP（与设置 `COLANWRITE_MCP_HTTP_PORT` 等价） |
+| `COLANWRITE_MCP_HTTP_HOST` | `127.0.0.1` | 监听地址；绑定非回环地址（如 `0.0.0.0`、`::`、局域网 IP）必须同时设置 `COLANWRITE_MCP_HTTP_ALLOW_REMOTE=1` |
+| `COLANWRITE_MCP_HTTP_TOKEN` | 无（HTTP 模式必填） | 专用的 `Authorization: Bearer` 令牌，至少 32 位；必须与管理令牌和任何创建者凭证不同，缺失/过短/复用时拒绝启动 |
+| `COLANWRITE_MCP_HTTP_ALLOW_REMOTE` | 关闭 | `1/true/TRUE/yes/on` 时允许绑定非回环地址；远程暴露时应放在 HTTPS 反向代理之后 |
+| `COLANWRITE_MCP_HTTP_ALLOWED_ORIGINS` | 无 | 逗号分隔的可信 `Origin` 列表（如 `https://mcp.example.com`）；与 `Host` 同源的请求默认允许，其他 `Origin` 返回 `403` |
+| `COLANWRITE_MCP_HTTP_ALLOWED_HOSTS` | 无 | 逗号分隔的 `Host` 白名单（`host` 或 `host:port`），用于 DNS rebinding 防护与反向代理域名；未设置时默认允许 `localhost`、IP 字面量及监听主机名，其余 `Host` 返回 `403` |
+
+`COLANWRITE_URL`、`COLANWRITE_ADMIN_TOKEN`、`COLANWRITE_OWNER_TOKENS`/`COLANWRITE_OWNER_TOKENS_FILE`、
+`COLANWRITE_EXPORT_DIR` 等配置仍由 MCP 服务进程从环境变量读取，含义与 stdio 模式一致。
+
+### 协议与传输行为
+
+- `POST /mcp` 接收 JSON-RPC 2.0 请求体（`Content-Type: application/json`；支持单条对象，批量数组也会逐条处理并返回对应数组）。请求体上限 1 MiB，超出返回 `413`；非法 JSON 返回 `400` 与 JSON-RPC `-32700` Parse error。
+- `Accept` 须包含 `application/json` 和/或 `text/event-stream`（缺省或 `*/*` 按 JSON 处理）。包含 `text/event-stream` 时以 SSE 响应（`Content-Type: text/event-stream`，每条事件为 `event: message\ndata: <JSON-RPC>\n\n`），工具进度 `notifications/progress` 与最终响应均通过 SSE 事件流式返回；否则返回 `application/json` 的最终响应（JSON 模式下进度通知被安全忽略）。
+- `initialize` 响应头返回 `Mcp-Session-Id`（UUID）；后续请求可携带该会话头，客户端也可省略会话头进行无状态调用；携带未知或过期会话头返回 `404`。通知（无 `id` 或 `notifications/*`）返回 `202 Accepted` 空响应体。
+- `DELETE /mcp` 携带 `Mcp-Session-Id` 可终止会话（成功 `204`，缺少会话头 `400`，未知会话 `404`）；`GET /mcp` 返回 `405` 并带 `Allow: POST, DELETE, OPTIONS`；`OPTIONS` 处理 CORS 预检。响应包含 `MCP-Protocol-Version` 头。
+- 会话存储有上限（500 个）与空闲过期时间（30 分钟），后台定时清理定时器为 unref 状态；`close()` 会清理定时器并关闭连接。
+- 鉴权仅支持静态令牌：`Authorization: Bearer <COLANWRITE_MCP_HTTP_TOKEN>`，使用恒定时间比较；缺失或错误返回 `401`、`WWW-Authenticate: Bearer` 与 JSON 错误。**不内置 OAuth/OIDC**；如需 SSO，请在前置反向代理/认证网关（如 nginx、Caddy、OAuth2 Proxy）完成认证后再转发到回环地址。
+- 每个请求会校验 `Host` 与 `Origin`；跨域响应只回显被允许的具体 `Origin`，绝不与鉴权组合使用 `*`。错误信息统一为中文且不回显任何令牌。
+
+### curl 示例
+
+JSON 模式（`Accept: application/json` 时返回单条 JSON 响应与 `Mcp-Session-Id` 响应头）：
+
+```bash
+curl -sS -i http://127.0.0.1:3921/mcp \
+  -H "Authorization: Bearer $COLANWRITE_MCP_HTTP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
+
+curl -sS http://127.0.0.1:3921/mcp \
+  -H "Authorization: Bearer $COLANWRITE_MCP_HTTP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json" \
+  -H "Mcp-Session-Id: <上一步返回的会话 ID>" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+```
+
+SSE 模式：
+
+```bash
+curl -sS -N http://127.0.0.1:3921/mcp \
+  -H "Authorization: Bearer $COLANWRITE_MCP_HTTP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":3,"method":"ping"}'
+# event: message
+# data: {"jsonrpc":"2.0","id":3,"result":{}}
+```
+
+### 安全边界与部署建议
+
+- `COLANWRITE_MCP_HTTP_TOKEN` 必须是**独立专用令牌**（至少 32 位随机值），不能复用 `COLANWRITE_ADMIN_TOKEN` 或任何 `COLANWRITE_OWNER_TOKENS` 中的创建者凭证；等于其中任一值时服务拒绝启动，且不会接受管理令牌作为 HTTP 鉴权令牌。HTTP 令牌只用于访问 MCP HTTP 端点，管理/创建者操作仍由 MCP 进程环境变量中的对应凭证决定。
+- 服务本身只提供明文 HTTP，**不终止 TLS**。默认只绑定 `127.0.0.1`；远程使用必须设置 `COLANWRITE_MCP_HTTP_ALLOW_REMOTE=1`，并在前方部署 HTTPS 反向代理（nginx/Caddy 等），不要将端口直接暴露到公网。反向代理转发时保留/设置 `Host`，若使用公网域名请将其加入 `COLANWRITE_MCP_HTTP_ALLOWED_HOSTS`；关闭响应缓冲以支持 SSE，例如 nginx：
+
+  ```nginx
+  location /mcp {
+    proxy_pass http://127.0.0.1:3921;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+  }
+  ```
+
+- 不要把管理员令牌、创建者凭证或 `COLANWRITE_OWNER_TOKENS` 暴露给远程 MCP 客户端或写入反向代理配置；如需对 MCP 端点做额外访问控制或 OAuth/SSO，在反向代理或认证网关层实现，并确保 `Authorization` 头只转发给受信任后端。代理日志中应避免记录 `Authorization` 头。
+- 浏览器跨域默认仅接受与 `Host` 同源的 `Origin`；跨域客户端需显式配置 `COLANWRITE_MCP_HTTP_ALLOWED_ORIGINS`，且不会返回 `Access-Control-Allow-Origin: *`。
 
 ## MCP 客户端配置
 
@@ -210,7 +307,7 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 
 ## 权限与安全边界
 
-- MCP 服务只提供本机 stdio，不开放网络端口，不提供远程/Streamable HTTP 传输；stdio 子进程能读取启动时注入的环境变量，请不要把管理令牌暴露给不受信任的本机进程。
+- MCP 服务默认只提供本机 stdio，不开放网络端口；显式设置 `COLANWRITE_MCP_HTTP_PORT` 或 `COLANWRITE_MCP_TRANSPORT=http` 才会启用可选 Streamable HTTP 传输，默认绑定 `127.0.0.1`，必须配置专用 `COLANWRITE_MCP_HTTP_TOKEN`（不能复用管理令牌或创建者凭证），远程部署须设置 `COLANWRITE_MCP_HTTP_ALLOW_REMOTE=1` 并前置 HTTPS 反向代理。stdio 子进程能读取启动时注入的环境变量，请不要把管理令牌暴露给不受信任的本机进程。
 - 管理工具与创建者工具的权限严格分离：`admin_*` 使用 `COLANWRITE_ADMIN_TOKEN`，房间/收集表/选课管理使用对应创建者 `ownerToken`。
   `adminToken`/`admin_token`/`COLANWRITE_ADMIN_TOKEN` 作为工具参数传入会被直接拒绝，管理令牌只从环境变量读取。不要将管理员令牌写进 `COLANWRITE_OWNER_TOKENS` 映射，也不要把创建者凭证交给无关工具调用。
 - `owned_resources` 只基于已配置的 `ownerTokens` 映射做只读发现，调用公开接口解析标题/状态，不发送也不返回任何令牌值；映射未配置时返回空列表，单条不可达时降级为 `available:false`。
@@ -232,3 +329,5 @@ CSV 是单表扁平数据（UTF-8 BOM、CRLF、文本公式注入防护），不
 | 报 `HTTP 403` 或 `HTTP 401` | 凭证与短码不匹配、服务端数据目录重置或令牌过期；重新从创建响应保存对应凭证 |
 | 导出失败或路径不对 | 检查 `COLANWRITE_EXPORT_DIR`/`savePath` 写权限；Windows 下注意目标文件是否被 Excel 占用 |
 | 设置 `COLANWRITE_MCP_DEBUG=1` 后查看诊断 | stderr 会打印 base URL、工具数、导出目录；不要把 stderr 日志当成 stdout 协议输出 |
+| HTTP 模式启动报 `COLANWRITE_MCP_HTTP_TOKEN` 相关错误 | 必须设置至少 32 位的专用令牌，且不能与 `COLANWRITE_ADMIN_TOKEN` 或 `COLANWRITE_OWNER_TOKENS` 中的凭证相同；非回环监听还需 `COLANWRITE_MCP_HTTP_ALLOW_REMOTE=1` |
+| HTTP 请求返回 `401`/`403`/`404`/`413` | `401` 检查 `Authorization: Bearer` 是否使用专用 HTTP 令牌；`403` 检查 `Origin`/`Host` 与 `COLANWRITE_MCP_HTTP_ALLOWED_ORIGINS`/`COLANWRITE_MCP_HTTP_ALLOWED_HOSTS`；`404` 表示 `Mcp-Session-Id` 未知或已过期；`413` 表示请求体超过 1 MiB |

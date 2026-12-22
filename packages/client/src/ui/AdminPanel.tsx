@@ -364,6 +364,7 @@ export function AdminPanel() {
                 <td className="mono">
                   {r.code}
                   {r.kind === 'sheet' && <> <span className="chip">表格</span></>}
+                  {r.unlisted && <> <span className="chip">不公开</span></>}
                 </td>
                 <td className="admin-title" title={r.title}>
                   <button

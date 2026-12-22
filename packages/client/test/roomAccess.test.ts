@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkRoomAccess, checkServer, rememberRoomProtection, wasRoomProtected } from '../src/api/rooms.ts'
+import { adminRooms, checkRoomAccess, checkServer, createRoom, rememberRoomProtection, wasRoomProtected } from '../src/api/rooms.ts'
 
 test('连接检测只认指定后端的健康响应，拒绝静态站回退和非成功状态', async t => {
   const request = t.mock.method(globalThis, 'fetch')
@@ -46,6 +46,35 @@ test('入房预检区分公开房、口令房、已关闭和不存在，保留 J
   const [url, init] = request.mock.calls[0]!.arguments
   assert.equal(new URL(String(url)).pathname, '/api/rooms/ABC234')
   assert.equal(init?.cache, 'no-store')
+})
+
+test('创建房间携带 unlisted，响应与管理列表缺省时归一化为 false', async t => {
+  const request = t.mock.method(globalThis, 'fetch')
+  request.mock.mockImplementationOnce(async () => Response.json({
+    code: 'ABC234', name: 'ABC234', title: '隐藏表格', kind: 'sheet', hasPassword: false, unlisted: true,
+  }))
+  const created = await createRoom('隐藏表格', undefined, 'sheet', true)
+  assert.equal(created.unlisted, true)
+  const [, init] = request.mock.calls[0]!.arguments
+  assert.deepEqual(JSON.parse(String(init?.body)), { title: '隐藏表格', kind: 'sheet', unlisted: true })
+
+  request.mock.mockImplementationOnce(async () => Response.json({ code: 'DEF234', name: 'DEF234', title: '普通房' }))
+  const normal = await createRoom('普通房')
+  assert.equal(normal.unlisted, false)
+  assert.equal(normal.kind, 'doc')
+  const [, normalInit] = request.mock.calls[1]!.arguments
+  assert.deepEqual(JSON.parse(String(normalInit?.body)), { title: '普通房' })
+
+  request.mock.mockImplementationOnce(async () => Response.json({
+    rooms: [
+      { code: 'ABC234', title: '旧服务端房间', kind: 'doc', users: 0, updatedAt: 1, hasPassword: false, closed: false, createdAt: 1, closedAt: null, hasOwner: false, diskBytes: 0 },
+      { code: 'DEF234', title: '不公开房间', kind: 'sheet', users: 0, updatedAt: 2, hasPassword: false, closed: false, createdAt: 2, closedAt: null, hasOwner: true, unlisted: true, diskBytes: 0 },
+    ],
+    collectForms: [], enrollSystems: [], stats: {} as never, runtime: {} as never,
+  }))
+  const admin = await adminRooms('token')
+  assert.equal(admin.rooms[0]!.unlisted, false)
+  assert.equal(admin.rooms[1]!.unlisted, true)
 })
 
 test('网络异常和超时仍保留离线编辑入口', async t => {

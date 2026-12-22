@@ -1,8 +1,8 @@
 import { resolveBackend } from '@colanwrite/shared'
 import type {
-  EnrollActionRequest, EnrollAdminState, EnrollCourseSeed, EnrollCourseState,
-  EnrollCourseUpdateInput, EnrollIdentifyRequest, EnrollIdentifyResponse,
-  EnrollPublicState, EnrollResponse, EnrollSystem,
+  EnrollActionRequest, EnrollAdminMember, EnrollAdminRole, EnrollAdminState,
+  EnrollCourseSeed, EnrollCourseState, EnrollCourseUpdateInput, EnrollIdentifyRequest,
+  EnrollIdentifyResponse, EnrollPublicState, EnrollResponse, EnrollSystem,
 } from '@colanwrite/shared/enroll'
 
 /** 与房间 API 相同：前端可能由静态站托管，接口地址跟随 resolveBackend() */
@@ -230,6 +230,43 @@ export async function setEnrollStudentIdRule(
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
   )
   return data.system
+}
+
+/** 管理员/创建者配置学生端退课与退出候补的二次确认策略 */
+export async function setEnrollConfirmPolicy(
+  systemId: string,
+  token: string,
+  input: { confirmDrop?: boolean; confirmCancelWaitlist?: boolean },
+): Promise<EnrollSystem> {
+  const data = await requestJson<{ system: EnrollSystem }>(
+    `/api/enroll/systems/${encodeId(systemId)}/confirm-policy`,
+    ownerInit(token, { method: 'POST', body: JSON.stringify(input) }),
+  )
+  return data.system
+}
+
+/** 创建者添加管理员：返回的 token 只出现一次，需要调用方提示保存 */
+export async function createEnrollAdmin(
+  systemId: string,
+  ownerToken: string,
+  input: { label: string; role: EnrollAdminRole },
+): Promise<{ admin: EnrollAdminMember; token: string }> {
+  return requestJson<{ admin: EnrollAdminMember; token: string }>(
+    `/api/enroll/systems/${encodeId(systemId)}/admins`,
+    ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
+  )
+}
+
+/** 创建者撤销管理员；该凭证立即失效 */
+export async function revokeEnrollAdmin(
+  systemId: string,
+  ownerToken: string,
+  adminId: string,
+): Promise<void> {
+  await requestJson<{ ok: true; id: string }>(
+    `/api/enroll/systems/${encodeId(systemId)}/admins/${encodeId(adminId)}/revoke`,
+    ownerInit(ownerToken, { method: 'POST' }),
+  )
 }
 
 async function requestBlob(

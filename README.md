@@ -6,6 +6,12 @@
 
 ## 快速开始
 
+### 1. 下载 Release 版本（推荐）
+
+普通使用优先从 [GitHub Releases](https://github.com/luuton/coLANwrite/releases/latest) 下载最新版本。Windows 可直接下载便携版 `coLANwrite-portable-win-x64.zip`（如提供 `SHA256SUMS.txt` 可先校验），解压后双击 `coLANwrite.cmd`；首次运行按照提示执行一次 `trust-cert.cmd` 信任本地 CA。便携版已内置 Node.js、生产依赖和构建好的前端，目标电脑无需安装 Node/npm，详细说明见 [docs/portable.md](./docs/portable.md)。
+
+### 2. 从源码运行
+
 要求：Node.js >= 22.6、现代浏览器，并通过 HTTPS 访问。
 
 ```bash
@@ -35,10 +41,10 @@ macOS/Linux 与其他方式见 [docs/troubleshooting.md](./docs/troubleshooting.
 - **文档协作**支持短码入房、口令、只读观察者、远程光标、历史回放和[行内评论与回复](./docs/inline-comments.md)。支持 `.docx` 导入导出与 Markdown/HTML/PDF 导出。
 - **电子表格房间**支持多工作表、行列增删、[同表公式重算与下拉验证](./docs/sheet-calculation.md)。浏览器本地[导入导出 Excel](./docs/excel-export.md)，公式以结果值交换。
 - **在线收集表**：创建者与填写者分离，分片存储、跨片汇总、开放/关闭/归档、单行修改/删除与凭证一次性转移；支持 `.xlsx`/`.csv` 导出（大导出后台生成）。仅服务器模式可用。
-- **选课系统**支持[导入班级名单、候补与自动递补](./docs/waitlist.md)。创建者可以设置课程、学号规则和开放时间，导出并归档结果。名额由服务端串行裁决，仅服务器模式可用。
-- **离线与备份**：浏览器本地缓存离线可用，恢复后自动合并；支持 WebDAV 云备份（凭据只存本机浏览器）。
+- **选课系统**支持[导入班级名单、候补与自动递补](./docs/waitlist.md)。创建者可以设置课程、学号规则、开放时间与退课/退出候补二次确认策略，并按仅查看/可管理/可删除签发管理员凭证；支持导出与归档结果。名额由服务端串行裁决，仅服务器模式可用。
+- **离线与备份**：浏览器本地缓存离线可用，恢复后自动合并；支持 WebDAV 云备份（凭据只存本机浏览器），编辑器图片可上传到用户自己的 WebDAV（文档只存 URL）。
 - **界面与主题**：支持浅色/暗色主题切换（默认跟随系统、本机记忆偏好），桌面与移动端响应式布局、44px 触控热区与键盘/读屏可访问性；文档纸张在暗色模式下保持浅色以保证既有文字色与高亮可读。详见 [docs/ui-theme.md](./docs/ui-theme.md)。
-- **本地 MCP**：通过 stdio 向 Claude Code 等客户端暴露房间、收集表、选课与导出工具。配置见 [docs/mcp.md](./docs/mcp.md) 与 [.mcp.example.json](./.mcp.example.json)。
+- **本地 / 远程 MCP**：默认通过 stdio 向 Claude Code 等客户端暴露房间、收集表、选课与导出工具，也可启用可选 Streamable HTTP（专用令牌、默认回环绑定）。配置见 [docs/mcp.md](./docs/mcp.md) 与 [.mcp.example.json](./.mcp.example.json)。
 
 ## 两种运行模式
 

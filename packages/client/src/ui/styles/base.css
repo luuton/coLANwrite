@@ -267,6 +267,11 @@ html[data-theme="dark"] {
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* 各标签页/路由内容高度不同时会切换页面滚动条；始终预留滚动条槽位，避免居中页面与顶栏左右抖动。 */
+html { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) {
+  html { overflow-y: scroll; }
+}
 
 body {
   font-family: var(--font);

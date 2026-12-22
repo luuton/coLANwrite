@@ -23,6 +23,7 @@ import { SiteFooter } from '../SiteFooter.tsx'
 import { withBackendQuery } from '../navigation.ts'
 import { AppIcon, Icon } from '../LobbyIcons.tsx'
 import { ManagementNav, ManagementPageHeader } from '../ManagementPageHeader.tsx'
+import { ManagementWorkbench } from '../WorkbenchShell.tsx'
 import { ManagementPermissionHelp } from '../ManagementPermissionHelp.tsx'
 import { OwnedFeatureList } from '../OwnedFeatureList.tsx'
 import { OwnerTransferGenerator, OwnerTransferRedeemForm } from '../OwnerTransferPanels.tsx'
@@ -261,44 +262,46 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
 
   if (isCreatePage) {
     return (
-      <main className="collect-page collect-landing">
-        <ManagementPageHeader
-          kind="collect"
-          title="新建收集表"
-          description="设置填写列并预览表单，创建后即可分享链接。"
-          links={[{ href: '/collect', label: '返回收集表管理' }]}
-        />
-        <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
-        <SiteFooter />
-      </main>
+      <ManagementWorkbench kind="collect">
+        <div className="collect-page collect-landing">
+          <ManagementPageHeader
+            kind="collect"
+            title="新建收集表"
+            description="设置填写列并预览表单，创建后即可分享链接。"
+            links={[{ href: '/collect', label: '返回收集表管理' }]}
+          />
+          <FormBuilder busy={creating} error={createError} initialTitle={initialTitle} onCreate={handleCreate} />
+          <SiteFooter />
+        </div>
+      </ManagementWorkbench>
     )
   }
 
   return (
-    <div className="collect-page collect-landing">
-      <ManagementPageHeader
-        kind="collect"
-        title="收集表管理"
-        description="创建并分享表单，集中管理和导出收集结果。"
-        links={[{ href: '/', label: '工作台' }]}
-        action={(
-          <a
-            className="btn btn-primary collect-create-link"
-            href={withBackendQuery('/collect/new')}
-            aria-disabled={exportBusy || undefined}
-            onClick={(event) => {
-              if (exportBusy) {
-                event.preventDefault()
-                setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
-              }
-            }}
-          >
-            ＋ 新建收集表
-          </a>
-        )}
-      />
+    <ManagementWorkbench kind="collect">
+      <div className="collect-page collect-landing">
+        <ManagementPageHeader
+          kind="collect"
+          title="收集表管理"
+          description="创建并分享表单，集中管理和导出收集结果。"
+          action={(
+            <a
+              className="btn btn-primary collect-create-link"
+              href={withBackendQuery('/collect/new')}
+              aria-disabled={exportBusy || undefined}
+              onClick={(event) => {
+                if (exportBusy) {
+                  event.preventDefault()
+                  setExportNotice({ kind: 'error', text: '正在导出所选收集表，请等待当前导出完成后再新建，避免中断打包下载。' })
+                }
+              }}
+            >
+              ＋ 新建收集表
+            </a>
+          )}
+        />
 
-      <main className="management-grid">
+        <div className="management-grid">
         <section className="lobby-card management-list">
           <div className="collect-list-head">
             <h2>我创建的收集表 <span>{owned.length}</span></h2>
@@ -402,10 +405,11 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
             hint="管理凭证丢失不影响已分享的填写链接；填写者仍可继续提交。"
           />
         </aside>
-      </main>
+        </div>
 
-      <SiteFooter />
-    </div>
+        <SiteFooter />
+      </div>
+    </ManagementWorkbench>
   )
 }
 
@@ -413,7 +417,8 @@ export function CollectPage() {
   const { name: userName, displayName, color: userColor, setName } = useUserName()
   const [activeCode, setActiveCode] = useState<string | null>(readInitialFormCode)
   const [initialTitle] = useState<string | undefined>(readInitialTitle)
-  const [ownerToken, setOwnerToken] = useState<string | null>(null)
+  const [ownerToken, setOwnerToken] = useState<string | null>(() =>
+    activeCode ? getOwnedFeatureToken('collect', activeCode) : null)
   const [ownerForm, setOwnerForm] = useState<CollectForm | null>(null)
   const [publicForm, setPublicForm] = useState<CollectPublicForm | null>(null)
   const [loadError, setLoadError] = useState<{ text: string; auth: boolean } | null>(null)
@@ -518,50 +523,70 @@ export function CollectPage() {
   }, [activeCode])
 
   if (activeCode && loadError) {
+    const card = (
+      <section className="collect-state-card">
+        <AppIcon kind="collect" size={54} />
+        <h1>无法打开收集表</h1>
+        <p className="field-error" role="alert">{loadError.text}</p>
+        <p className="collect-muted">收集表短码：{activeCode}</p>
+        <div className="collect-state-actions">
+          <button type="button" className="btn btn-primary" onClick={retryLoad}>重试</button>
+          {loadError.auth && (
+            <button type="button" className="btn btn-secondary" onClick={openAsFiller}>
+              改为填写者身份打开
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost" onClick={backToList}>返回收集表入口</button>
+        </div>
+      </section>
+    )
+    if (loadError.auth || ownerToken) {
+      return (
+        <ManagementWorkbench kind="collect">
+          <div className="collect-page collect-state-page">
+            <ManagementPageHeader
+              kind="collect"
+              title="收集表管理"
+              description="无法打开当前收集表。"
+              links={[{ href: '/collect', label: '返回收集表管理' }]}
+            />
+            {card}
+          </div>
+        </ManagementWorkbench>
+      )
+    }
     return (
       <main className="collect-page collect-state-page">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
-        <section className="collect-state-card">
-          <AppIcon kind="collect" size={54} />
-          <h1>无法打开收集表</h1>
-          <p className="field-error" role="alert">{loadError.text}</p>
-          <p className="collect-muted">收集表短码：{activeCode}</p>
-          <div className="collect-state-actions">
-            <button type="button" className="btn btn-primary" onClick={retryLoad}>重试</button>
-            {loadError.auth && (
-              <button type="button" className="btn btn-secondary" onClick={openAsFiller}>
-                改为填写者身份打开
-              </button>
-            )}
-            <button type="button" className="btn btn-ghost" onClick={backToList}>返回收集表入口</button>
-          </div>
-        </section>
+        {card}
       </main>
     )
   }
 
   if (ownerForm && ownerToken) {
     return (
-      <main className="collect-page collect-page-workspace">
-        <CollectWorkspace
-          key={ownerForm.id}
-          form={ownerForm}
-          userName={userName}
-          displayName={displayName}
-          userColor={userColor}
-          onNameChange={setName}
-          mode="ws"
-          ownerToken={ownerToken}
-          onExit={backToList}
-        />
-        <OwnerTransferGenerator
-          kind="collect"
-          id={ownerForm.id}
-          ownerToken={ownerToken}
-          compact
-          buttonLabel="生成转移码"
-        />
-      </main>
+      <ManagementWorkbench kind="collect">
+        <div className="collect-page collect-page-workspace">
+          <CollectWorkspace
+            key={ownerForm.id}
+            form={ownerForm}
+            userName={userName}
+            displayName={displayName}
+            userColor={userColor}
+            onNameChange={setName}
+            mode="ws"
+            ownerToken={ownerToken}
+            onExit={backToList}
+          />
+          <OwnerTransferGenerator
+            kind="collect"
+            id={ownerForm.id}
+            ownerToken={ownerToken}
+            compact
+            buttonLabel="生成转移码"
+          />
+        </div>
+      </ManagementWorkbench>
     )
   }
 
@@ -577,14 +602,32 @@ export function CollectPage() {
   }
 
   if (activeCode) {
+    const loadingCard = (
+      <section className="collect-state-card">
+        <AppIcon kind="collect" size={54} />
+        <h1>收集表</h1>
+        <p className="collect-muted" role="status">正在加载收集表 {activeCode}…</p>
+      </section>
+    )
+    if (ownerToken) {
+      return (
+        <ManagementWorkbench kind="collect">
+          <div className="collect-page collect-state-page">
+            <ManagementPageHeader
+              kind="collect"
+              title="收集表管理"
+              description="正在加载收集表。"
+              links={[{ href: '/collect', label: '返回收集表管理' }]}
+            />
+            {loadingCard}
+          </div>
+        </ManagementWorkbench>
+      )
+    }
     return (
       <main className="collect-page collect-state-page">
         <ManagementNav links={[{ href: '/', label: '工作台' }]} />
-        <section className="collect-state-card">
-          <AppIcon kind="collect" size={54} />
-          <h1>收集表</h1>
-          <p className="collect-muted" role="status">正在加载收集表 {activeCode}…</p>
-        </section>
+        {loadingCard}
       </main>
     )
   }

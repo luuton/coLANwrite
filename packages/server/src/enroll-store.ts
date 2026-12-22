@@ -19,18 +19,23 @@ import {
   MAX_COURSES,
   MAX_COURSE_CAPACITY,
   MAX_COURSE_WAITLIST,
+  MAX_ENROLL_ADMINS,
+  MAX_ENROLL_ADMIN_LABEL_LENGTH,
   MAX_ENROLL_ALLOWLIST,
   MAX_ENROLL_NONCES,
   MAX_ENROLL_SYSTEMS,
   MAX_ENROLL_TITLE_LENGTH,
   MAX_STUDENT_ID_HINT_LENGTH,
+  isEnrollAdminRole,
   isValidCapacity,
   isValidCourseId,
   isValidNonce,
+  normalizeEnrollAdminLabel,
   normalizeEnrollTitle,
   normalizeStudentIdCandidate,
   normalizeStudentIdHint,
   validateStudentIdPattern,
+  type EnrollAdminRole,
   type EnrollFailureReason,
   type EnrollPhase,
   type EnrollResponse,
@@ -68,6 +73,15 @@ export interface NonceEntry {
   ts: number
 }
 
+export interface EnrollAdminRecord {
+  id: string
+  label: string
+  role: EnrollAdminRole
+  /** 管理员 token 摘要（与创建者凭证同样只存 SHA-256 摘要） */
+  tokenHash: string
+  createdAt: number
+}
+
 export interface SystemRecord {
   id: string
   title: string
@@ -87,6 +101,11 @@ export interface SystemRecord {
   studentIdHint: string
   /** 允许名单（学号列表）；空数组表示未启用名单，任何符合正则的学号都可识别 */
   allowedStudentIds: string[]
+  /** 学生端二次确认策略（默认均为 true，兼容旧数据） */
+  confirmDrop: boolean
+  confirmCancelWaitlist: boolean
+  /** 非创建者的管理成员（按角色授权，不保存明文凭证） */
+  admins: EnrollAdminRecord[]
   courses: CourseRecord[]
   /**
    * 系统实例标识：随系统创建生成并持久化。
@@ -103,6 +122,7 @@ export interface StoredFile {
 export const LEGACY_SYSTEM_ID = 'ARCH24'
 const LEGACY_SYSTEM_TITLE = '旧版选课系统（存档）'
 const OWNER_HASH_RE = /^[0-9a-f]{64}$/
+const ADMIN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 const CHECKSUM_RE = /^[0-9a-f]{64}$/
 const INSTANCE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 const SNAPSHOT_VERSION = 2
@@ -220,6 +240,9 @@ export function serializeSystem(system: SystemRecord): Record<string, unknown> {
     studentIdPattern: system.studentIdPattern,
     studentIdHint: system.studentIdHint,
     allowedStudentIds: [...system.allowedStudentIds],
+    confirmDrop: system.confirmDrop,
+    confirmCancelWaitlist: system.confirmCancelWaitlist,
+    admins: system.admins.map(cloneAdminRecord),
     courses: system.courses.map(cloneCourse),
     instanceId: system.instanceId,
   }
@@ -251,10 +274,15 @@ export function cloneCourse(course: CourseRecord): CourseRecord {
   return { ...course, roster: [...course.roster], waitlist: [...course.waitlist] }
 }
 
+export function cloneAdminRecord(admin: EnrollAdminRecord): EnrollAdminRecord {
+  return { ...admin }
+}
+
 export function cloneSystemRecord(system: SystemRecord): SystemRecord {
   return {
     ...system,
     allowedStudentIds: [...system.allowedStudentIds],
+    admins: (system.admins ?? []).map(cloneAdminRecord),
     courses: system.courses.map(cloneCourse),
   }
 }
@@ -488,6 +516,42 @@ export function parseStoredSystem(value: unknown): SystemRecord {
   } else {
     throw new Error('选课系统实例标识格式不正确')
   }
+  // 旧数据没有二次确认策略：保持既有始终确认的行为
+  const parseConfirmFlag = (raw: unknown, label: string): boolean => {
+    if (raw === undefined) return true
+    if (typeof raw !== 'boolean') throw new Error(`${label}格式不正确`)
+    return raw
+  }
+  const confirmDrop = parseConfirmFlag(value.confirmDrop, '退课二次确认策略')
+  const confirmCancelWaitlist = parseConfirmFlag(value.confirmCancelWaitlist, '退出候补二次确认策略')
+  const admins: EnrollAdminRecord[] = []
+  if (value.admins !== undefined) {
+    if (!Array.isArray(value.admins) || value.admins.length > MAX_ENROLL_ADMINS) {
+      throw new Error('管理员列表格式不正确')
+    }
+    const seenIds = new Set<string>()
+    const seenHashes = new Set<string>()
+    for (const raw of value.admins) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('管理员记录格式不正确')
+      const item = raw as Record<string, unknown>
+      const adminId = item['id']
+      const label = normalizeEnrollAdminLabel(item['label'])
+      const role = item['role']
+      const tokenHash = item['tokenHash']
+      const createdAt = item['createdAt']
+      if (typeof adminId !== 'string' || !ADMIN_ID_RE.test(adminId) ||
+          label === null || label.length > MAX_ENROLL_ADMIN_LABEL_LENGTH ||
+          !isEnrollAdminRole(role) ||
+          typeof tokenHash !== 'string' || !OWNER_HASH_RE.test(tokenHash) ||
+          !isTimestamp(createdAt)) {
+        throw new Error('管理员记录格式不正确')
+      }
+      if (seenIds.has(adminId) || seenHashes.has(tokenHash)) throw new Error('管理员记录重复')
+      seenIds.add(adminId)
+      seenHashes.add(tokenHash)
+      admins.push({ id: adminId, label, role, tokenHash, createdAt })
+    }
+  }
   const courses = value.courses.map(parseCourse)
   if (phase !== 'closed' && courses.some(course => course.waitlist.length &&
     (phase !== 'open' || course.roster.length < course.capacity))) {
@@ -509,6 +573,9 @@ export function parseStoredSystem(value: unknown): SystemRecord {
     studentIdPattern,
     studentIdHint,
     allowedStudentIds,
+    confirmDrop,
+    confirmCancelWaitlist,
+    admins,
     courses,
     instanceId,
   }
@@ -537,6 +604,9 @@ function parseLegacyFile(data: Record<string, unknown>, now: number): StoredFile
     studentIdPattern: DEFAULT_STUDENT_ID_PATTERN,
     studentIdHint: '',
     allowedStudentIds: [],
+    confirmDrop: true,
+    confirmCancelWaitlist: true,
+    admins: [],
     courses,
     instanceId: legacySystemInstanceId(LEGACY_SYSTEM_ID, updatedAt),
   }]

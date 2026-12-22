@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
 import { handleLanAddresses } from './lan-addresses.ts'
 import {
-  handleEnrollApi, handleFormsApi, handleOwnerTransferApi,
+  handleEnrollApi, handleExportArchiveApi, handleFormsApi, handleOwnerTransferApi,
   getDefaultFeatureApiContext, type FeatureApiContext,
 } from './feature-api.ts'
 import { EnrollNotFoundError, EnrollPersistenceError, type EnrollService } from './enroll.ts'
@@ -227,6 +227,10 @@ async function handleRoomApi(
 
   // 选课配额与收集表业务接口（F14/F15）
   const featureContext = features?.featureContext ?? getDefaultFeatureApiContext()
+  if (await handleExportArchiveApi(req, res, pathname, {
+    enroll: features?.enroll,
+    forms: features?.forms,
+  }, featureContext)) return true
   if (await handleOwnerTransferApi(req, res, pathname, {
     enroll: features?.enroll,
     forms: features?.forms,
@@ -283,10 +287,11 @@ async function handleRoomApi(
     let title: string | undefined
     let password: string | undefined
     let kind: RoomKind = 'doc'
+    let unlisted = false
     try {
       const raw = await readBody(req)
       if (raw) {
-        const body = JSON.parse(raw) as { title?: unknown; password?: unknown; kind?: unknown }
+        const body = JSON.parse(raw) as { title?: unknown; password?: unknown; kind?: unknown; unlisted?: unknown }
         if (typeof body.title === 'string') title = body.title.slice(0, 80)
         if (typeof body.password === 'string' && body.password.length > 0) {
           const err = validatePassword(body.password)
@@ -296,6 +301,10 @@ async function handleRoomApi(
         if (body.kind !== undefined) {
           if (!isRoomKind(body.kind)) { json(res, 400, { error: '房间类型不合法' }); return true }
           kind = body.kind
+        }
+        if (body.unlisted !== undefined) {
+          if (typeof body.unlisted !== 'boolean') { json(res, 400, { error: '房间列表公开设置不合法' }); return true }
+          unlisted = body.unlisted
         }
       }
     } catch (error) {
@@ -310,7 +319,7 @@ async function handleRoomApi(
     const ownerHash = await hashPassword(ownerToken, 'owner')
 
     const room = registry.allocate(title, hash, ownerHash, (code) =>
-      features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true, kind)
+      features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true, kind, unlisted)
     if (!room) {
       log.warn('room-limit', { ip: requestIp(req) })
       json(res, 503, { error: '房间数量已达上限' })
@@ -322,6 +331,7 @@ async function handleRoomApi(
       kind: room.kind,
       ip: requestIp(req),
       hasPassword: hash !== null,
+      unlisted: room.unlisted,
     })
 
     json(res, 201, {
@@ -331,6 +341,7 @@ async function handleRoomApi(
       kind: room.kind,
       // 只回传「是否设了口令」，绝不回传口令或摘要
       hasPassword: room.passwordHash !== null,
+      unlisted: room.unlisted,
       // 仅此一次返回；客户端应存入 localStorage
       ownerToken,
     })
@@ -712,6 +723,7 @@ async function handleRoomApi(
       kind: room.kind,
       users: live ?? room.users,
       hasPassword: room.passwordHash !== null,
+      unlisted: room.unlisted,
     })
     return true
   }

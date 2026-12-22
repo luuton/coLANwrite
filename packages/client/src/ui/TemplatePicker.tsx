@@ -13,9 +13,10 @@ export function isTemplateChoice(choice: NewRoomChoice): choice is TemplateId {
   return !APP_TOOL_IDS.includes(choice)
 }
 
-/** 确认时附带的创建参数：目前仅选课系统使用已校验的标题 */
+/** 确认时附带的创建参数：选课系统标题与房间是否不公开在列表 */
 export interface NewRoomConfirmMeta {
   title?: string
+  unlisted?: boolean
 }
 
 interface TemplatePickerProps {
@@ -25,6 +26,8 @@ interface TemplatePickerProps {
   defaultEnrollTitle?: string
   /** 收集表/选课系统依赖服务端，P2P 模式下禁用 */
   allowServerApps?: boolean
+  /** 服务器模式才提供「不在房间列表中公开」选项 */
+  allowUnlisted?: boolean
   onCancel: () => void
   onConfirm: (choice: NewRoomChoice, password: string, meta?: NewRoomConfirmMeta) => void
 }
@@ -58,10 +61,12 @@ const APP_TOOLS: readonly AppToolOption[] = [
  * 默认停在「空白」，与旧行为一致。
  */
 export function TemplatePicker({
-  initial, password, defaultEnrollTitle, allowServerApps = true, onCancel, onConfirm,
+  initial, password, defaultEnrollTitle, allowServerApps = true, allowUnlisted = true,
+  onCancel, onConfirm,
 }: TemplatePickerProps) {
   const [selected, setSelected] = useState<NewRoomChoice>(initial)
   const [secret, setSecret] = useState(password)
+  const [unlisted, setUnlisted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [enrollTitle, setEnrollTitle] = useState(defaultEnrollTitle ?? '')
   const [enrollError, setEnrollError] = useState<string | null>(null)
@@ -91,7 +96,7 @@ export function TemplatePicker({
       onConfirm(selected, '', { title })
       return
     }
-    onConfirm(selected, value)
+    onConfirm(selected, value, supportsPassword && unlisted && allowUnlisted ? { unlisted: true } : undefined)
   }
   const confirmLabel = selected === 'tool:collect'
     ? '下一步：配置收集表'
@@ -216,6 +221,13 @@ export function TemplatePicker({
         </label>
       )}
       {supportsPassword && error && <p className="field-error" id="new-room-password-error" role="alert">{error}</p>}
+      {supportsPassword && allowUnlisted && (
+        <label className="create-visibility">
+          <input type="checkbox" checked={unlisted} onChange={event => setUnlisted(event.target.checked)} />
+          <span>不在房间列表中公开</span>
+          <small>仅凭短码或邀请链接加入</small>
+        </label>
+      )}
       <div className="dialog-actions">
         <button type="button" className="btn-ghost" onClick={onCancel}>取消</button>
         <button type="button" className="btn-primary" onClick={confirm}>{confirmLabel}</button>

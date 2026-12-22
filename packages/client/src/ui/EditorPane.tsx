@@ -16,6 +16,8 @@ interface EditorPaneProps {
   author: string
   editable: boolean
   loading: boolean
+  /** 当前房间号，用于把上传的图片归档到对应 WebDAV 子目录 */
+  room?: string
   /** 正在跟随的协作者名称；null/未传表示未开启跟随视角 */
   followName?: string | null
   onStopFollow?: () => void
@@ -36,7 +38,7 @@ const CharacterTotal = memo(function CharacterTotal({ editor }: { editor: Editor
   return <span className="editor-count">{doc && counter ? counter.characters() : 0} 字</span>
 })
 
-export const EditorPane = memo(function EditorPane({ editor, doc, author, editable, loading, followName = null, onStopFollow }: EditorPaneProps) {
+export const EditorPane = memo(function EditorPane({ editor, doc, author, editable, loading, room, followName = null, onStopFollow }: EditorPaneProps) {
   // 查找替换条的开/关（Ctrl+F 或页脚「查找」按钮打开）
   const [findOpen, setFindOpen] = useState(false)
   const findReturnFocusRef = useRef<HTMLElement | null>(null)
@@ -95,7 +97,7 @@ export const EditorPane = memo(function EditorPane({ editor, doc, author, editab
 
   return (
     <div className="editor-pane" style={{ '--paper': pageThemeValue(paper) } as CSSProperties}>
-      <Toolbar editor={editor} disabled={!editable} paper={paper} onPaperChange={changePaper} />
+      <Toolbar editor={editor} disabled={!editable} paper={paper} onPaperChange={changePaper} room={room} />
       {findOpen && editor && (
         <FindBar editor={editor} editable={editable} onClose={closeFind} />
       )}

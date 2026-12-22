@@ -70,18 +70,21 @@ function digest(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value))
 }
 
-const ROOM_STORE_VERSION = 2
+const ROOM_STORE_VERSION = 3
 
 function parseRoom(value: unknown, version: number): StoredRoom {
   if (!value || typeof value !== 'object') throw new Error('房间记录格式不正确')
   const room = value as Record<string, unknown>
   // 版本 1 没有 kind 字段，按普通文档处理；一旦出现就必须是合法值。
   const kind = room.kind === undefined ? (version === 1 ? 'doc' : undefined) : room.kind
+  // 版本 1/2 没有 unlisted 字段，按公开在房间列表处理；版本 3 起必须显式保存。
+  const unlisted = room.unlisted === undefined ? (version < 3 ? false : undefined) : room.unlisted
   if (
     typeof room.code !== 'string' || !isValidShortCode(room.code) ||
     room.code !== room.code.toUpperCase() || room.name !== room.code ||
     typeof room.title !== 'string' || room.title.length > 80 ||
     !isRoomKind(kind) ||
+    typeof unlisted !== 'boolean' ||
     !timestamp(room.createdAt) || !timestamp(room.updatedAt) ||
     !nullableTimestamp(room.idleSince) || !nullableTimestamp(room.closedAt) ||
     !digest(room.passwordHash) || !digest(room.ownerHash) ||
@@ -99,6 +102,7 @@ function parseRoom(value: unknown, version: number): StoredRoom {
     idleSince: room.idleSince,
     passwordHash: room.passwordHash,
     ownerHash: room.ownerHash,
+    unlisted,
     closed: room.closed,
     closedAt: room.closedAt,
   }
@@ -120,7 +124,8 @@ export class FileRoomStore {
       const data = JSON.parse(readFileSync(this.filePath, 'utf8')) as Record<string, unknown> | null
       const version = data?.version
       const rawRooms = data?.rooms
-      if ((version !== 1 && version !== ROOM_STORE_VERSION) || !Array.isArray(rawRooms) || rawRooms.length > 500) {
+      if ((version !== 1 && version !== 2 && version !== ROOM_STORE_VERSION) ||
+          !Array.isArray(rawRooms) || rawRooms.length > 500) {
         throw new Error('房间注册表版本或格式不支持')
       }
       const rooms = rawRooms.map((room) => parseRoom(room, version))

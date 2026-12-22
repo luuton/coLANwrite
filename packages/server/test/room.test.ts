@@ -26,6 +26,23 @@ test('allocate 支持指定房间类型且默认 doc', () => {
   assert.equal(r.get(sheet.code)?.kind, 'sheet')
 })
 
+test('不公开房间不出现在公开列表，但可按短码获取并进入管理列表', () => {
+  const r = new RoomRegistry()
+  const hidden = r.allocate('隐藏房间', null, 'h', undefined, 'doc', true)!
+  const visible = r.allocate('公开房间')!
+  assert.equal(hidden.unlisted, true)
+  assert.equal(visible.unlisted, false)
+  const listed = r.list().map((room) => room.code)
+  assert.ok(!listed.includes(hidden.code), '不公开房间不应出现在公开列表')
+  assert.ok(listed.includes(visible.code))
+  assert.equal(r.get(hidden.code)?.unlisted, true)
+  assert.equal(r.adminList().find((room) => room.code === hidden.code)?.unlisted, true)
+  assert.equal(r.adminList().find((room) => room.code === visible.code)?.unlisted, false)
+  // 后续 ensure（连接建立）不得把它变回公开
+  assert.equal(r.ensure(hidden.code)?.unlisted, true)
+  assert.ok(!r.list().some((room) => room.code === hidden.code))
+})
+
 test('ensure 拒绝非法短码', () => {
   const r = new RoomRegistry()
   assert.equal(r.ensure('ABC23'), null)

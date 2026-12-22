@@ -20,6 +20,11 @@ export interface WebDavConfig {
   path: string
   /** 同时在同目录保存一份可读的 .json 副本 */
   alsoJson: boolean
+  /**
+   * 图片公共访问地址前缀（可选），用于把上传到 WebDAV 的图片映射成可公开读取的 URL。
+   * 留空时不写入配置对象，保持旧版本配置结构兼容。
+   */
+  imagePublicBase?: string
 }
 
 export const WEBDAV_CONFIG_KEY = 'colanwrite:webdav'
@@ -121,6 +126,37 @@ function parseBaseUrl(raw: string): URL {
   return parsed
 }
 
+/** 规范化图片公共访问地址前缀：只接受 http(s)，拒绝凭据/参数，去掉末尾斜杠。空字符串抛错。 */
+export function normalizeImagePublicBase(raw: string): string {
+  const text = raw.trim()
+  if (!text) {
+    throw new WebDavError('config', '图片公共访问地址前缀不能为空；不需要请留空。')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(text)
+  } catch {
+    throw new WebDavError(
+      'config',
+      '图片公共访问地址前缀格式不正确，示例：https://img.example.com/images',
+    )
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new WebDavError('config', '图片公共访问地址前缀只支持 http:// 或 https://。')
+  }
+  if (parsed.username || parsed.password) {
+    throw new WebDavError('config', '图片公共访问地址前缀不能包含用户名或密码。')
+  }
+  if (parsed.search || parsed.hash) {
+    throw new WebDavError('config', '图片公共访问地址前缀只填写目录地址，不要带 ? 或 # 参数。')
+  }
+  if (!parsed.hostname) {
+    throw new WebDavError('config', '图片公共访问地址前缀缺少主机名。')
+  }
+  const stripped = parsed.toString().replace(/\/+$/, '')
+  return stripped || parsed.origin
+}
+
 /**
  * 校验并规范化配置。保存与表单提交都走这里，避免把半截配置存进 localStorage。
  * 出错抛 WebDavError('config')，消息可直接展示给用户。
@@ -151,6 +187,8 @@ export function normalizeWebDavConfig(
     path,
     alsoJson: input.alsoJson === true,
   }
+  const rawImageBase = typeof input.imagePublicBase === 'string' ? input.imagePublicBase.trim() : ''
+  if (rawImageBase) config.imagePublicBase = normalizeImagePublicBase(rawImageBase)
   if (options.room) resolveWebDavTarget(config, options.room)
   return config
 }
@@ -240,6 +278,7 @@ export function loadWebDavConfig(storage: WebDavStorage | null = defaultStorage(
       password: parsed.password,
       path: typeof parsed.path === 'string' ? parsed.path : DEFAULT_WEBDAV_PATH,
       alsoJson: parsed.alsoJson === true,
+      imagePublicBase: typeof parsed.imagePublicBase === 'string' ? parsed.imagePublicBase : undefined,
     })
   } catch {
     return null
@@ -324,7 +363,7 @@ function responseError(res: Response, action: 'put' | 'get', origin?: string): W
     )
   }
   if (status === 413) {
-    return new WebDavError('http', '备份文件过大，WebDAV 服务拒绝接收。', { status })
+    return new WebDavError('http', '上传文件过大，WebDAV 服务拒绝接收。', { status })
   }
   if (status === 423) {
     return new WebDavError('http', '远端文件被锁定，请稍后重试。', { status })
@@ -534,4 +573,185 @@ export async function restoreDocument(options: RestoreOptions): Promise<RestoreR
     lastModified: res.headers.get('last-modified'),
     elapsedMs: Math.max(0, now() - startedAt),
   }
+}
+
+/* ========== 图片上传到用户自己的 WebDAV ========== */
+
+export const MAX_WEBDAV_IMAGE_BYTES = 5 * 1024 * 1024
+export const WEBDAV_IMAGE_FOLDER = 'colanwrite-images'
+/** 供 <input type="file" accept> 使用，与后端白名单保持一致 */
+export const WEBDAV_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+
+const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+
+function normalizeImageMimeType(raw: string): string | null {
+  const mime = raw.split(';')[0]?.trim().toLowerCase() ?? ''
+  return Object.prototype.hasOwnProperty.call(IMAGE_MIME_EXTENSIONS, mime) ? mime : null
+}
+
+function sanitizePathSegment(raw: string, fallback: string, maxLength = 40): string {
+  const cleaned = raw
+    .normalize('NFC')
+    .replace(/[\u0000-\u001f\u007f]/g, '-')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/[\/\\:*?"<>|]/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, maxLength)
+    .replace(/^[.-]+|[.-]+$/g, '')
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback
+  return cleaned
+}
+
+function sanitizeImageStem(filename: string): string {
+  const base = filename.replace(/\\/g, '/').split('/').pop() ?? ''
+  return sanitizePathSegment(base.replace(/\.[a-z0-9]{1,8}$/i, ''), 'image', 32)
+}
+
+function randomToken(length = 8): string {
+  const bytes = new Uint8Array(Math.ceil(length / 2))
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  let hex = ''
+  for (let i = 0; i < bytes.length; i += 1) hex += bytes[i]!.toString(16).padStart(2, '0')
+  return hex.slice(0, Math.max(1, length))
+}
+
+/** 把公共访问前缀与相对路径合成为图片 URL，逐段编码并拒绝 . / .. 与控制字符。 */
+export function composeWebDavImageUrl(publicBase: string, relativePath: string): string {
+  const base = normalizeImagePublicBase(publicBase)
+  const raw = relativePath.trim()
+  if (!raw) throw new WebDavError('config', '图片相对路径不能为空。')
+  const { segments } = splitPathTemplate(raw)
+  if (segments.length === 0) throw new WebDavError('config', '图片相对路径不能为空。')
+  return `${base}/${encodePathSegments(segments).join('/')}`
+}
+
+export interface ResolveImageUploadOptions {
+  config: WebDavConfig
+  file: Pick<Blob, 'size' | 'type'>
+  filename: string
+  room?: string
+  /** 覆盖 config.imagePublicBase；传 null 表示显式不使用公共前缀 */
+  publicUrlBase?: string | null
+  now?: () => number
+  random?: () => string
+}
+
+export interface ResolvedImageUpload {
+  /** 写入文档的公开 http(s) 图片地址 */
+  url: string
+  /** 相对 WebDAV 目录的路径（未编码，供界面显示） */
+  relativePath: string
+  /** 实际 PUT 到的 WebDAV 文件地址 */
+  fileUrl: string
+  contentType: string
+  bytes: number
+  uploadedAt: number
+  /** 是否使用了图片公共访问前缀；false 时链接即 WebDAV 文件地址，需服务允许匿名读取 */
+  usesPublicBase: boolean
+}
+
+/**
+ * 校验图片并计算唯一上传路径，不发起网络请求（便于测试与复用）。
+ * 文件类型只认 MIME 白名单，扩展名由 MIME 推导，不信任原文件名。
+ */
+export function resolveImageUpload(options: ResolveImageUploadOptions): ResolvedImageUpload {
+  const { config, file, filename } = options
+  const mime = normalizeImageMimeType(file.type)
+  if (!mime) {
+    throw new WebDavError(
+      'invalid-payload',
+      '只支持 PNG、JPEG、WebP、GIF 图片，不支持 SVG 或其他文件类型。',
+    )
+  }
+  if (!(file.size > 0)) {
+    throw new WebDavError('invalid-payload', '图片文件是空的，请重新选择。')
+  }
+  if (file.size > MAX_WEBDAV_IMAGE_BYTES) {
+    const limitMb = Math.round((MAX_WEBDAV_IMAGE_BYTES / 1024 / 1024) * 10) / 10
+    throw new WebDavError(
+      'invalid-payload',
+      `图片超过 ${limitMb} MB 大小限制，请压缩后再上传。`,
+    )
+  }
+
+  const base = parseBaseUrl(config.url)
+  const roomSegment = sanitizePathSegment(options.room ?? '', 'docs')
+  const extension = IMAGE_MIME_EXTENSIONS[mime]!
+  const now = options.now ?? (() => Date.now())
+  const uploadedAt = now()
+  const timestamp = Math.max(0, Math.trunc(uploadedAt))
+  const rawRandom = (options.random ?? (() => randomToken(8)))().replace(/[^a-z0-9]/gi, '').toLowerCase()
+  const unique = rawRandom || randomToken(8)
+  const stem = sanitizeImageStem(filename)
+  const storedName = `${timestamp}-${unique}-${stem}.${extension}`
+
+  const segments = [WEBDAV_IMAGE_FOLDER, roomSegment, storedName]
+  const relativePath = segments.join('/')
+  const encoded = encodePathSegments(segments)
+  const fileUrl = new URL(base.toString())
+  fileUrl.pathname = base.pathname + encoded.join('/')
+  fileUrl.search = ''
+  fileUrl.hash = ''
+
+  const rawPublicBase = options.publicUrlBase === undefined
+    ? config.imagePublicBase
+    : options.publicUrlBase
+  const publicBase = typeof rawPublicBase === 'string' && rawPublicBase.trim()
+    ? normalizeImagePublicBase(rawPublicBase)
+    : null
+  const url = publicBase
+    ? composeWebDavImageUrl(publicBase, relativePath)
+    : fileUrl.toString()
+
+  return {
+    url,
+    relativePath,
+    fileUrl: fileUrl.toString(),
+    contentType: mime,
+    bytes: file.size,
+    uploadedAt,
+    usesPublicBase: publicBase !== null,
+  }
+}
+
+export interface UploadImageOptions extends WebDavRequestOptions {
+  config: WebDavConfig
+  file: Blob
+  filename: string
+  room?: string
+  publicUrlBase?: string | null
+  random?: () => string
+}
+
+export type UploadImageResult = ResolvedImageUpload
+
+/**
+ * 把单张图片 PUT 到用户自己的 WebDAV。
+ * 文档里只保存返回的 http(s) URL，不上传任何图片内容到 coLANwrite 服务端。
+ */
+export async function uploadWebDavImage(options: UploadImageOptions): Promise<UploadImageResult> {
+  const resolved = resolveImageUpload(options)
+  const auth = authHeaders(options.config)
+  await request(
+    resolved.fileUrl,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': resolved.contentType, ...auth },
+      body: options.file,
+    },
+    options,
+    'put',
+  )
+  return resolved
 }
