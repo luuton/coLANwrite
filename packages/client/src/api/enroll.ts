@@ -1,19 +1,17 @@
-import { resolveBackend } from '@colanwrite/shared'
 import type {
   EnrollActionRequest, EnrollAdminMember, EnrollAdminRole, EnrollAdminState,
   EnrollCourseSeed, EnrollCourseState, EnrollCourseUpdateInput, EnrollIdentifyRequest,
   EnrollIdentifyResponse, EnrollPublicState, EnrollResponse, EnrollSystem,
 } from '@colanwrite/shared/enroll'
+import { resolveApiOrigin, resolveApiWsOrigin } from './origin.ts'
 
 /** 与房间 API 相同：前端可能由静态站托管，接口地址跟随 resolveBackend() */
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
-function wsBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.wsOrigin : ''
+function wsBase(origin?: string): string {
+  return resolveApiWsOrigin(origin)
 }
 
 export class EnrollApiError extends Error {
@@ -39,6 +37,7 @@ async function requestJson<T>(
   path: string,
   init: RequestInit = {},
   externalSignal?: AbortSignal,
+  origin?: string,
 ): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -46,7 +45,7 @@ async function requestJson<T>(
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -84,11 +83,14 @@ function isPublicState(value: unknown): value is EnrollPublicState {
     !!state.system && typeof state.system.id === 'string' && typeof state.system.title === 'string'
 }
 
-export async function createEnrollSystem(title: string): Promise<{ system: EnrollSystem; ownerToken: string }> {
+export async function createEnrollSystem(
+  title: string,
+  origin?: string,
+): Promise<{ system: EnrollSystem; ownerToken: string }> {
   return requestJson<{ system: EnrollSystem; ownerToken: string }>('/api/enroll/systems', {
     method: 'POST',
     body: JSON.stringify({ title }),
-  })
+  }, undefined, origin)
 }
 
 /** 学生端公开快照；携带 identityToken 时只额外返回本人的选课状态 */
@@ -96,12 +98,14 @@ export async function fetchPublicEnrollState(
   systemId: string,
   identityToken?: string | null,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<EnrollPublicState> {
   const headers = identityToken ? { Authorization: `Bearer ${identityToken}` } : undefined
   const data = await requestJson<{ state: EnrollPublicState }>(
     `/api/enroll/systems/${encodeId(systemId)}/public`,
     { headers },
     signal,
+    origin,
   )
   if (!isPublicState(data.state)) throw new EnrollApiError(200, '课程信息异常，请稍后重试')
   return data.state
@@ -111,10 +115,13 @@ export async function fetchPublicEnrollState(
 export async function identifyEnrollStudent(
   systemId: string,
   input: EnrollIdentifyRequest,
+  origin?: string,
 ): Promise<EnrollIdentifyResponse> {
   return requestJson<EnrollIdentifyResponse>(
     `/api/enroll/systems/${encodeId(systemId)}/identify`,
     { method: 'POST', body: JSON.stringify(input) },
+    undefined,
+    origin,
   )
 }
 
@@ -122,11 +129,13 @@ export async function fetchAdminEnrollState(
   systemId: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<EnrollAdminState> {
   const data = await requestJson<{ state: EnrollAdminState }>(
     `/api/enroll/systems/${encodeId(systemId)}/admin`,
     ownerInit(ownerToken),
     signal,
+    origin,
   )
   return data.state
 }
@@ -135,10 +144,13 @@ export async function addEnrollCourse(
   systemId: string,
   ownerToken: string,
   input: EnrollCourseSeed,
+  origin?: string,
 ): Promise<EnrollCourseState> {
   const data = await requestJson<{ course: EnrollCourseState }>(
     `/api/enroll/systems/${encodeId(systemId)}/courses`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
+    undefined,
+    origin,
   )
   return data.course
 }
@@ -148,10 +160,13 @@ export async function updateEnrollCourse(
   ownerToken: string,
   courseId: string,
   input: EnrollCourseUpdateInput,
+  origin?: string,
 ): Promise<EnrollCourseState> {
   const data = await requestJson<{ course: EnrollCourseState }>(
     `/api/enroll/systems/${encodeId(systemId)}/courses/${encodeId(courseId)}/update`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
+    undefined,
+    origin,
   )
   return data.course
 }
@@ -160,27 +175,42 @@ export async function removeEnrollCourse(
   systemId: string,
   ownerToken: string,
   courseId: string,
+  origin?: string,
 ): Promise<void> {
   await requestJson<{ ok: true }>(
     `/api/enroll/systems/${encodeId(systemId)}/courses/${encodeId(courseId)}/remove`,
     ownerInit(ownerToken, { method: 'POST' }),
+    undefined,
+    origin,
   )
 }
 
 /** 创建者手动开始选课（未开始→进行中） */
-export async function startEnrollSystem(systemId: string, ownerToken: string): Promise<EnrollSystem> {
+export async function startEnrollSystem(
+  systemId: string,
+  ownerToken: string,
+  origin?: string,
+): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/start`,
     ownerInit(ownerToken, { method: 'POST' }),
+    undefined,
+    origin,
   )
   return data.system
 }
 
 /** 创建者关闭选课（未开始/进行中→已结束），关闭后不可重新开始 */
-export async function closeEnrollSystem(systemId: string, ownerToken: string): Promise<EnrollSystem> {
+export async function closeEnrollSystem(
+  systemId: string,
+  ownerToken: string,
+  origin?: string,
+): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/close`,
     ownerInit(ownerToken, { method: 'POST' }),
+    undefined,
+    origin,
   )
   return data.system
 }
@@ -190,10 +220,13 @@ export async function scheduleEnrollStart(
   systemId: string,
   ownerToken: string,
   startAt: number | null,
+  origin?: string,
 ): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/schedule`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ startAt }) }),
+    undefined,
+    origin,
   )
   return data.system
 }
@@ -203,19 +236,28 @@ export async function scheduleEnrollClose(
   systemId: string,
   ownerToken: string,
   closeAt: number | null,
+  origin?: string,
 ): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/schedule-close`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ closeAt }) }),
+    undefined,
+    origin,
   )
   return data.system
 }
 
 /** 创建者删除整个选课系统；成功后服务端课程、名单、名额与身份 token 均失效 */
-export async function deleteEnrollSystem(systemId: string, ownerToken: string): Promise<void> {
+export async function deleteEnrollSystem(
+  systemId: string,
+  ownerToken: string,
+  origin?: string,
+): Promise<void> {
   await requestJson<{ ok: true; id: string }>(
     `/api/enroll/systems/${encodeId(systemId)}/delete`,
     ownerInit(ownerToken, { method: 'POST' }),
+    undefined,
+    origin,
   )
 }
 
@@ -224,10 +266,13 @@ export async function setEnrollStudentIdRule(
   systemId: string,
   ownerToken: string,
   input: { pattern: string; hint?: string; allowedStudentIds?: string[] | null },
+  origin?: string,
 ): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/identity-config`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
+    undefined,
+    origin,
   )
   return data.system
 }
@@ -237,10 +282,13 @@ export async function setEnrollConfirmPolicy(
   systemId: string,
   token: string,
   input: { confirmDrop?: boolean; confirmCancelWaitlist?: boolean },
+  origin?: string,
 ): Promise<EnrollSystem> {
   const data = await requestJson<{ system: EnrollSystem }>(
     `/api/enroll/systems/${encodeId(systemId)}/confirm-policy`,
     ownerInit(token, { method: 'POST', body: JSON.stringify(input) }),
+    undefined,
+    origin,
   )
   return data.system
 }
@@ -250,10 +298,13 @@ export async function createEnrollAdmin(
   systemId: string,
   ownerToken: string,
   input: { label: string; role: EnrollAdminRole },
+  origin?: string,
 ): Promise<{ admin: EnrollAdminMember; token: string }> {
   return requestJson<{ admin: EnrollAdminMember; token: string }>(
     `/api/enroll/systems/${encodeId(systemId)}/admins`,
     ownerInit(ownerToken, { method: 'POST', body: JSON.stringify(input) }),
+    undefined,
+    origin,
   )
 }
 
@@ -262,10 +313,13 @@ export async function revokeEnrollAdmin(
   systemId: string,
   ownerToken: string,
   adminId: string,
+  origin?: string,
 ): Promise<void> {
   await requestJson<{ ok: true; id: string }>(
     `/api/enroll/systems/${encodeId(systemId)}/admins/${encodeId(adminId)}/revoke`,
     ownerInit(ownerToken, { method: 'POST' }),
+    undefined,
+    origin,
   )
 }
 
@@ -273,6 +327,7 @@ async function requestBlob(
   path: string,
   init: RequestInit = {},
   externalSignal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -280,7 +335,7 @@ async function requestBlob(
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -298,11 +353,13 @@ export function exportEnrollExcel(
   systemId: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
   return requestBlob(
     `/api/enroll/systems/${encodeId(systemId)}/export.xlsx`,
     { headers: { Authorization: `Bearer ${ownerToken}` } },
     signal,
+    origin,
   )
 }
 
@@ -311,21 +368,28 @@ export function exportEnrollCsv(
   systemId: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
   return requestBlob(
     `/api/enroll/systems/${encodeId(systemId)}/export.csv`,
     { headers: { Authorization: `Bearer ${ownerToken}` } },
     signal,
+    origin,
   )
 }
 
 type EnrollAction = 'enroll' | 'drop' | 'waitlist' | 'waitlist/cancel'
 
-async function postOnce(systemId: string, action: EnrollAction, input: EnrollActionRequest): Promise<EnrollResponse> {
+async function postOnce(
+  systemId: string,
+  action: EnrollAction,
+  input: EnrollActionRequest,
+  origin?: string,
+): Promise<EnrollResponse> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   try {
-    const res = await fetch(`${apiBase()}/api/enroll/systems/${encodeId(systemId)}/${action}`, {
+    const res = await fetch(`${apiBase(origin)}/api/enroll/systems/${encodeId(systemId)}/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -367,40 +431,42 @@ async function postAdjudication(
   systemId: string,
   action: EnrollAction,
   input: EnrollActionRequest,
+  origin?: string,
 ): Promise<EnrollResponse> {
   try {
-    return await postOnce(systemId, action, input)
+    return await postOnce(systemId, action, input, origin)
   } catch (error) {
     if (!(error instanceof TypeError)) throw error
     await new Promise((resolve) => setTimeout(resolve, 250))
-    return postOnce(systemId, action, input)
+    return postOnce(systemId, action, input, origin)
   }
 }
 
-export function enrollCourse(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
-  return postAdjudication(systemId, 'enroll', input)
+export function enrollCourse(systemId: string, input: EnrollActionRequest, origin?: string): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'enroll', input, origin)
 }
 
-export function dropCourse(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
-  return postAdjudication(systemId, 'drop', input)
+export function dropCourse(systemId: string, input: EnrollActionRequest, origin?: string): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'drop', input, origin)
 }
 
-export function joinWaitlist(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
-  return postAdjudication(systemId, 'waitlist', input)
+export function joinWaitlist(systemId: string, input: EnrollActionRequest, origin?: string): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'waitlist', input, origin)
 }
 
-export function cancelWaitlist(systemId: string, input: EnrollActionRequest): Promise<EnrollResponse> {
-  return postAdjudication(systemId, 'waitlist/cancel', input)
+export function cancelWaitlist(systemId: string, input: EnrollActionRequest, origin?: string): Promise<EnrollResponse> {
+  return postAdjudication(systemId, 'waitlist/cancel', input, origin)
 }
 
 export async function removeWaitlistedStudent(
-  systemId: string, ownerToken: string, courseId: string, studentId: string,
+  systemId: string, ownerToken: string, courseId: string, studentId: string, origin?: string,
 ): Promise<void> {
   await requestJson(`/api/enroll/systems/${encodeId(systemId)}/waitlist/remove`,
-    ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ courseId, studentId }) }))
+    ownerInit(ownerToken, { method: 'POST', body: JSON.stringify({ courseId, studentId }) }),
+    undefined, origin)
 }
 
 /** 名额变更推送 WebSocket 地址；按选课系统隔离，只广播脱敏公开快照 */
-export function enrollEventsUrl(systemId: string): string {
-  return `${wsBase()}/enroll-ws?system=${encodeURIComponent(systemId)}`
+export function enrollEventsUrl(systemId: string, origin?: string): string {
+  return `${wsBase(origin)}/enroll-ws?system=${encodeURIComponent(systemId)}`
 }

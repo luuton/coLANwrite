@@ -1,5 +1,5 @@
-import { resolveBackend } from '@colanwrite/shared'
 import type { ExportArchiveFormat, ExportArchiveKind } from '@colanwrite/shared/exportArchive'
+import { resolveApiOrigin } from './origin.ts'
 
 /** 服务端跨资源归档请求条目：每个资源使用自己的创建者凭证，不串用 */
 export interface ExportArchiveItem {
@@ -17,9 +17,8 @@ export class ExportArchiveApiError extends Error {
   }
 }
 
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 const REQUEST_TIMEOUT_MS = 120_000
@@ -29,6 +28,7 @@ export async function exportArchiveZip(
   format: ExportArchiveFormat,
   items: readonly ExportArchiveItem[],
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -36,7 +36,7 @@ export async function exportArchiveZip(
   if (signal?.aborted) controller.abort()
   else signal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}/api/export-archive`, {
+    const res = await fetch(`${apiBase(origin)}/api/export-archive`, {
       method: 'POST',
       signal: controller.signal,
       cache: 'no-store',

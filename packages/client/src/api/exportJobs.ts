@@ -1,13 +1,12 @@
-import { resolveBackend } from '@colanwrite/shared'
 import {
   exportJobBasePath, exportJobDownloadPath, exportJobPath,
   isExportJobFormat, isExportJobId, isExportJobView,
   type ExportJobFormat, type ExportJobKind, type ExportJobView,
 } from '@colanwrite/shared/exportJobs'
+import { resolveApiOrigin } from './origin.ts'
 
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 export class ExportJobApiError extends Error {
@@ -47,6 +46,7 @@ async function requestJson<T>(
   path: string,
   init: RequestInit,
   externalSignal?: AbortSignal,
+  origin?: string,
 ): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -54,7 +54,7 @@ async function requestJson<T>(
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -75,14 +75,19 @@ async function requestJson<T>(
   }
 }
 
-async function requestBlob(path: string, init: RequestInit, externalSignal?: AbortSignal): Promise<Blob> {
+async function requestBlob(
+  path: string,
+  init: RequestInit,
+  externalSignal?: AbortSignal,
+  origin?: string,
+): Promise<Blob> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS)
   const abort = () => controller.abort()
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -110,12 +115,15 @@ export function createExportJobClient(
   kind: ExportJobKind,
   resourceId: string,
   ownerToken: string,
+  origin?: string,
 ): ExportJobClient {
   const base = exportJobBasePath(kind, resourceId)
   const auth = { Authorization: `Bearer ${ownerToken}` }
+  // 客户端生命周期内固定 origin 与授权头，避免切换后端后把原凭证发往新 origin。
+  const baseOrigin = resolveApiOrigin(origin)
   return {
     async list(signal) {
-      const data = await requestJson<{ jobs?: unknown }>(base, { headers: auth }, signal)
+      const data = await requestJson<{ jobs?: unknown }>(base, { headers: auth }, signal, baseOrigin)
       if (!Array.isArray(data.jobs)) throw new ExportJobApiError(200, '导出任务信息异常，请稍后重试')
       return data.jobs.map(readJob)
     },
@@ -128,6 +136,8 @@ export function createExportJobClient(
           headers: auth,
           body: JSON.stringify({ format }),
         },
+        undefined,
+        baseOrigin,
       )
       return readJob(data.job)
     },
@@ -137,6 +147,7 @@ export function createExportJobClient(
         exportJobPath(kind, resourceId, jobId),
         { headers: auth },
         signal,
+        baseOrigin,
       )
       return readJob(data.job)
     },
@@ -146,6 +157,7 @@ export function createExportJobClient(
         exportJobDownloadPath(kind, resourceId, jobId),
         { headers: auth },
         signal,
+        baseOrigin,
       )
     },
   }

@@ -57,6 +57,8 @@ export interface CollectWorkspaceProps {
   mode: CollabMode
   /** 创建者凭证：管理接口与分片鉴权共用 */
   ownerToken: string
+  /** 创建者凭证绑定的规范化后端 origin */
+  origin?: string | null
   onExit: () => void
 }
 
@@ -104,7 +106,8 @@ function summaryStatText(column: CollectColumnSummary): string {
 }
 
 export function CollectWorkspace({
-  form: initialForm, userName, displayName, userColor, onNameChange, mode, ownerToken, onExit,
+  form: initialForm, userName, displayName, userColor, onNameChange, mode, ownerToken,
+  origin: credentialOrigin, onExit,
 }: CollectWorkspaceProps) {
   const dialog = useDialog()
   const [form, setForm] = useState<CollectForm>(initialForm)
@@ -119,6 +122,7 @@ export function CollectWorkspace({
     mode,
     enabled: true,
     ownerToken,
+    origin: credentialOrigin,
   })
   const [adding, setAdding] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -145,8 +149,8 @@ export function CollectWorkspace({
   const previousRows = useRef(session.rows)
 
   const exportJobClient = useMemo(
-    () => createExportJobClient('collect', form.id, ownerToken),
-    [form.id, ownerToken],
+    () => createExportJobClient('collect', form.id, ownerToken, credentialOrigin ?? undefined),
+    [form.id, ownerToken, credentialOrigin],
   )
   const handleJobDownloaded = useCallback((job: ExportJobView, blob: Blob): void => {
     const fileName = job.filename ?? buildFileName({
@@ -178,7 +182,7 @@ export function CollectWorkspace({
     setSummaryLoading(true)
     setSummaryError(null)
     try {
-      const next = await getFormSummary(form.id, ownerToken)
+      const next = await getFormSummary(form.id, ownerToken, undefined, credentialOrigin ?? undefined)
       if (requestId !== summaryRequestRef.current) return
       setSummary(next)
     } catch (err) {
@@ -187,7 +191,7 @@ export function CollectWorkspace({
     } finally {
       if (requestId === summaryRequestRef.current) setSummaryLoading(false)
     }
-  }, [form.id, ownerToken])
+  }, [form.id, ownerToken, credentialOrigin])
 
   const summaryRefresh = useMemo(
     () => createSummaryRefresh(loadSummary, () => document.hidden),
@@ -316,7 +320,7 @@ export function CollectWorkspace({
       // 导出方式（直接导出 / 后台任务）必须基于最新汇总判断，不能用尚未加载或 800ms 防抖前的旧值。
       let checked: CollectSummary
       try {
-        checked = await getFormSummary(form.id, ownerToken)
+        checked = await getFormSummary(form.id, ownerToken, undefined, credentialOrigin ?? undefined)
         setSummary(checked)
         setSummaryError(null)
       } catch (err) {
@@ -347,8 +351,8 @@ export function CollectWorkspace({
         return
       }
       const blob = format === 'xlsx'
-        ? await exportFormExcel(form.id, ownerToken)
-        : await exportFormCsv(form.id, ownerToken)
+        ? await exportFormExcel(form.id, ownerToken, undefined, credentialOrigin ?? undefined)
+        : await exportFormCsv(form.id, ownerToken, undefined, credentialOrigin ?? undefined)
       const fileName = buildFileName({ code: form.id, title: form.title, extension: format })
       downloadBlob(fileName, blob)
       setActionMessage({
@@ -393,7 +397,9 @@ export function CollectWorkspace({
     setLifecycleBusy(true)
     setActionMessage(null)
     try {
-      const updated = await updateFormSettings(form.id, ownerToken, { status: next })
+      const updated = await updateFormSettings(
+        form.id, ownerToken, { status: next }, credentialOrigin ?? undefined,
+      )
       setForm(updated)
       setActionMessage({
         kind: 'ok',
@@ -426,7 +432,9 @@ export function CollectWorkspace({
     setDeadlineBusy(true)
     setActionMessage(null)
     try {
-      const updated = await updateFormSettings(form.id, ownerToken, { deadlineAt: nextDeadline })
+      const updated = await updateFormSettings(
+        form.id, ownerToken, { deadlineAt: nextDeadline }, credentialOrigin ?? undefined,
+      )
       setForm(updated)
       setActionMessage({
         kind: 'ok',
@@ -466,13 +474,13 @@ export function CollectWorkspace({
     setDeleting(true)
     setActionMessage(null)
     try {
-      await deleteForm(form.id, ownerToken)
+      await deleteForm(form.id, ownerToken, credentialOrigin ?? undefined)
     } catch (err) {
       setActionMessage({ kind: 'error', text: `删除失败：${exportErrorText(err)}` })
       setDeleting(false)
       return
     }
-    forgetOwnedFeature('collect', form.id)
+    forgetOwnedFeature('collect', form.id, credentialOrigin ?? undefined)
     onExit()
   }
 
@@ -536,7 +544,9 @@ export function CollectWorkspace({
     setColumnsBusy(true)
     setColumnsError(null)
     try {
-      const updated = await updateFormColumns(form.id, ownerToken, { columns })
+      const updated = await updateFormColumns(
+        form.id, ownerToken, { columns }, credentialOrigin ?? undefined,
+      )
       setForm(updated)
       setEditingColumns(false)
       setActionMessage({ kind: 'ok', text: '列设置已保存；已有行的数据仍按原列 ID 对应。' })

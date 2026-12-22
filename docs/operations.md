@@ -212,6 +212,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 - **管理入口来源限制**：`/admin`、`/admin/*` 与 `/api/admin/*` 默认只允许回环/私有/链路本地/ULA 地址访问，否则 403；
   仅信任 `COLANWRITE_TRUSTED_PROXIES` 中显式列出的代理地址或 CIDR。转发链从右侧识别，跳过可信代理后以客户端地址判定。`ADMIN_ALLOWED_IPS`、`ADMIN_ALLOWED_CIDRS`
   （逗号分隔）可追加白名单；`ADMIN_ALLOW_PUBLIC=1` 可显式放开给公网（不推荐，应改用 VPN/Tailscale/内网入口）。
+- 浏览器按后端协议、主机、端口分开保存房间、收集表、选课系统的创建者与管理凭证。加入使用其他后端的房间时，原后端的本机凭证仍保留在原分区。升级前未记录后端地址的凭证保留在原位置，应用不会自动导入或发送。系统管理员切回实际管理的后端重新登录，选课管理员可在原后端重新输入令牌。已有收集表或选课系统可通过仍持有有效权限的设备生成转移码恢复管理。
 - **管理令牌存储**：`/admin` 页面仅把管理令牌保存在当前标签页 `sessionStorage`（旧版 localStorage 记录会自动迁移并清除），
   关闭标签页后需重新输入；`ADMIN_TOKEN` 长度 8–128 仍兼容，短于 32 仅告警推荐，短于 8 退回随机令牌。
 - 审计事件新增 `enroll-identify`（只记录 provider/provisional/IP，不含凭证或学号）、`enroll-identify-failed`（reason）、

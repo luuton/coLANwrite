@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { canPersistOwnedFeatures, rememberOwnedFeature } from '@colanwrite/shared/ownedFeatures'
+import { resolveCredentialOrigin } from '@colanwrite/shared'
 import {
   OWNER_TRANSFER_CODE_LENGTH, OWNER_TRANSFER_TTL_MS,
   formatOwnerTransferCode, normalizeOwnerTransferCode, ownerTransferErrorText,
@@ -26,13 +27,13 @@ function statusOf(error: unknown): number | null {
   return null
 }
 
-function rememberAndRedirect(result: OwnerTransferRedeemResponse): boolean {
+function rememberAndRedirect(result: OwnerTransferRedeemResponse, origin: string): boolean {
   const saved = rememberOwnedFeature(result.kind, {
     id: result.id,
     token: result.ownerToken,
     title: result.title,
     createdAt: result.createdAt,
-  })
+  }, origin)
   if (!saved) return false
   if (result.kind === 'enroll') {
     assignWithBackend(`/enroll/admin?system=${encodeURIComponent(result.id)}`)
@@ -73,11 +74,16 @@ export function OwnerTransferRedeemForm({ idPrefix, disabled = false, note }: Ow
       setError('无法保存管理权限：浏览器本地存储不可用或空间不足。请先允许站点存储并清理空间，再兑换转移码。')
       return
     }
+    const origin = resolveCredentialOrigin()
+    if (!origin) {
+      setError('无法确定当前服务地址，请检查服务设置后重试。')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
-      const result = await redeemOwnerTransfer(normalized)
-      if (!rememberAndRedirect(result)) {
+      const result = await redeemOwnerTransfer(normalized, undefined, origin)
+      if (!rememberAndRedirect(result, origin)) {
         setError('管理权限已兑换但无法保存到本机存储，请恢复浏览器存储后重新兑换新的转移码。')
         setBusy(false)
       }
@@ -196,6 +202,8 @@ export interface OwnerTransferGeneratorProps {
   buttonLabel?: string
   /** 401/403 时通知调用方当前凭证已失效（由调用方展示提示，本组件不再重复显示） */
   onAuthError?: (message: string) => void
+  /** 当前凭证绑定的规范化后端 origin；缺省时取当前页面解析结果 */
+  origin?: string | null
 }
 
 /**
@@ -203,7 +211,7 @@ export interface OwnerTransferGeneratorProps {
  * 需要当前有效的 ownerToken；生成后展示格式化转移码、过期时间、复制与安全警告。
  */
 export function OwnerTransferGenerator({
-  kind, id, ownerToken, compact = false, buttonLabel, onAuthError,
+  kind, id, ownerToken, compact = false, buttonLabel, onAuthError, origin,
 }: OwnerTransferGeneratorProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -215,7 +223,7 @@ export function OwnerTransferGenerator({
     setBusy(true)
     setError(null)
     try {
-      const result = await createOwnerTransfer(kind, id, ownerToken)
+      const result = await createOwnerTransfer(kind, id, ownerToken, undefined, origin ?? undefined)
       setCreated(result)
     } catch (err) {
       const message = ownerTransferErrorText(err)

@@ -1,14 +1,17 @@
-import { isRoomKind, resolveBackend, type RoomKind, type RoomSummary } from '@colanwrite/shared'
+import {
+  isRoomKind, resolveCredentialOrigin,
+  type RoomKind, type RoomSummary,
+} from '@colanwrite/shared'
 import { probeApi } from './connectionProbe.ts'
+import { resolveApiOrigin } from './origin.ts'
 
 /**
  * API 基地址。
  * 前端可能托管在静态站，API 在另一台机器上，所以不能写死相对路径。
  * 与 WebSocket 使用同一套后端解析逻辑，避免两处地址不一致。
  */
-function apiBase(): string {
-  const b = resolveBackend()
-  return b ? b.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 // P2P 端在信令服务退出后无法查房。只记是否需要重新输入，不存口令或摘要。
@@ -70,8 +73,8 @@ export class RoomApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${apiBase()}${path}`, {
+async function getJson<T>(path: string, init?: RequestInit, origin?: string): Promise<T> {
+  const res = await fetch(`${apiBase(origin)}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
   })
@@ -87,11 +90,11 @@ async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** 列出活跃房间。服务端不可用时返回空数组而不是抛错，让首页仍可手动建房间。 */
-export async function listRooms(): Promise<RoomSummary[]> {
+export async function listRooms(origin?: string): Promise<RoomSummary[]> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    const data = await getJson<{ rooms?: RawRoomSummary[] }>('/api/rooms', { signal: controller.signal })
+    const data = await getJson<{ rooms?: RawRoomSummary[] }>('/api/rooms', { signal: controller.signal }, origin)
     return (data.rooms ?? []).map(normalizeRoomSummary)
   } catch {
     return []
@@ -104,7 +107,8 @@ export async function createRoom(
   title?: string,
   password?: string,
   kind: RoomKind = 'doc',
-  unlisted = false
+  unlisted = false,
+  origin?: string,
 ): Promise<RoomDetail> {
   // 文档房间保持旧请求体；电子表格必须显式声明类型，由服务端固定下来。
   const body: { title?: string; password?: string; kind?: RoomKind; unlisted?: boolean } = {
@@ -116,23 +120,27 @@ export async function createRoom(
   const room = await getJson<RawRoomDetail>('/api/rooms', {
     method: 'POST',
     body: JSON.stringify(body),
-  })
+  }, origin)
   return normalizeRoomDetail(room)
 }
 
-export async function getRoom(code: string, signal?: AbortSignal): Promise<RoomDetail> {
-  const room = await getJson<RawRoomDetail>(`/api/rooms/${encodeURIComponent(code)}`, { signal, cache: 'no-store' })
+export async function getRoom(code: string, signal?: AbortSignal, origin?: string): Promise<RoomDetail> {
+  const room = await getJson<RawRoomDetail>(
+    `/api/rooms/${encodeURIComponent(code)}`,
+    { signal, cache: 'no-store' },
+    origin,
+  )
   return normalizeRoomDetail(room)
 }
 
 type RoomAccess = 'public' | 'protected' | 'closed' | 'missing' | 'unavailable'
 
 /** 短时间内查不到服务端时，允许加载 IndexedDB 中的本地文档。 */
-export async function checkRoomAccess(code: string): Promise<RoomAccess> {
+export async function checkRoomAccess(code: string, origin?: string): Promise<RoomAccess> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 3000)
   try {
-    const room = await getRoom(code, controller.signal)
+    const room = await getRoom(code, controller.signal, origin)
     return room.hasPassword ? 'protected' : 'public'
   } catch (e) {
     if (e instanceof RoomApiError) {
@@ -151,11 +159,11 @@ export async function checkServer(origin = apiBase()): Promise<boolean> {
 }
 
 /** 关闭自己创建的房间。token 来自创建时的响应。 */
-export async function closeRoom(code: string, ownerToken: string): Promise<void> {
+export async function closeRoom(code: string, ownerToken: string, origin?: string): Promise<void> {
   await getJson<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(code)}/close`, {
     method: 'POST',
     body: JSON.stringify({ ownerToken }),
-  })
+  }, origin)
 }
 
 export interface AdminRoom {
@@ -224,16 +232,17 @@ export interface AdminData {
   runtime: AdminRuntime
 }
 
-const ADMIN_TOKEN_KEY = 'colanwrite:adminToken'
+/** 按规范化后端 origin 分开保存的管理令牌（sessionStorage，当前标签页会话）。 */
+const ADMIN_TOKENS_KEY = 'colanwrite:adminTokensByOrigin'
 
 function adminHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` }
 }
 
 /** 校验管理令牌是否有效；401/403 返回 false，其他服务/网络错误抛出带状态码的异常。 */
-export async function verifyAdminToken(token: string): Promise<boolean> {
+export async function verifyAdminToken(token: string, origin?: string): Promise<boolean> {
   try {
-    await getJson<{ ok: boolean }>('/api/admin/verify', { headers: adminHeaders(token) })
+    await getJson<{ ok: boolean }>('/api/admin/verify', { headers: adminHeaders(token) }, origin)
     return true
   } catch (error) {
     if (error instanceof RoomApiError && (error.status === 401 || error.status === 403)) return false
@@ -242,10 +251,10 @@ export async function verifyAdminToken(token: string): Promise<boolean> {
 }
 
 /** 后端管理面板数据。需要管理令牌 */
-export async function adminRooms(token: string): Promise<AdminData> {
+export async function adminRooms(token: string, origin?: string): Promise<AdminData> {
   const data = await getJson<Omit<AdminData, 'rooms'> & { rooms?: RawAdminRoom[] }>('/api/admin/rooms', {
     headers: adminHeaders(token),
-  })
+  }, origin)
   return {
     ...data,
     rooms: (data.rooms ?? []).map((room) => ({
@@ -257,16 +266,16 @@ export async function adminRooms(token: string): Promise<AdminData> {
 }
 
 /** 管理端强制关闭任意房间 */
-export async function adminCloseRoom(code: string, token: string): Promise<void> {
+export async function adminCloseRoom(code: string, token: string, origin?: string): Promise<void> {
   await getJson<{ ok: boolean }>(`/api/admin/rooms/${encodeURIComponent(code)}/close`, {
     method: 'POST',
     headers: adminHeaders(token),
-  })
+  }, origin)
 }
 
 /** 管理端删除房间记录 */
-export async function adminRemoveRoom(code: string, token: string): Promise<void> {
-  const res = await fetch(`${apiBase()}/api/admin/rooms/${encodeURIComponent(code)}`, {
+export async function adminRemoveRoom(code: string, token: string, origin?: string): Promise<void> {
+  const res = await fetch(`${apiBase(origin)}/api/admin/rooms/${encodeURIComponent(code)}`, {
     method: 'DELETE',
     headers: adminHeaders(token),
   })
@@ -277,8 +286,8 @@ export async function adminRemoveRoom(code: string, token: string): Promise<void
   }
 }
 
-async function adminDelete(path: string, token: string): Promise<void> {
-  const res = await fetch(`${apiBase()}${path}`, {
+async function adminDelete(path: string, token: string, origin?: string): Promise<void> {
+  const res = await fetch(`${apiBase(origin)}${path}`, {
     method: 'DELETE',
     headers: adminHeaders(token),
   })
@@ -290,59 +299,64 @@ async function adminDelete(path: string, token: string): Promise<void> {
 }
 
 /** 管理端删除收集表（同时清理全部分片文档与填写数据） */
-export async function adminRemoveCollectForm(id: string, token: string): Promise<void> {
-  await adminDelete(`/api/admin/collect-forms/${encodeURIComponent(id)}`, token)
+export async function adminRemoveCollectForm(id: string, token: string, origin?: string): Promise<void> {
+  await adminDelete(`/api/admin/collect-forms/${encodeURIComponent(id)}`, token, origin)
 }
 
 /** 管理端删除选课系统（清理课程、名单与名额状态） */
-export async function adminRemoveEnrollSystem(id: string, token: string): Promise<void> {
-  await adminDelete(`/api/admin/enroll-systems/${encodeURIComponent(id)}`, token)
+export async function adminRemoveEnrollSystem(id: string, token: string, origin?: string): Promise<void> {
+  await adminDelete(`/api/admin/enroll-systems/${encodeURIComponent(id)}`, token, origin)
+}
+
+function readAdminTokenMap(): Record<string, unknown> {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_TOKENS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return { ...(parsed as Record<string, unknown>) }
+  } catch {
+    return {}
+  }
 }
 
 /**
- * 管理令牌只保存在 sessionStorage（当前标签页会话），避免长期残留在
- * localStorage 中被其他脚本或后续使用者读取；兼容迁移一次旧版 localStorage 中的令牌并清理。
+ * 管理令牌只保存在 sessionStorage，并按规范化后端 origin 隔离。
+ * 旧版无 origin 的 sessionStorage/localStorage 令牌保留原处但不自动读取或迁移。
  */
-export function loadAdminToken(): string {
-  try {
-    const current = sessionStorage.getItem(ADMIN_TOKEN_KEY)
-    if (current) return current
-  } catch { /* sessionStorage 不可用时按未保存处理 */ }
-  try {
-    const legacy = localStorage.getItem(ADMIN_TOKEN_KEY)
-    if (legacy) {
-      try { sessionStorage.setItem(ADMIN_TOKEN_KEY, legacy) } catch { /* 仅清理旧存储 */ }
-      localStorage.removeItem(ADMIN_TOKEN_KEY)
-      return legacy
-    }
-  } catch { /* 忽略 */ }
-  return ''
+export function loadAdminToken(origin?: string): string {
+  const scope = resolveCredentialOrigin(origin)
+  if (!scope) return ''
+  const token = readAdminTokenMap()[scope]
+  return typeof token === 'string' && token.length > 0 ? token : ''
 }
 
-export function saveAdminToken(token: string): void {
+export function saveAdminToken(token: string, origin?: string): void {
+  const scope = resolveCredentialOrigin(origin)
+  if (!scope) return
+  const map = readAdminTokenMap()
+  if (token) map[scope] = token
+  else delete map[scope]
   try {
-    if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token)
-    else sessionStorage.removeItem(ADMIN_TOKEN_KEY)
+    sessionStorage.setItem(ADMIN_TOKENS_KEY, JSON.stringify(map))
   } catch { /* 隐私模式忽略 */ }
-  // 清理旧版本遗留在 localStorage 中的管理令牌
-  try { localStorage.removeItem(ADMIN_TOKEN_KEY) } catch { /* 忽略 */ }
 }
 
 /** 创建者修改房间标题 */
-export async function renameRoom(code: string, title: string, ownerToken: string): Promise<void> {
+export async function renameRoom(code: string, title: string, ownerToken: string, origin?: string): Promise<void> {
   await getJson<{ ok: boolean }>(`/api/rooms/${encodeURIComponent(code)}/title`, {
     method: 'POST',
     body: JSON.stringify({ title, ownerToken }),
-  })
+  }, origin)
 }
 
 /** 管理端修改任意房间标题 */
-export async function adminRenameRoom(code: string, title: string, token: string): Promise<void> {
+export async function adminRenameRoom(code: string, title: string, token: string, origin?: string): Promise<void> {
   await getJson<{ ok: boolean }>(`/api/admin/rooms/${encodeURIComponent(code)}/title`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: JSON.stringify({ title }),
-  })
+  }, origin)
 }
 
 export type JoinResolution =
@@ -356,11 +370,11 @@ export type JoinResolution =
  * 统一短码入房预检：服务端按同一命名空间解析文档房间、收集表或选课系统。
  * 找不到返回 missing；网络/超时/非预期状态返回 unavailable，允许后续离线回退。
  */
-export async function resolveJoinCode(code: string): Promise<JoinResolution> {
+export async function resolveJoinCode(code: string, origin?: string): Promise<JoinResolution> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 3000)
   try {
-    const res = await fetch(`${apiBase()}/api/join/${encodeURIComponent(code)}`, {
+    const res = await fetch(`${apiBase(origin)}/api/join/${encodeURIComponent(code)}`, {
       signal: controller.signal,
       cache: 'no-store',
     })

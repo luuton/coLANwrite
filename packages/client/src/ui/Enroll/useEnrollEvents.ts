@@ -16,6 +16,7 @@ export type EnrollLiveStatus = 'disabled' | 'connecting' | 'open' | 'reconnectin
 export function useEnrollEvents(
   systemId: string | null,
   onState: (state: EnrollPublicState) => void,
+  origin?: string | null,
 ): { status: EnrollLiveStatus } {
   const [status, setStatus] = useState<EnrollLiveStatus>(systemId ? 'connecting' : 'disabled')
   const callbackRef = useRef(onState)
@@ -45,7 +46,7 @@ export function useEnrollEvents(
 
     const connect = () => {
       if (disposed) return
-      const url = enrollEventsUrl(systemId)
+      const url = enrollEventsUrl(systemId, origin ?? undefined)
       if (!url.startsWith('ws://') && !url.startsWith('wss://') && !url.startsWith('/')) {
         setStatus('reconnecting')
         schedule()
@@ -97,7 +98,7 @@ export function useEnrollEvents(
         try { socket.close(1000, '页面离开') } catch { /* 已断开 */ }
       }
     }
-  }, [systemId])
+  }, [systemId, origin])
 
   return { status }
 }

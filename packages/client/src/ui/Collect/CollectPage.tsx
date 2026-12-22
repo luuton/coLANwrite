@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, resolveCredentialOrigin } from '@colanwrite/shared'
 import {
   COLLECT_MAX_TITLE_LENGTH, type CollectForm, type CollectPublicForm,
 } from '@colanwrite/shared/collect'
@@ -146,13 +146,14 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     setCreating(true)
     setCreateError(null)
     try {
-      const created = await createForm(input)
+      const origin = resolveCredentialOrigin()
+      const created = await createForm(input, origin ?? undefined)
       const saved = rememberOwnedFeature('collect', {
         id: created.form.id,
         token: created.ownerToken,
         title: created.form.title,
         createdAt: created.form.createdAt,
-      })
+      }, origin ?? undefined)
       if (!saved) {
         setCreateError('收集表已创建但无法保存管理权限到本机存储；请恢复浏览器存储后重新创建。')
         return
@@ -192,7 +193,7 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
     try {
       // 单资源导出对 ≥5000 行有效数据会先确认；批量 XLSX 与 CSV 都逐项预检，不能绕过该提示。
       const large = await findLargeBulkExports('collect', items, async (item) => {
-        const summary = await getFormSummary(item.id, item.token)
+        const summary = await getFormSummary(item.id, item.token, undefined, item.origin)
         return summary.totalRows
       }, setExportProgress)
       if (large.length > 0) {
@@ -214,13 +215,13 @@ function CollectLanding({ initialTitle, onOpen }: CollectLandingProps) {
         ? await exportOwnedFeaturesCsvZip(
           'collect',
           items,
-          (item) => exportFormCsv(item.id, item.token),
+          (item) => exportFormCsv(item.id, item.token, undefined, item.origin),
           { onProgress: setExportProgress, errorMessage: formErrorMessage },
         )
         : await exportOwnedFeaturesZip(
           'collect',
           items,
-          (item) => exportFormExcel(item.id, item.token),
+          (item) => exportFormExcel(item.id, item.token, undefined, item.origin),
           { onProgress: setExportProgress, errorMessage: formErrorMessage },
         )
       const failureText = result.failures
@@ -419,6 +420,8 @@ export function CollectPage() {
   const [initialTitle] = useState<string | undefined>(readInitialTitle)
   const [ownerToken, setOwnerToken] = useState<string | null>(() =>
     activeCode ? getOwnedFeatureToken('collect', activeCode) : null)
+  const [ownerOrigin, setOwnerOrigin] = useState<string | null>(() =>
+    activeCode ? resolveCredentialOrigin() : null)
   const [ownerForm, setOwnerForm] = useState<CollectForm | null>(null)
   const [publicForm, setPublicForm] = useState<CollectPublicForm | null>(null)
   const [loadError, setLoadError] = useState<{ text: string; auth: boolean } | null>(null)
@@ -427,6 +430,7 @@ export function CollectPage() {
   useEffect(() => {
     if (!activeCode) {
       setOwnerToken(null)
+      setOwnerOrigin(null)
       setOwnerForm(null)
       setPublicForm(null)
       setLoadError(null)
@@ -434,13 +438,15 @@ export function CollectPage() {
     }
     const controller = new AbortController()
     let alive = true
-    const token = getOwnedFeatureToken('collect', activeCode)
+    const origin = resolveCredentialOrigin()
+    const token = getOwnedFeatureToken('collect', activeCode, origin ?? undefined)
     setOwnerToken(token)
+    setOwnerOrigin(origin)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
     if (token) {
-      getForm(activeCode, token, controller.signal)
+      getForm(activeCode, token, controller.signal, origin ?? undefined)
         .then((form) => { if (alive) setOwnerForm(form) })
         .catch((err) => {
           if (!alive || controller.signal.aborted) return
@@ -449,7 +455,7 @@ export function CollectPage() {
           setLoadError({ text: message, auth: isOwnerAuthError(err) })
         })
     } else {
-      getPublicForm(activeCode, controller.signal)
+      getPublicForm(activeCode, controller.signal, origin ?? undefined)
         .then((form) => { if (alive) setPublicForm(form) })
         .catch((err) => {
           if (!alive || controller.signal.aborted) return
@@ -470,6 +476,7 @@ export function CollectPage() {
     else writeFormToUrl(code, 'push', { collectBackTo: 'list' })
     setActiveCode(code)
     setOwnerToken(null)
+    setOwnerOrigin(null)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
@@ -485,6 +492,7 @@ export function CollectPage() {
     writeFormToUrl(null, 'replace', null)
     setActiveCode(null)
     setOwnerToken(null)
+    setOwnerOrigin(null)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
@@ -498,6 +506,7 @@ export function CollectPage() {
       const next = raw ? normalizeShortCode(raw) : null
       setActiveCode(next)
       setOwnerToken(null)
+      setOwnerOrigin(null)
       setOwnerForm(null)
       setPublicForm(null)
       setLoadError(null)
@@ -515,12 +524,13 @@ export function CollectPage() {
 
   const openAsFiller = useCallback((): void => {
     if (!activeCode) return
-    forgetOwnedFeature('collect', activeCode)
+    const origin = ownerOrigin ?? resolveCredentialOrigin()
+    forgetOwnedFeature('collect', activeCode, origin ?? undefined)
     setOwnerForm(null)
     setPublicForm(null)
     setLoadError(null)
     setReloadToken((value) => value + 1)
-  }, [activeCode])
+  }, [activeCode, ownerOrigin])
 
   if (activeCode && loadError) {
     const card = (
@@ -576,12 +586,14 @@ export function CollectPage() {
             onNameChange={setName}
             mode="ws"
             ownerToken={ownerToken}
+            origin={ownerOrigin}
             onExit={backToList}
           />
           <OwnerTransferGenerator
             kind="collect"
             id={ownerForm.id}
             ownerToken={ownerToken}
+            origin={ownerOrigin}
             compact
             buttonLabel="生成转移码"
           />

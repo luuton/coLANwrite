@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, resolveCredentialOrigin } from '@colanwrite/shared'
 import {
   DEFAULT_STUDENT_ID_PATTERN, MAX_ENROLL_STUDENT_ID_LENGTH,
   createEnrollNonce, enrollPhaseText, enrollReasonText,
@@ -36,22 +36,26 @@ interface StoredIdentity {
   info: EnrollIdentityInfo
 }
 
-function identityStorageKey(systemId: string): string {
-  return `${IDENTITY_PREFIX}${systemId}`
+function storageScope(origin: string | null): string {
+  return origin ?? '__invalid_origin__'
 }
-function studentStorageKey(systemId: string): string {
-  return `${STUDENT_PREFIX}${systemId}`
+function identityStorageKey(systemId: string, origin: string | null): string {
+  return `${IDENTITY_PREFIX}${storageScope(origin)}:${systemId}`
+}
+function studentStorageKey(systemId: string, origin: string | null): string {
+  return `${STUDENT_PREFIX}${storageScope(origin)}:${systemId}`
 }
 
-function loadStoredIdentity(systemId: string): StoredIdentity | null {
+function loadStoredIdentity(systemId: string, origin: string | null): StoredIdentity | null {
   try {
-    const raw = sessionStorage.getItem(identityStorageKey(systemId))
+    const key = identityStorageKey(systemId, origin)
+    const raw = sessionStorage.getItem(key)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<StoredIdentity>
     if (typeof parsed.token !== 'string' || !parsed.token || !parsed.info ||
         typeof parsed.info !== 'object' || typeof parsed.info.studentId !== 'string') return null
     if (typeof parsed.info.expiresAt === 'number' && parsed.info.expiresAt <= Date.now()) {
-      sessionStorage.removeItem(identityStorageKey(systemId))
+      sessionStorage.removeItem(key)
       return null
     }
     return parsed as StoredIdentity
@@ -60,20 +64,21 @@ function loadStoredIdentity(systemId: string): StoredIdentity | null {
   }
 }
 
-function saveStoredIdentity(systemId: string, value: StoredIdentity): void {
-  try { sessionStorage.setItem(identityStorageKey(systemId), JSON.stringify(value)) } catch { /* 忽略 */ }
+function saveStoredIdentity(systemId: string, value: StoredIdentity, origin: string | null): void {
+  try { sessionStorage.setItem(identityStorageKey(systemId, origin), JSON.stringify(value)) } catch { /* 忽略 */ }
 }
-function clearStoredIdentity(systemId: string): void {
-  try { sessionStorage.removeItem(identityStorageKey(systemId)) } catch { /* 忽略 */ }
+function clearStoredIdentity(systemId: string, origin: string | null): void {
+  try { sessionStorage.removeItem(identityStorageKey(systemId, origin)) } catch { /* 忽略 */ }
 }
-function loadStudentId(systemId: string): string {
-  try { return localStorage.getItem(studentStorageKey(systemId)) ?? '' } catch { return '' }
+function loadStudentId(systemId: string, origin: string | null): string {
+  try { return localStorage.getItem(studentStorageKey(systemId, origin)) ?? '' } catch { return '' }
 }
-function saveStudentId(systemId: string, value: string): void {
+function saveStudentId(systemId: string, value: string, origin: string | null): void {
   try {
     const trimmed = value.trim()
-    if (trimmed) localStorage.setItem(studentStorageKey(systemId), trimmed.slice(0, MAX_ENROLL_STUDENT_ID_LENGTH))
-    else localStorage.removeItem(studentStorageKey(systemId))
+    const key = studentStorageKey(systemId, origin)
+    if (trimmed) localStorage.setItem(key, trimmed.slice(0, MAX_ENROLL_STUDENT_ID_LENGTH))
+    else localStorage.removeItem(key)
   } catch { /* 忽略 */ }
 }
 
@@ -171,7 +176,8 @@ function EnrollLanding({ initialInvalid }: { initialInvalid?: string }) {
 
 function EnrollStudentPage({ systemId }: { systemId: string }) {
   const dialog = useDialog()
-  const [initialStored] = useState(() => loadStoredIdentity(systemId))
+  const [credentialOrigin] = useState<string | null>(() => resolveCredentialOrigin())
+  const [initialStored] = useState(() => loadStoredIdentity(systemId, credentialOrigin))
   const [identityToken, setIdentityToken] = useState<string | null>(initialStored?.token ?? null)
   const [identityInfo, setIdentityInfo] = useState<EnrollIdentityInfo | null>(initialStored?.info ?? null)
   const identityTokenRef = useRef<string | null>(identityToken)
@@ -188,7 +194,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   const [refreshing, setRefreshing] = useState(false)
   const [pending, setPending] = useState<Record<string, PendingEnrollAction>>({})
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(null)
-  const [studentIdInput, setStudentIdInput] = useState(() => loadStudentId(systemId))
+  const [studentIdInput, setStudentIdInput] = useState(() => loadStudentId(systemId, credentialOrigin))
   const [displayNameInput, setDisplayNameInput] = useState('')
   const [identifying, setIdentifying] = useState(false)
   const [identifyError, setIdentifyError] = useState<string | null>(null)
@@ -205,13 +211,13 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   }, [systemId])
 
   const clearIdentityState = useCallback((edit: boolean): void => {
-    clearStoredIdentity(systemId)
+    clearStoredIdentity(systemId, credentialOrigin)
     identityTokenRef.current = null
     setIdentityToken(null)
     setIdentityInfo(null)
     setState(prev => prev ? { ...prev, viewer: null } : null)
     if (edit) setEditingIdentity(true)
-  }, [systemId])
+  }, [systemId, credentialOrigin])
 
   const refresh = useCallback(async (tokenOverride?: string | null): Promise<void> => {
     const token = tokenOverride === undefined ? identityTokenRef.current : tokenOverride
@@ -220,7 +226,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     viewerTimer.current = undefined
     fetchingViewer.current = !!token
     try {
-      const next = await fetchPublicEnrollState(systemId, token)
+      const next = await fetchPublicEnrollState(systemId, token, undefined, credentialOrigin ?? undefined)
       if (requestId !== requestIdRef.current) return
       applyIncoming(next)
       // 加入候补后的首次查询尚未返回时，也可能已经收到递补广播。
@@ -238,7 +244,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         setNotice({ kind: 'info', text: '身份识别已失效，请重新验证身份后再选课或退课。' })
         setLoadError(null)
         try {
-          const anonymous = await fetchPublicEnrollState(systemId, null)
+          const anonymous = await fetchPublicEnrollState(systemId, null, undefined, credentialOrigin ?? undefined)
           if (requestId === requestIdRef.current) applyIncoming(anonymous)
         } catch (anonError) {
           if (requestId === requestIdRef.current) setLoadError(errorText(anonError))
@@ -257,7 +263,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
         setLoading(false)
       }
     }
-  }, [systemId, applyIncoming, clearIdentityState])
+  }, [systemId, applyIncoming, clearIdentityState, credentialOrigin])
 
   useEffect(() => {
     void refresh()
@@ -300,8 +306,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   }, [state])
 
   useEffect(() => {
-    saveStudentId(systemId, studentIdInput)
-  }, [systemId, studentIdInput])
+    saveStudentId(systemId, studentIdInput, credentialOrigin)
+  }, [systemId, studentIdInput, credentialOrigin])
 
   // 广播不带个人信息。本人排队或已选的课程发生变化后，再鉴权拉取排名与座位。
   // 同一时间窗只发一次请求，持续有人选课时也能定期更新。
@@ -318,7 +324,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       viewerTimer.current = undefined
       if (identityTokenRef.current) void refresh()
     }, 200)
-  })
+  }, credentialOrigin)
 
   const manualRefresh = useCallback(async (): Promise<void> => {
     setRefreshing(true)
@@ -353,8 +359,8 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
   ].join(' ')
   const pendingCount = Object.keys(pending).length
   const viewer = displayState?.viewer ?? null
-  const hasAdminAccess = getOwnedFeatureToken('enroll', systemId) !== null ||
-    getEnrollAdminToken(systemId) !== null
+  const hasAdminAccess = getOwnedFeatureToken('enroll', systemId, credentialOrigin ?? undefined) !== null ||
+    getEnrollAdminToken(systemId, credentialOrigin ?? undefined) !== null
   const confirmDrop = displayState?.system.confirmDrop !== false
   const confirmCancelWaitlist = displayState?.system.confirmCancelWaitlist !== false
 
@@ -374,12 +380,12 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
       const result = await identifyEnrollStudent(systemId, {
         studentId,
         ...(displayName ? { displayName } : {}),
-      })
+      }, credentialOrigin ?? undefined)
       if (!result.ok) {
         throw new Error(result.error || '身份识别未通过')
       }
       const stored: StoredIdentity = { token: result.identityToken, info: result.identity }
-      saveStoredIdentity(systemId, stored)
+      saveStoredIdentity(systemId, stored, credentialOrigin)
       identityTokenRef.current = result.identityToken
       setIdentityToken(result.identityToken)
       setIdentityInfo(result.identity)
@@ -422,7 +428,7 @@ function EnrollStudentPage({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       const input = { courseId, identityToken: token, nonce }
-      const result = await adjudicate[kind](systemId, input)
+      const result = await adjudicate[kind](systemId, input, credentialOrigin ?? undefined)
       if (result.ok) {
         setState((prev) => (prev ? applyEnrollSuccess(prev, result, kind) : prev))
         setNotice({

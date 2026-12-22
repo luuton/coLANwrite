@@ -1,4 +1,4 @@
-import { resolveBackend } from '@colanwrite/shared'
+import { resolveApiOrigin } from './origin.ts'
 
 /** 与服务端 audit-store 保持一致的查询结果结构 */
 export type AuditKind = 'room' | 'collect' | 'enroll' | 'system'
@@ -41,9 +41,8 @@ export class AuditApiError extends Error {
   }
 }
 
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 const REQUEST_TIMEOUT_MS = 8_000
@@ -86,6 +85,7 @@ async function requestAudit(
   token: string,
   params?: AuditQueryParams,
   externalSignal?: AbortSignal,
+  origin?: string,
 ): Promise<AuditQueryResult> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -95,7 +95,7 @@ async function requestAudit(
   try {
     let res: Response
     try {
-      res = await fetch(`${apiBase()}${appendQuery(path, params)}`, {
+      res = await fetch(`${apiBase(origin)}${appendQuery(path, params)}`, {
         method: 'GET',
         signal: controller.signal,
         cache: 'no-store',
@@ -136,8 +136,9 @@ export function fetchAdminAudit(
   adminToken: string,
   params?: AuditQueryParams,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<AuditQueryResult> {
-  return requestAudit('/api/admin/audit', adminToken, params, signal)
+  return requestAudit('/api/admin/audit', adminToken, params, signal, origin)
 }
 
 /** 选课系统创建者：只查询当前系统的审计（Bearer ownerToken） */
@@ -146,11 +147,13 @@ export function fetchEnrollAudit(
   ownerToken: string,
   params?: AuditQueryParams,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<AuditQueryResult> {
   return requestAudit(
     `/api/enroll/systems/${encodeURIComponent(systemId)}/audit`,
     ownerToken,
     params,
     signal,
+    origin,
   )
 }

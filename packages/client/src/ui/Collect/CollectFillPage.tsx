@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { resolveCredentialOrigin } from '@colanwrite/shared'
 import {
   COLLECT_MAX_TEXT_LENGTH, collectColumnTypeLabel, parseCollectCellInput,
   type CollectColumn, type CollectPublicForm, type CollectSubmitResult,
@@ -39,7 +40,7 @@ export function CollectFillPage({ form, defaultAuthor, onExit }: CollectFillPage
   const [submitted, setSubmitted] = useState<CollectSubmitResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-  const [submit] = useState(createFormSubmitter)
+  const [submit] = useState(() => createFormSubmitter(resolveCredentialOrigin() ?? undefined))
   const [now, setNow] = useState(() => Date.now())
   const [serverUnavailable, setServerUnavailable] = useState<string | null>(null)
 

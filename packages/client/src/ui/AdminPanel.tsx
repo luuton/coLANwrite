@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { resolveCredentialOrigin } from '@colanwrite/shared'
 import {
   adminRooms, adminCloseRoom, adminRemoveRoom, adminRenameRoom,
   adminRemoveCollectForm, adminRemoveEnrollSystem, verifyAdminToken,
@@ -22,7 +23,9 @@ import { clientLog } from '../log.ts'
  */
 export function AdminPanel() {
   const dialog = useDialog()
-  const [token, setToken] = useState<string>(() => loadAdminToken())
+  const [initialOrigin] = useState<string | null>(() => resolveCredentialOrigin())
+  const [token, setToken] = useState<string>(() => loadAdminToken(initialOrigin ?? undefined))
+  const [tokenOrigin, setTokenOrigin] = useState<string | null>(initialOrigin)
   const activeTokenRef = useRef<string>(token)
   const sessionEpochRef = useRef(0)
   const [tokenInput, setTokenInput] = useState('')
@@ -56,7 +59,7 @@ export function AdminPanel() {
     const epoch = sessionEpochRef.current
     setLoading(true)
     try {
-      const d = await adminRooms(t)
+      const d = await adminRooms(t, tokenOrigin ?? undefined)
       if (epoch !== sessionEpochRef.current || t !== activeTokenRef.current) return
       setRooms(d.rooms)
       setCollectForms(d.collectForms ?? [])
@@ -80,7 +83,7 @@ export function AdminPanel() {
     } finally {
       if (epoch === sessionEpochRef.current) setLoading(false)
     }
-  }, [])
+  }, [tokenOrigin])
 
   useEffect(() => { void refresh(token) }, [refresh, token])
 
@@ -94,11 +97,12 @@ export function AdminPanel() {
     if (loginBusy) return
     const t = tokenInput.trim()
     if (!t) { setAuthError('请输入管理令牌'); return }
+    const loginOrigin = resolveCredentialOrigin()
     setLoginBusy(true)
     setAuthError(null)
     setError(null)
     try {
-      const ok = await verifyAdminToken(t)
+      const ok = await verifyAdminToken(t, loginOrigin ?? undefined)
       if (!ok) {
         clientLog.warn('admin-login-failed')
         setAuthError('令牌无效或已过期')
@@ -106,7 +110,8 @@ export function AdminPanel() {
       }
       sessionEpochRef.current += 1
       activeTokenRef.current = t
-      saveAdminToken(t)
+      setTokenOrigin(loginOrigin)
+      saveAdminToken(t, loginOrigin ?? undefined)
       setToken(t)
       setTokenInput('')
     } catch (e) {
@@ -127,7 +132,8 @@ export function AdminPanel() {
   const logout = (): void => {
     sessionEpochRef.current += 1
     activeTokenRef.current = ''
-    saveAdminToken('')
+    saveAdminToken('', tokenOrigin ?? undefined)
+    setTokenOrigin(null)
     setToken('')
     setAuthed(false)
     setAuthError(null)
@@ -149,7 +155,7 @@ export function AdminPanel() {
     if (!ok) return
     setBusy(code)
     try {
-      await adminCloseRoom(code, token)
+      await adminCloseRoom(code, token, tokenOrigin ?? undefined)
       await refresh(token)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -168,7 +174,7 @@ export function AdminPanel() {
     if (!ok) return
     setBusy(code)
     try {
-      await adminRemoveRoom(code, token)
+      await adminRemoveRoom(code, token, tokenOrigin ?? undefined)
       await refresh(token)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -187,7 +193,7 @@ export function AdminPanel() {
     if (!ok) return
     setBusy('collect:' + form.id)
     try {
-      await adminRemoveCollectForm(form.id, token)
+      await adminRemoveCollectForm(form.id, token, tokenOrigin ?? undefined)
       await refresh(token)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -206,7 +212,7 @@ export function AdminPanel() {
     if (!ok) return
     setBusy('enroll:' + system.id)
     try {
-      await adminRemoveEnrollSystem(system.id, token)
+      await adminRemoveEnrollSystem(system.id, token, tokenOrigin ?? undefined)
       await refresh(token)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -240,7 +246,7 @@ export function AdminPanel() {
     if (!t) { setError('标题不能为空'); return }
     setBusy(code)
     try {
-      await adminRenameRoom(code, t, token)
+      await adminRenameRoom(code, t, token, tokenOrigin ?? undefined)
       await refresh(token)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -494,7 +500,7 @@ export function AdminPanel() {
         title="操作审计"
         description="最近 200 条房间、收集表、选课与系统管理操作，按时间倒序展示；支持按事件类型、事件名或短码筛选。"
         className="admin-app-section"
-        load={(signal) => fetchAdminAudit(token, { limit: 200 }, signal)}
+        load={(signal) => fetchAdminAudit(token, { limit: 200 }, signal, tokenOrigin ?? undefined)}
         onAuthError={() => {
           setAuthed(false)
           setAuthError('管理令牌无效或已过期，请重新输入')

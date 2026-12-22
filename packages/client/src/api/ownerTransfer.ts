@@ -1,4 +1,3 @@
-import { resolveBackend } from '@colanwrite/shared'
 import { isValidOwnerToken } from '@colanwrite/shared/roomOwner'
 import {
   OWNER_TRANSFER_CODE_LENGTH, formatOwnerTransferCode, normalizeOwnerTransferCode,
@@ -6,11 +5,11 @@ import {
   type OwnerTransferCreateResponse, type OwnerTransferKind,
   type OwnerTransferRedeemResponse,
 } from '@colanwrite/shared/ownerTransfer'
+import { resolveApiOrigin } from './origin.ts'
 
 /** 与房间/收集表 API 一致：静态站托管时接口地址跟随 resolveBackend() */
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 export class OwnerTransferApiError extends Error {
@@ -58,6 +57,7 @@ async function requestJson<T>(
   path: string,
   init: RequestInit = {},
   externalSignal?: AbortSignal,
+  origin?: string,
 ): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -65,7 +65,7 @@ async function requestJson<T>(
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -119,6 +119,7 @@ export async function createOwnerTransfer(
   id: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<OwnerTransferCreateResponse> {
   const path = kind === 'collect'
     ? `/api/forms/${encodeURIComponent(id)}/owner-transfer`
@@ -126,7 +127,7 @@ export async function createOwnerTransfer(
   const data = await requestJson<unknown>(path, {
     method: 'POST',
     headers: { Authorization: `Bearer ${ownerToken}` },
-  }, signal)
+  }, signal, origin)
   if (!isCreateResponse(data)) {
     throw new OwnerTransferApiError(200, '服务返回的转移码格式异常，请稍后重试')
   }
@@ -142,6 +143,7 @@ export async function createOwnerTransfer(
 export async function redeemOwnerTransfer(
   code: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<OwnerTransferRedeemResponse> {
   const normalized = normalizeOwnerTransferCode(code)
   if (normalized === null) {
@@ -153,7 +155,7 @@ export async function redeemOwnerTransfer(
   const data = await requestJson<unknown>('/api/owner-transfer/redeem', {
     method: 'POST',
     body: JSON.stringify({ code: normalized }),
-  }, signal)
+  }, signal, origin)
   if (!isRedeemResponse(data)) {
     throw new OwnerTransferApiError(200, '服务返回的管理权限信息异常，请稍后重试')
   }

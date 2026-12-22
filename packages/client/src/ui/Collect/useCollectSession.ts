@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as Y from 'yjs'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import {
-  colorFromString, createProvider, resolveBackend,
+  colorFromString, createProvider, resolveBackend, toWsOrigin,
   type CollabMode, type CollabPhase, type CollabProvider, type CollabStatus,
 } from '@colanwrite/shared'
 import { makeNonce } from '@colanwrite/shared/protocol'
@@ -52,6 +52,8 @@ export interface CollectSessionOptions {
   enabled: boolean
   /** 创建者凭证：既用于管理 HTTP 接口，也作为 Hocuspocus 分片鉴权口令 */
   ownerToken: string
+  /** 创建者凭证绑定的规范化后端 origin；缺省时取当前解析结果 */
+  origin?: string | null
 }
 
 export interface CollectSession {
@@ -88,7 +90,7 @@ function countActiveRows(rows: Y.Array<Y.Map<unknown>>): number {
 }
 
 export function useCollectSession(opts: CollectSessionOptions): CollectSession {
-  const { form, userName, userColor, mode, enabled, ownerToken } = opts
+  const { form, userName, userColor, mode, enabled, ownerToken, origin } = opts
   const formRef = useRef<CollectForm | null>(form)
   formRef.current = form
   const userRef = useRef({ name: userName, color: userColor })
@@ -97,6 +99,8 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
   modeRef.current = mode
   const ownerTokenRef = useRef(ownerToken)
   ownerTokenRef.current = ownerToken
+  const originRef = useRef(origin)
+  originRef.current = origin
   const enabledRef = useRef(enabled)
   enabledRef.current = enabled
   const runtimesRef = useRef(new Map<number, ShardRuntime>())
@@ -135,7 +139,8 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       return null
     }
     const backend = resolveBackend()
-    if (!backend) {
+    const wsOrigin = originRef.current ? toWsOrigin(originRef.current) : backend?.wsOrigin ?? null
+    if (!wsOrigin) {
       setErrorBoth('无法确定服务地址，请检查服务地址设置')
       return null
     }
@@ -158,8 +163,8 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       provider = createProvider(modeRef.current, doc, {
         room: docName,
         user: { name: displayName, color },
-        serverUrl: `${backend.wsOrigin}/collab`,
-        signalingUrl: `${backend.wsOrigin}/signaling?announceFirst=1`,
+        serverUrl: `${wsOrigin}/collab`,
+        signalingUrl: `${wsOrigin}/signaling?announceFirst=1`,
         readOnly: false,
         password: ownerTokenRef.current,
       })
@@ -226,7 +231,7 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
       runtimesRef.current.clear()
       rowIndex.reset()
     }
-  }, [formId, mode, enabled, ownerToken, createRuntime, destroyRuntime, setErrorBoth, setShardCountValue, rowIndex, bump, bumpRows])
+  }, [formId, mode, enabled, ownerToken, origin, createRuntime, destroyRuntime, setErrorBoth, setShardCountValue, rowIndex, bump, bumpRows])
 
   useEffect(() => {
     const displayName = userName.trim() || '匿名'
@@ -297,7 +302,7 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
     if (!currentForm) return shardCountRef.current
     const formId = currentForm.id
     const token = sessionTokenRef.current
-    const info = await getFormShards(formId, ownerTokenRef.current)
+    const info = await getFormShards(formId, ownerTokenRef.current, undefined, originRef.current ?? undefined)
     if (sessionTokenRef.current !== token || formRef.current?.id !== formId) return shardCountRef.current
     const next = Math.max(shardCountRef.current, info.shardCount)
     setShardCountValue(next)
@@ -364,7 +369,7 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
         ensureCurrent()
         let info
         try {
-          info = await getFormShards(formId, ownerTokenRef.current)
+          info = await getFormShards(formId, ownerTokenRef.current, undefined, originRef.current ?? undefined)
         } catch (err) {
           ensureCurrent()
           throw err
@@ -381,7 +386,9 @@ export function useCollectSession(opts: CollectSessionOptions): CollectSession {
           break
         }
         try {
-          const allocated = await allocateNextShard(formId, last.index, ownerTokenRef.current)
+          const allocated = await allocateNextShard(
+            formId, last.index, ownerTokenRef.current, originRef.current ?? undefined,
+          )
           ensureCurrent()
           setShardCountValue(allocated.shardCount)
           target = allocated.index

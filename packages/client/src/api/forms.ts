@@ -1,12 +1,11 @@
-import { resolveBackend } from '@colanwrite/shared'
 import type {
   CollectColumnDraft, CollectColumnType, CollectForm, CollectFormStatus, CollectPublicForm,
   CollectRowData, CollectShardList, CollectSubmitRequest, CollectSubmitResult, CollectSummary,
 } from '@colanwrite/shared/collect'
+import { resolveApiOrigin } from './origin.ts'
 
-function apiBase(): string {
-  const backend = resolveBackend()
-  return backend ? backend.origin : ''
+function apiBase(origin?: string): string {
+  return resolveApiOrigin(origin)
 }
 
 export class FormApiError extends Error {
@@ -37,14 +36,19 @@ function ownerHeaders(token: string): Record<string, string> {
   return { Authorization: `Bearer ${token}` }
 }
 
-async function requestJson<T>(path: string, init: RequestInit = {}, externalSignal?: AbortSignal): Promise<T> {
+async function requestJson<T>(
+  path: string,
+  init: RequestInit = {},
+  externalSignal?: AbortSignal,
+  origin?: string,
+): Promise<T> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   const abort = () => controller.abort()
   if (externalSignal?.aborted) controller.abort()
   else externalSignal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}${path}`, {
+    const res = await fetch(`${apiBase(origin)}${path}`, {
       ...init,
       signal: controller.signal,
       cache: 'no-store',
@@ -74,20 +78,26 @@ export interface CollectFormCreateResult {
   ownerToken: string
 }
 
-export async function createForm(input: CollectFormCreateInput): Promise<CollectFormCreateResult> {
+export async function createForm(input: CollectFormCreateInput, origin?: string): Promise<CollectFormCreateResult> {
   const data = await requestJson<CollectFormCreateResult>('/api/forms', {
     method: 'POST',
     body: JSON.stringify(input),
-  })
+  }, undefined, origin)
   return { form: data.form, ownerToken: data.ownerToken }
 }
 
 /** 创建者管理视图：需要携带创建时返回的 ownerToken */
-export async function getForm(id: string, ownerToken: string, signal?: AbortSignal): Promise<CollectForm> {
+export async function getForm(
+  id: string,
+  ownerToken: string,
+  signal?: AbortSignal,
+  origin?: string,
+): Promise<CollectForm> {
   const data = await requestJson<{ form: CollectForm }>(
     `/api/forms/${encodeURIComponent(id)}`,
     { headers: ownerHeaders(ownerToken) },
     signal,
+    origin,
   )
   return data.form
 }
@@ -100,17 +110,27 @@ export interface CollectFormDeleteResult {
 }
 
 /** 创建者删除收集表：凭证由创建时一次性返回的 ownerToken 提供；删除后数据与填写链接不可恢复 */
-export async function deleteForm(id: string, ownerToken: string): Promise<CollectFormDeleteResult> {
+export async function deleteForm(
+  id: string,
+  ownerToken: string,
+  origin?: string,
+): Promise<CollectFormDeleteResult> {
   return requestJson<CollectFormDeleteResult>(
     `/api/forms/${encodeURIComponent(id)}`,
     { method: 'DELETE', headers: ownerHeaders(ownerToken) },
+    undefined,
+    origin,
   )
 }
 
 /** 填写者公开定义：只返回标题与列结构，不含任何行内容/汇总/分片数 */
-export async function getPublicForm(id: string, signal?: AbortSignal): Promise<CollectPublicForm> {
+export async function getPublicForm(
+  id: string,
+  signal?: AbortSignal,
+  origin?: string,
+): Promise<CollectPublicForm> {
   const data = await requestJson<{ form: CollectPublicForm }>(
-    `/api/forms/${encodeURIComponent(id)}/public`, {}, signal,
+    `/api/forms/${encodeURIComponent(id)}/public`, {}, signal, origin,
   )
   return data.form
 }
@@ -119,11 +139,13 @@ export async function getFormShards(
   id: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<CollectShardList> {
   return requestJson<CollectShardList>(
     `/api/forms/${encodeURIComponent(id)}/shards`,
     { headers: ownerHeaders(ownerToken) },
     signal,
+    origin,
   )
 }
 
@@ -131,10 +153,13 @@ export async function allocateNextShard(
   id: string,
   afterIndex: number,
   ownerToken: string,
+  origin?: string,
 ): Promise<{ index: number; shardCount: number; created: boolean }> {
   return requestJson<{ index: number; shardCount: number; created: boolean }>(
     `/api/forms/${encodeURIComponent(id)}/shards/next`,
     { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify({ afterIndex }) },
+    undefined,
+    origin,
   )
 }
 
@@ -142,11 +167,13 @@ export async function getFormSummary(
   id: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<CollectSummary> {
   const data = await requestJson<{ summary: CollectSummary }>(
     `/api/forms/${encodeURIComponent(id)}/summary`,
     { headers: ownerHeaders(ownerToken) },
     signal,
+    origin,
   )
   return data.summary
 }
@@ -156,8 +183,9 @@ export async function exportFormExcel(
   id: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
-  return exportFormFile(id, ownerToken, 'xlsx', signal)
+  return exportFormFile(id, ownerToken, 'xlsx', signal, origin)
 }
 
 /** 创建者导出收集表有效行（单表扁平 .csv，非 xlsx；不含统计汇总工作表） */
@@ -165,8 +193,9 @@ export async function exportFormCsv(
   id: string,
   ownerToken: string,
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
-  return exportFormFile(id, ownerToken, 'csv', signal)
+  return exportFormFile(id, ownerToken, 'csv', signal, origin)
 }
 
 async function exportFormFile(
@@ -174,6 +203,7 @@ async function exportFormFile(
   ownerToken: string,
   extension: 'xlsx' | 'csv',
   signal?: AbortSignal,
+  origin?: string,
 ): Promise<Blob> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -181,7 +211,7 @@ async function exportFormFile(
   if (signal?.aborted) controller.abort()
   else signal?.addEventListener('abort', abort)
   try {
-    const res = await fetch(`${apiBase()}/api/forms/${encodeURIComponent(id)}/export.${extension}`, {
+    const res = await fetch(`${apiBase(origin)}/api/forms/${encodeURIComponent(id)}/export.${extension}`, {
       headers: ownerHeaders(ownerToken),
       signal: controller.signal,
       cache: 'no-store',
@@ -201,10 +231,13 @@ async function exportFormFile(
 export async function submitFormResponse(
   id: string,
   input: CollectSubmitRequest,
+  origin?: string,
 ): Promise<CollectSubmitResult> {
   return requestJson<CollectSubmitResult>(
     `/api/forms/${encodeURIComponent(id)}/responses`,
     { method: 'POST', body: JSON.stringify(input) },
+    undefined,
+    origin,
   )
 }
 
@@ -222,15 +255,24 @@ function createSubmitToken(): string {
 }
 
 /** 每个填写页面仅保留上一次未确认的提交。服务端按令牌重放，修改答案后必须换令牌。 */
-export function createFormSubmitter() {
+export function createFormSubmitter(defaultOrigin?: string) {
   let pending: { key: string; clientToken: string } | null = null
-  return async (id: string, answers: Record<string, string>, rawAuthor: string): Promise<CollectSubmitResult> => {
+  return async (
+    id: string,
+    answers: Record<string, string>,
+    rawAuthor: string,
+    origin?: string,
+  ): Promise<CollectSubmitResult> => {
     const author = rawAuthor.trim()
     const fields = Object.keys(answers).sort().map((key) => [key, answers[key]])
     const key = JSON.stringify([id, author, fields])
     if (pending?.key !== key) pending = { key, clientToken: createSubmitToken() }
     const attempt = pending
-    const result = await submitFormResponse(id, { answers, author, clientToken: attempt.clientToken })
+    const result = await submitFormResponse(
+      id,
+      { answers, author, clientToken: attempt.clientToken },
+      origin ?? defaultOrigin,
+    )
     if (pending === attempt) pending = null
     return result
   }
@@ -251,10 +293,13 @@ export async function updateFormSettings(
   id: string,
   ownerToken: string,
   input: CollectFormSettingsInput,
+  origin?: string,
 ): Promise<CollectForm> {
   const data = await requestJson<{ form?: CollectForm } | CollectForm>(
     `/api/forms/${encodeURIComponent(id)}/settings`,
     { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+    undefined,
+    origin,
   )
   return extractForm(data)
 }
@@ -277,10 +322,13 @@ export async function updateFormColumns(
   id: string,
   ownerToken: string,
   input: CollectFormColumnsInput,
+  origin?: string,
 ): Promise<CollectForm> {
   const data = await requestJson<{ form?: CollectForm } | CollectForm>(
     `/api/forms/${encodeURIComponent(id)}/columns`,
     { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+    undefined,
+    origin,
   )
   return extractForm(data)
 }
@@ -303,10 +351,13 @@ export async function updateCollectResponse(
   rowId: string,
   ownerToken: string,
   input: CollectResponseUpdateInput,
+  origin?: string,
 ): Promise<CollectResponseUpdateResult> {
   return requestJson<CollectResponseUpdateResult>(
     `/api/forms/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}/update`,
     { method: 'POST', headers: ownerHeaders(ownerToken), body: JSON.stringify(input) },
+    undefined,
+    origin,
   )
 }
 
@@ -321,9 +372,12 @@ export async function deleteCollectResponse(
   id: string,
   rowId: string,
   ownerToken: string,
+  origin?: string,
 ): Promise<CollectResponseDeleteResult> {
   return requestJson<CollectResponseDeleteResult>(
     `/api/forms/${encodeURIComponent(id)}/rows/${encodeURIComponent(rowId)}/delete`,
     { method: 'POST', headers: ownerHeaders(ownerToken) },
+    undefined,
+    origin,
   )
 }

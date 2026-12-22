@@ -5,7 +5,7 @@ import {
   rememberRoomProtection, wasRoomProtected,
 } from '../api/rooms.ts'
 import { rememberOwnedRoom, getOwnerToken, forgetOwnedRoom, loadOwnedRooms } from '@colanwrite/shared'
-import { normalizeShortCode, randomShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, randomShortCode, resolveCredentialOrigin } from '@colanwrite/shared'
 import { PwaPanel } from './PwaPanel.tsx'
 import { useDialog } from './Dialog.tsx'
 import { BrandMark } from './BrandMark.tsx'
@@ -122,7 +122,8 @@ export function Lobby({
   }, [])
 
   const handleDeleteCollect = useCallback(async (row: OwnedAppRow): Promise<void> => {
-    const token = getOwnedFeatureToken('collect', row.id)
+    const origin = resolveCredentialOrigin()
+    const token = getOwnedFeatureToken('collect', row.id, origin ?? undefined)
     if (!token) {
       setListError('当前浏览器没有该收集表的管理权限，无法删除')
       return
@@ -137,13 +138,13 @@ export function Lobby({
     setDeletingCollect(row.id)
     setListError(null)
     try {
-      await deleteForm(row.id, token)
-      forgetOwnedFeature('collect', row.id)
+      await deleteForm(row.id, token, origin ?? undefined)
+      forgetOwnedFeature('collect', row.id, origin ?? undefined)
       refreshOwnedApps()
     } catch (e) {
       if (e instanceof FormApiError && e.status === 404) {
         // 其他设备/后台已删除：清理失效的本机记录，避免列表永久残留。
-        forgetOwnedFeature('collect', row.id)
+        forgetOwnedFeature('collect', row.id, origin ?? undefined)
         refreshOwnedApps()
         setListError('该收集表已不存在，已从本机列表移除。')
       } else {
@@ -163,16 +164,20 @@ export function Lobby({
       return
     }
     setLoading(true)
-    const [ok, list] = await Promise.all([checkServer(), listRooms()])
+    const origin = resolveCredentialOrigin()
+    const [ok, list] = await Promise.all([
+      checkServer(origin ?? undefined),
+      listRooms(origin ?? undefined),
+    ])
     setServerOk(ok)
     // 不公开房间不出现在 /api/rooms：本机创建者查详情，仍可在「我创建的」里管理。
     const listed = new Set(list.map((room) => room.code))
-    const missingOwned = loadOwnedRooms()
+    const missingOwned = loadOwnedRooms(origin ?? undefined)
       .map((room) => room.code)
       .filter((code) => !listed.has(code))
     const extras = await Promise.all(missingOwned.map(async (code): Promise<RoomListItem | null> => {
       try {
-        const room = await getRoom(code)
+        const room = await getRoom(code, undefined, origin ?? undefined)
         if (!room.unlisted) return null
         return {
           code: room.code,
@@ -194,7 +199,8 @@ export function Lobby({
   useEffect(() => { if (!invite) void refresh() }, [invite, refresh])
 
   const handleRename = useCallback(async (code: string, current: string) => {
-    const token = getOwnerToken(code)
+    const origin = resolveCredentialOrigin()
+    const token = getOwnerToken(code, origin ?? undefined)
     if (!token) { setListError('当前浏览器没有该房间的管理权限，无法修改'); return }
     const next = await dialog.prompt({
       title: '修改房间标题',
@@ -207,7 +213,7 @@ export function Lobby({
     if (!t) { setListError('标题不能为空'); return }
     setListError(null)
     try {
-      await renameRoom(code, t, token)
+      await renameRoom(code, t, token, origin ?? undefined)
       await refresh()
     } catch (e) {
       setListError('修改失败：' + (e instanceof Error ? e.message : String(e)))
@@ -216,7 +222,8 @@ export function Lobby({
 
 
   const handleClose = useCallback(async (code: string) => {
-    const token = getOwnerToken(code)
+    const origin = resolveCredentialOrigin()
+    const token = getOwnerToken(code, origin ?? undefined)
     if (!token) {
       setListError('当前浏览器没有该房间的管理权限，无法关闭')
       return
@@ -232,8 +239,8 @@ export function Lobby({
     setClosing(code)
     setListError(null)
     try {
-      await closeRoom(code, token)
-      forgetOwnedRoom(code)
+      await closeRoom(code, token, origin ?? undefined)
+      forgetOwnedRoom(code, origin ?? undefined)
       refreshOwned()
       await refresh()
     } catch (e) {
@@ -258,9 +265,10 @@ export function Lobby({
         onEnterRoom(code, secret, false, template)
         return
       }
-      const room = await createRoom(`${userName} 的房间`, secret, 'doc', unlisted)
+      const origin = resolveCredentialOrigin()
+      const room = await createRoom(`${userName} 的房间`, secret, 'doc', unlisted, origin ?? undefined)
       // 记住归属凭证，之后才能关闭这个房间
-      if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
+      if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken, origin ?? undefined)
       onEnterRoom(room.code, secret, false, template)
     } catch (e) {
       setError(`创建房间失败：${e instanceof Error ? e.message : String(e)}`)
@@ -316,13 +324,14 @@ export function Lobby({
       setError(null)
       try {
         const title = normalizeEnrollTitle(chosen.enrollTitle) ?? defaultEnrollTitle
-        const created = await createEnrollSystem(title)
+        const origin = resolveCredentialOrigin()
+        const created = await createEnrollSystem(title, origin ?? undefined)
         if (!rememberOwnedFeature('enroll', {
           id: created.system.id,
           token: created.ownerToken,
           title: created.system.title,
           createdAt: created.system.createdAt,
-        })) {
+        }, origin ?? undefined)) {
           setError('选课系统已创建但无法保存管理权限到本机存储，请恢复浏览器存储后重试。')
           return
         }
@@ -346,8 +355,9 @@ export function Lobby({
           onEnterRoom(code, secret, false, undefined, 'sheet')
           return
         }
-        const room = await createRoom(title, secret, 'sheet', chosen.unlisted)
-        if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken)
+        const origin = resolveCredentialOrigin()
+        const room = await createRoom(title, secret, 'sheet', chosen.unlisted, origin ?? undefined)
+        if (room.ownerToken) rememberOwnedRoom(room.code, room.ownerToken, origin ?? undefined)
         onEnterRoom(room.code, secret, false, undefined, 'sheet')
       } catch (e) {
         setError(`创建电子表格失败：${e instanceof Error ? e.message : String(e)}`)
@@ -413,7 +423,8 @@ export function Lobby({
     const id = ++checkId.current
     setChecking(true)
     setError(null)
-    const resolved = await resolveJoinCode(normalized)
+    const origin = resolveCredentialOrigin()
+    const resolved = await resolveJoinCode(normalized, origin ?? undefined)
     if (id !== checkId.current) return
     setChecking(false)
     if (resolved.kind === 'collect' || resolved.kind === 'enroll') {
@@ -421,7 +432,7 @@ export function Lobby({
       const encoded = encodeURIComponent(resolved.code)
       if (resolved.kind === 'collect') {
         assignWithBackend(`/collect?form=${encoded}`)
-      } else if (getOwnedFeatureToken('enroll', resolved.code)) {
+      } else if (getOwnedFeatureToken('enroll', resolved.code, origin ?? undefined)) {
         assignWithBackend(`/enroll/admin?system=${encoded}`)
       } else {
         assignWithBackend(`/enroll?system=${encoded}`)

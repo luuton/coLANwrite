@@ -10,6 +10,7 @@
     "./types": "./src/types.ts",
     "./roomAuth": "./src/roomAuth.ts",
     "./roomOwner": "./src/roomOwner.ts",
+    "./credentialScope": "./src/credentialScope.ts",
     "./enroll": "./src/enroll.ts",
     "./collect": "./src/collect.ts",
     "./csv": "./src/csv.ts",

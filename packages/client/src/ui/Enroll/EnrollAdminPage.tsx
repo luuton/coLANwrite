@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react'
-import { normalizeShortCode } from '@colanwrite/shared'
+import { normalizeShortCode, resolveCredentialOrigin } from '@colanwrite/shared'
 import type { ExportJobView } from '@colanwrite/shared/exportJobs'
 import {
   DEFAULT_STUDENT_ID_PATTERN, MAX_COURSES, MAX_COURSE_CAPACITY, MAX_ENROLL_ALLOWLIST, MAX_ENROLL_ADMINS,
@@ -171,7 +171,8 @@ function AdminLanding({ invalid }: { invalid?: string }) {
       setAdminError('请输入创建者签发的管理员凭证')
       return
     }
-    if (!rememberEnrollAdminToken(code, token)) {
+    const origin = resolveCredentialOrigin()
+    if (!rememberEnrollAdminToken(code, token, origin ?? undefined)) {
       setAdminError('无法在当前浏览器保存管理员凭证（可能处于隐私模式或存储空间不足）')
       return
     }
@@ -204,15 +205,16 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     const failed: { id: string; title: string; message: string }[] = []
     let alreadyGone = 0
     for (const item of items) {
+      const origin = item.origin ?? resolveCredentialOrigin() ?? undefined
       try {
-        await deleteEnrollSystem(item.id, item.token)
+        await deleteEnrollSystem(item.id, item.token, origin)
         succeeded.push(item.id)
-        forgetOwnedFeature('enroll', item.id)
+        forgetOwnedFeature('enroll', item.id, origin)
       } catch (err) {
         if (err instanceof EnrollApiError && err.status === 404) {
           alreadyGone += 1
           succeeded.push(item.id)
-          forgetOwnedFeature('enroll', item.id)
+          forgetOwnedFeature('enroll', item.id, origin)
         } else {
           failed.push({ id: item.id, title: item.title, message: errorText(err) })
         }
@@ -268,7 +270,7 @@ function AdminLanding({ invalid }: { invalid?: string }) {
     try {
       // 单资源导出对 ≥2000 条已选名单会先确认；批量 XLSX 与 CSV 都逐项预检，不能绕过该提示。
       const large = await findLargeBulkExports('enroll', items, async (item) => {
-        const snapshot = await fetchAdminEnrollState(item.id, item.token)
+        const snapshot = await fetchAdminEnrollState(item.id, item.token, undefined, item.origin)
         return snapshot.courses.reduce((sum, course) => sum + course.roster.length, 0)
       }, setExportProgress)
       if (large.length > 0) {
@@ -290,13 +292,13 @@ function AdminLanding({ invalid }: { invalid?: string }) {
         ? await exportOwnedFeaturesCsvZip(
           'enroll',
           items,
-          (item) => exportEnrollCsv(item.id, item.token),
+          (item) => exportEnrollCsv(item.id, item.token, undefined, item.origin),
           { onProgress: setExportProgress, errorMessage: errorText },
         )
         : await exportOwnedFeaturesZip(
           'enroll',
           items,
-          (item) => exportEnrollExcel(item.id, item.token),
+          (item) => exportEnrollExcel(item.id, item.token, undefined, item.origin),
           { onProgress: setExportProgress, errorMessage: errorText },
         )
       const failureText = result.failures
@@ -510,8 +512,10 @@ function AdminLanding({ invalid }: { invalid?: string }) {
 
 function AdminConsole({ systemId }: { systemId: string }) {
   const dialog = useDialog()
+  const [credentialOrigin] = useState<string | null>(() => resolveCredentialOrigin())
   const [ownerToken, setOwnerToken] = useState<string | null>(() =>
-    getOwnedFeatureToken('enroll', systemId) ?? getEnrollAdminToken(systemId))
+    getOwnedFeatureToken('enroll', systemId, credentialOrigin ?? undefined) ??
+      getEnrollAdminToken(systemId, credentialOrigin ?? undefined))
   const [state, setState] = useState<EnrollAdminState | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -626,8 +630,10 @@ function AdminConsole({ systemId }: { systemId: string }) {
   const importInputRef = useRef<HTMLInputElement>(null)
 
   const exportJobClient = useMemo(
-    () => (ownerToken ? createExportJobClient('enroll', systemId, ownerToken) : null),
-    [ownerToken, systemId],
+    () => (ownerToken
+      ? createExportJobClient('enroll', systemId, ownerToken, credentialOrigin ?? undefined)
+      : null),
+    [ownerToken, systemId, credentialOrigin],
   )
   const handleJobDownloaded = useCallback((job: ExportJobView, blob: Blob): void => {
     const fileName = job.filename ?? buildFileName({
@@ -660,7 +666,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     if (!ownerToken) { setLoading(false); return }
     const requestId = ++requestIdRef.current
     try {
-      const next = await fetchAdminEnrollState(systemId, ownerToken)
+      const next = await fetchAdminEnrollState(systemId, ownerToken, undefined, credentialOrigin ?? undefined)
       if (requestId !== requestIdRef.current) return
       setState(next)
       setLoadError(null)
@@ -672,7 +678,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
     }
-  }, [systemId, ownerToken])
+  }, [systemId, ownerToken, credentialOrigin])
 
   useEffect(() => {
     void refresh()
@@ -688,7 +694,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     window.clearTimeout(liveRefreshTimer.current)
     liveRefreshTimer.current = window.setTimeout(() => { void refresh() }, 120)
   }, [ownerToken, refresh])
-  useEnrollEvents(systemId, scheduleLiveRefresh)
+  useEnrollEvents(systemId, scheduleLiveRefresh, credentialOrigin)
   useEffect(() => () => window.clearTimeout(liveRefreshTimer.current), [])
 
   useEffect(() => {
@@ -755,8 +761,8 @@ function AdminConsole({ systemId }: { systemId: string }) {
   }
 
   const forgetAccess = (): void => {
-    forgetOwnedFeature('enroll', systemId)
-    forgetEnrollAdminToken(systemId)
+    forgetOwnedFeature('enroll', systemId, credentialOrigin ?? undefined)
+    forgetEnrollAdminToken(systemId, credentialOrigin ?? undefined)
     setOwnerToken(null)
     setState(null)
     setLoadError(null)
@@ -776,7 +782,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setAddError(null)
     setNotice(null)
     try {
-      const course = await addEnrollCourse(systemId, ownerToken, { id, title, capacity })
+      const course = await addEnrollCourse(
+        systemId, ownerToken, { id, title, capacity }, credentialOrigin ?? undefined,
+      )
       setNotice({ kind: 'ok', text: `已添加课程「${course.title}」。` })
       setNewId('')
       setNewTitle('')
@@ -811,7 +819,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setCourseError(null)
     setNotice(null)
     try {
-      const updated = await updateEnrollCourse(systemId, ownerToken, course.id, { title, capacity })
+      const updated = await updateEnrollCourse(
+        systemId, ownerToken, course.id, { title, capacity }, credentialOrigin ?? undefined,
+      )
       setNotice({ kind: 'ok', text: `已更新课程「${updated.title}」（容量 ${updated.capacity}）。` })
       setEditingId(null)
       await refresh()
@@ -832,7 +842,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     })) return
     setCourseBusy(course.id)
     try {
-      await removeWaitlistedStudent(systemId, ownerToken, course.id, studentId)
+      await removeWaitlistedStudent(
+        systemId, ownerToken, course.id, studentId, credentialOrigin ?? undefined,
+      )
       setNotice({ kind: 'ok', text: '已移除候补申请。' })
     } catch (error) {
       setNotice({ kind: 'error', text: errorText(error) })
@@ -856,7 +868,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setCourseError(null)
     setNotice(null)
     try {
-      await removeEnrollCourse(systemId, ownerToken, course.id)
+      await removeEnrollCourse(systemId, ownerToken, course.id, credentialOrigin ?? undefined)
       setNotice({ kind: 'ok', text: `已移除课程「${course.title}」。` })
       if (editingId === course.id) setEditingId(null)
       await refresh()
@@ -939,7 +951,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
         const course = result.courses[index]!
         const row = result.courseRows[index] ?? 0
         try {
-          await addEnrollCourse(systemId, ownerToken, course)
+          await addEnrollCourse(systemId, ownerToken, course, credentialOrigin ?? undefined)
           succeeded.push(course)
         } catch (error) {
           if (isAuthError(error)) {
@@ -1007,7 +1019,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      await startEnrollSystem(systemId, ownerToken)
+      await startEnrollSystem(systemId, ownerToken, credentialOrigin ?? undefined)
       setNotice({ kind: 'ok', text: '选课已开始，学生现在可以选课或退课。' })
       await refresh()
     } catch (error) {
@@ -1032,7 +1044,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      const system = await scheduleEnrollStart(systemId, ownerToken, startAt)
+      const system = await scheduleEnrollStart(
+        systemId, ownerToken, startAt, credentialOrigin ?? undefined,
+      )
       scheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: `已设置定时开始：${formatDateTime(system.startAt ?? startAt)}（到点自动开放选课）。` })
       await refresh()
@@ -1059,7 +1073,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      await scheduleEnrollStart(systemId, ownerToken, null)
+      await scheduleEnrollStart(systemId, ownerToken, null, credentialOrigin ?? undefined)
       scheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: '已取消定时开始。' })
       await refresh()
@@ -1085,7 +1099,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      const system = await scheduleEnrollClose(systemId, ownerToken, closeAt)
+      const system = await scheduleEnrollClose(
+        systemId, ownerToken, closeAt, credentialOrigin ?? undefined,
+      )
       closeScheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: `已设置定时结束：${formatDateTime(system.closeAt ?? closeAt)}（到点自动关闭选课）。` })
       await refresh()
@@ -1112,7 +1128,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      await scheduleEnrollClose(systemId, ownerToken, null)
+      await scheduleEnrollClose(systemId, ownerToken, null, credentialOrigin ?? undefined)
       closeScheduleDirtyRef.current = false
       setNotice({ kind: 'ok', text: '已取消定时结束。' })
       await refresh()
@@ -1142,7 +1158,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setPhaseError(null)
     setNotice(null)
     try {
-      await closeEnrollSystem(systemId, ownerToken)
+      await closeEnrollSystem(systemId, ownerToken, credentialOrigin ?? undefined)
       setNotice({ kind: 'ok', text: '选课已关闭，学生端现在只能查看课程与个人选课结果。' })
       await refresh()
     } catch (error) {
@@ -1170,9 +1186,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setLoadError(null)
     setNotice(null)
     try {
-      await deleteEnrollSystem(systemId, ownerToken)
-      forgetOwnedFeature('enroll', systemId)
-      forgetEnrollAdminToken(systemId)
+      await deleteEnrollSystem(systemId, ownerToken, credentialOrigin ?? undefined)
+      forgetOwnedFeature('enroll', systemId, credentialOrigin ?? undefined)
+      forgetEnrollAdminToken(systemId, credentialOrigin ?? undefined)
       setOwnerToken(null)
       setState(null)
       assignWithBackend('/enroll/admin')
@@ -1227,7 +1243,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
         pattern: validated.value,
         hint,
         allowedStudentIds: allowlistParsed.ids,
-      })
+      }, credentialOrigin ?? undefined)
       setNotice({
         kind: 'ok',
         text: allowlistParsed.ids.length > 0
@@ -1253,7 +1269,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
       await setEnrollConfirmPolicy(systemId, ownerToken, {
         confirmDrop: confirmDropInput,
         confirmCancelWaitlist: confirmCancelWaitlistInput,
-      })
+      }, credentialOrigin ?? undefined)
       policyDirtyRef.current = false
       setNotice({ kind: 'ok', text: '已保存学生端二次确认策略，学生端会实时应用新设置。' })
       await refresh()
@@ -1279,7 +1295,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setIssuedAdmin(null)
     setCopiedAdminToken(false)
     try {
-      const result = await createEnrollAdmin(systemId, ownerToken, { label, role: adminRoleInput })
+      const result = await createEnrollAdmin(
+        systemId, ownerToken, { label, role: adminRoleInput }, credentialOrigin ?? undefined,
+      )
       setIssuedAdmin(result)
       setAdminLabelInput('')
       setNotice({ kind: 'ok', text: `已创建管理员「${result.admin.label}」（${enrollAdminRoleLabel(result.admin.role)}）。请立即保存下方凭证。` })
@@ -1317,7 +1335,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setAdminError(null)
     setNotice(null)
     try {
-      await revokeEnrollAdmin(systemId, ownerToken, admin.id)
+      await revokeEnrollAdmin(systemId, ownerToken, admin.id, credentialOrigin ?? undefined)
       if (issuedAdmin?.admin.id === admin.id) setIssuedAdmin(null)
       setNotice({ kind: 'ok', text: `已撤销管理员「${admin.label}」。` })
       await refresh()
@@ -1368,7 +1386,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setExportBusy(true)
     setNotice(null)
     try {
-      const blob = await exportEnrollExcel(systemId, ownerToken)
+      const blob = await exportEnrollExcel(systemId, ownerToken, undefined, credentialOrigin ?? undefined)
       const fileName = buildFileName({ code: systemId, title: state.system.title, extension: 'xlsx' })
       downloadBlob(fileName, blob)
       setNotice({ kind: 'ok', text: `已导出 ${fileName}（含系统信息、课程汇总与完整选课名单）。` })
@@ -1396,7 +1414,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setExportBusy(true)
     setNotice(null)
     try {
-      const blob = await exportEnrollCsv(systemId, ownerToken)
+      const blob = await exportEnrollCsv(systemId, ownerToken, undefined, credentialOrigin ?? undefined)
       const fileName = buildFileName({ code: systemId, title: state.system.title, extension: 'csv' })
       downloadBlob(fileName, blob)
       setNotice({ kind: 'ok', text: `已导出 ${fileName}（单表扁平 CSV 名单；不含系统信息/课程汇总等工作表）。` })
@@ -1425,9 +1443,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
     setNotice(null)
     try {
       // 服务端导出互斥（同一系统同一时刻只允许一个导出），因此严格顺序调用，不能并发。
-      const xlsx = await exportEnrollExcel(systemId, ownerToken)
+      const xlsx = await exportEnrollExcel(systemId, ownerToken, undefined, credentialOrigin ?? undefined)
       setArchiveStage('csv')
-      const csv = await exportEnrollCsv(systemId, ownerToken)
+      const csv = await exportEnrollCsv(systemId, ownerToken, undefined, credentialOrigin ?? undefined)
       setArchiveStage('pack')
       const archive = await buildEnrollArchive(state, { xlsx, csv })
       downloadBlob(archive.fileName, archive.blob)
@@ -2352,6 +2370,7 @@ function AdminConsole({ systemId }: { systemId: string }) {
               kind="enroll"
               id={systemId}
               ownerToken={ownerToken}
+              origin={credentialOrigin}
               buttonLabel="转移管理权限"
               onAuthError={(message) => { setLoadError(message); setLoadErrorAuth(true) }}
             />
@@ -2361,7 +2380,9 @@ function AdminConsole({ systemId }: { systemId: string }) {
             description="当前选课系统的最近 200 条操作记录（配置变更、开始/关闭、课程、导出等），时间倒序；为保护隐私，管理后台视图不显示请求来源 IP 地址。"
             className="lobby-card"
             kindFilter={false}
-            load={(signal) => fetchEnrollAudit(systemId, ownerToken, { limit: 200 }, signal)}
+            load={(signal) => fetchEnrollAudit(
+              systemId, ownerToken, { limit: 200 }, signal, credentialOrigin ?? undefined,
+            )}
             onAuthError={(message) => {
               setLoadError(message)
               setLoadErrorAuth(true)
