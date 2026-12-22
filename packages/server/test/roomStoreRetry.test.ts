@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { RoomRegistry } from '../src/room.ts'
-import { FileRoomStore, RoomPersistenceError } from '../src/room-store.ts'
+import { FileRoomStore, RoomPersistenceError, atomicWriteFileSync } from '../src/room-store.ts'
 
 const realRename = fs.renameSync
 
@@ -165,6 +165,41 @@ test('正常保存没有等待，刷盘失败也不进入替换重试', t => {
   assert.equal(wait.mock.callCount(), 0)
   assert.equal(fs.readFileSync(file, 'utf8'), saved)
   assert.equal(registry.get('ABC234')!.title, '正常保存')
+  noTemps(dir)
+})
+
+test('文档原子写复用独占临时文件、fsync 与 Windows 重试语义', t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), 'colanwrite-atomic-write-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const target = join(dir, 'room.ydoc')
+  fs.writeFileSync(target, '旧内容')
+  const { rename, wait } = faults(t)
+  const realFsync = fs.fsyncSync
+  const flush = t.mock.method(fs, 'fsyncSync', realFsync)
+  syncBuiltinESMExports()
+  t.after(() => { flush.mock.restore(); syncBuiltinESMExports() })
+  const paths: string[] = []
+  let attempts = 0
+  rename.mock.mockImplementation((source, dest) => {
+    paths.push(String(source))
+    assert.notEqual(String(source), target, '必须先写独占临时文件')
+    assert.equal(fs.readFileSync(target, 'utf8'), '旧内容')
+    if (++attempts < 2) throw nativeError('EPERM')
+    realRename(source, dest)
+  })
+  atomicWriteFileSync(target, new Uint8Array([1, 2, 3]))
+  assert.equal(attempts, 2)
+  assert.equal(new Set(paths).size, 1, '重试应复用同一临时文件')
+  assert.equal(flush.mock.callCount(), 1)
+  assert.deepEqual(fs.readFileSync(target), Buffer.from([1, 2, 3]))
+  noTemps(dir)
+
+  // 永久替换失败保留旧文件并清理临时文件。
+  rename.mock.mockImplementation(() => { throw nativeError('EIO') })
+  assert.throws(() => atomicWriteFileSync(target, new Uint8Array([9, 9])),
+    (error: unknown) => (error as NodeJS.ErrnoException).code === 'EIO')
+  assert.deepEqual(fs.readFileSync(target), Buffer.from([1, 2, 3]))
+  assert.equal(wait.mock.callCount(), 1)
   noTemps(dir)
 })
 

@@ -96,6 +96,19 @@ function removeRoomFile(code: string): boolean {
   }
 }
 
+/** 管理端删除房间用的严格删文件：失败时抛错，由调用方回滚注册表并保留可恢复状态。 */
+function removeRoomFileStrict(code: string): boolean {
+  const file = join(DATA_DIR, `${encodeURIComponent(code)}.ydoc`)
+  try {
+    unlinkSync(file)
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return false
+    log.warn('room-file-remove-failed', { room: code, error })
+    throw new RoomPersistenceError('无法删除房间文档，原文件已保留以便重试', { cause: error })
+  }
+}
+
 /** 汇总 data 目录总占用 */
 function totalDiskUsage(): number {
   let total = 0
@@ -284,6 +297,20 @@ async function handleRoomApi(
 
   // 创建房间
   if (pathname === '/api/rooms' && req.method === 'POST') {
+    const createIp = requestIp(req)
+    const decision = featureContext.guards.consume('create', createIp)
+    if (!decision.allowed) {
+      log.warn('feature-rate-limited', {
+        ip: createIp,
+        action: 'create',
+        scope: 'room',
+        retryAfterMs: decision.retryAfterMs,
+      })
+      json(res, 429, { error: '操作过于频繁，请稍后再试' }, {
+        'Retry-After': String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))),
+      })
+      return true
+    }
     let title: string | undefined
     let password: string | undefined
     let kind: RoomKind = 'doc'
@@ -321,7 +348,7 @@ async function handleRoomApi(
     const room = registry.allocate(title, hash, ownerHash, (code) =>
       features?.forms?.hasCode(code) === true || features?.enroll?.hasCode(code) === true, kind, unlisted)
     if (!room) {
-      log.warn('room-limit', { ip: requestIp(req) })
+      log.warn('room-limit', { ip: createIp })
       json(res, 503, { error: '房间数量已达上限' })
       return true
     }
@@ -329,7 +356,7 @@ async function handleRoomApi(
     audit.info('room-created', {
       room: room.code,
       kind: room.kind,
-      ip: requestIp(req),
+      ip: createIp,
       hasPassword: hash !== null,
       unlisted: room.unlisted,
     })
@@ -702,9 +729,36 @@ async function handleRoomApi(
     if (!code) { json(res, 400, { error: '短码格式不合法' }); return true }
     const room = registry.get(code)
     if (!room) { json(res, 404, { error: '房间不存在' }); return true }
+    // 先持久化移除注册表；这一步失败时什么都不改动，原房间与 .ydoc 完整保留。
     registry.remove(room.name)
-    // 同步清理磁盘文档，避免残留占用空间与短码复用时的旧内容复活
-    const fileRemoved = removeRoomFile(room.code)
+    let fileRemoved = false
+    try {
+      if (features?.dropDocument) {
+        // 拒绝旧连接写入、卸载活跃文档、抑制待处理/卸载落盘后删除 .ydoc。
+        fileRemoved = await features.dropDocument(room.name)
+      } else {
+        // 未接入协同层（或直接调用 handleApi 的测试/嵌入场景）：断开连接并严格删除文件。
+        disconnectRoom?.(room.name)
+        fileRemoved = removeRoomFileStrict(room.code)
+      }
+    } catch (error) {
+      // 删除链路中途失败：恢复注册表记录并保留原 .ydoc，便于重连或重试删除。
+      let restored = false
+      try {
+        // 连接已被断开，恢复时把在线人数清零并重新开始空闲计时。
+        room.users = 0
+        room.idleSince = Date.now()
+        const users = countOf?.(room.name) ?? 0
+        restored = registry.restore({ ...room, users, idleSince: users ? null : Date.now() })
+      } catch (restoreError) {
+        log.error('room-remove-rollback-failed', { room: code, error: restoreError })
+      }
+      log.error('room-remove-failed', { room: code, error, restored })
+      json(res, 503, { error: restored
+        ? '房间删除失败，已恢复房间登记，请稍后重试'
+        : '房间删除未完成，请管理员检查数据目录和服务日志' })
+      return true
+    }
     audit.info('room-removed', {
       room: code,
       actor: 'admin',

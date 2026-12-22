@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { RoomRegistry } from '../src/room.ts'
+import { ROOM_IDLE_TTL_MS, RoomRegistry } from '../src/room.ts'
 import { RoomPersistenceError } from '../src/room-store.ts'
 
 const PASSWORD_HASH = 'a'.repeat(64)
@@ -75,7 +75,7 @@ test('修改口令与删除记录均落盘，删除后不会在重启时复活',
   assert.equal(second.get('ABC234')!.ownerHash, OWNER_HASH)
 })
 
-test('启动不会主动回收旧房间，显式 sweep 的回收结果才持久化', (t) => {
+test('空闲回收只移除无文档的房间，有文档的房间保留登记与数据', (t) => {
   const { dir, file } = workspace(t)
   const first = new RoomRegistry()
   first.enablePersistence(file)
@@ -88,14 +88,16 @@ test('启动不会主动回收旧房间，显式 sweep 的回收结果才持久�
 
   const second = new RoomRegistry()
   second.enablePersistence(file)
-  assert.equal(second.has('ABC234'), true, '恢复本身不改变原有回收时机')
-  assert.equal(second.sweep(), 1)
+  const empty = second.ensure('DEF234')!
+  assert.equal(second.sweep(empty.createdAt + ROOM_IDLE_TTL_MS + 1), 1)
+  assert.equal(second.has('DEF234'), false)
+  assert.equal(second.has('ABC234'), true)
 
   const third = new RoomRegistry()
-  assert.equal(third.enablePersistence(file).orphanedDocuments, 1)
-  assert.equal(third.has('ABC234'), false)
-  assert.equal(third.hasOrphanedDocument('ABC234'), true)
-  assert.equal(third.ensure('ABC234'), null, '保留的数据文件不能被短码复用为公开房间')
+  assert.equal(third.enablePersistence(file).orphanedDocuments, 0)
+  assert.equal(third.has('ABC234'), true)
+  assert.equal(third.has('DEF234'), false)
+  assert.equal(third.hasOrphanedDocument('ABC234'), false)
   assert.equal(readFileSync(join(dir, 'ABC234.ydoc'), 'utf8'), 'legacy-document')
 })
 
@@ -210,6 +212,22 @@ test('房间类型写入后可往返恢复，已有房间不因 ensure 改变类
   assert.equal(second.get('SHT234')!.kind, 'sheet')
   assert.equal(second.list()[0]!.kind, 'sheet')
   assert.equal(second.adminList()[0]!.kind, 'sheet')
+})
+
+test('未使用房间重启后从重启时开始计空闲，仍可被 sweep 回收', (t) => {
+  const { file } = workspace(t)
+  const first = new RoomRegistry()
+  first.enablePersistence(file)
+  const room = first.ensure('UNU234', '未使用')!
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).rooms[0].idleSince, null)
+
+  const second = new RoomRegistry()
+  assert.equal(second.enablePersistence(file).restored, 1)
+  const restored = second.get(room.code)!
+  assert.ok(restored.idleSince !== null, '重启后从未使用房间不应继续保持在线标记')
+  assert.equal(second.sweep(restored.idleSince! + ROOM_IDLE_TTL_MS), 0)
+  assert.equal(second.sweep(restored.idleSince! + ROOM_IDLE_TTL_MS + 1), 1)
+  assert.equal(second.has(room.name), false)
 })
 
 test('不公开设置往返恢复，重启后仍不出现在公开列表且管理列表可见', (t) => {

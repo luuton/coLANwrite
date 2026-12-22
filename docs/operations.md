@@ -74,7 +74,7 @@ npm run dev:client   # Vite 开发服务器，API、协同与信令转发到本�
 完整服务默认把数据写到 `packages/server/data/`：
 
 - `rooms.json`（v3）：房间短码、标题、房间类型 `kind`（`doc` 文档 / `sheet` 电子表格）、是否不公开在房间列表 `unlisted`、口令摘要、房主凭证摘要、关闭状态；v1 缺少 `kind` 的记录加载时按 `doc` 兼容，v1/v2 缺少 `unlisted` 的记录按公开在列表兼容，写回时升级为 v3
-- `<短码>.ydoc`：Yjs 文档快照（文档房间保存富文本正文，电子表格房间保存 `sheets` 工作簿结构）
+- `<短码>.ydoc`：Yjs 文档快照（文档房间保存富文本正文，电子表格房间保存 `sheets` 工作簿结构）；写入使用独占临时文件 + `fsync` + 原子替换（保留 Windows 短暂占用重试），失败保留旧快照并清理临时文件
 - `enroll.json`（v2）：多系统选课快照 `{version:2, checksum, systems:[{id,title,ownerHash,instanceId,createdAt,updatedAt,stateVersion,phase,startAt,startedAt,closedAt,closeAt,studentIdPattern,studentIdHint,allowedStudentIds,courses[…]}], nonces:[[key,nonce],…]}`；
   `checksum` 为 `sha256(stableStringify({version:2,systems,nonces}))`（旧 v1/v2 无校验和可加载，不匹配拒绝启动并保留原文件）；`instanceId` 为新系统随机 32 位十六进制，旧 v2 缺失时回退 `legacy:<短码>:<createdAt>`。
   按系统隔离的幂等 nonce 键为 `${systemId}:${nonce}`；`ownerHash` 为创建者凭证的 SHA-256 摘要。
@@ -111,6 +111,9 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 持续失败会保留旧文件并回滚内存修改，接口返回 503；不要把失败的操作当成已保存。
 `enroll.json`、`enroll.wal`、`forms.json`、`forms.wal`、密钥环与 `export-jobs/jobs.json`/`.bin` 同样使用临时文件/追加 + fsync + 原子替换（Windows 有限重试），
 失败会回滚内存状态；选课名额与收集表元数据均为单实例权威，不要让多个实例共写同一数据目录。
+房间文档 `<短码>.ydoc` 同样原子落盘；读取损坏或不可读的 `.ydoc` 时 fail-closed 拒绝加载并保留原文件，不会用空文档覆盖。
+房间生命周期：创建后从未连接的未使用房间自 `createdAt` 起计空闲；在线期间不计空闲；断开连接或关闭后从空闲起点计时。
+完整服务每分钟检查一次空闲房间。登记达到 500 个时，新建前也会检查。空闲超过 30 分钟且没有在用或已保存的文档才会回收，已保存的文档及其房间登记保留到管理员显式删除。重启后未记录空闲起点的房间从重启时重新计时。
 
 ### 应用凭证、旧数据与身份 token
 
@@ -202,6 +205,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
   `settings` 30、`columns` 30、`export` 12、`ownerTransfer` 20；突发容量等于每分钟阈值）：超限返回 429 JSON
   `{error}` 与 `Retry-After`（秒）。用 `RATE_LIMIT_<ACTION>_PER_MIN` 覆盖（动作名大写、下划线分隔；`0` 表示该动作不限流），
   `RATE_LIMIT_DISABLED=1` 全局关闭动作限流，`RATE_LIMIT_MAX_ENTRIES` 限制条目上限。
+  房间创建 `POST /api/rooms` 也按 `requestIp` 复用 `create` 令牌桶（与表单/选课创建共用阈值与 `RATE_LIMIT_CREATE_PER_MIN`）。
 - **失败冷却**：选课 `identify` 的 `INVALID`/`REJECTED` 失败按 `IP|系统` 累计，默认 60 秒内 5 次封禁 5 分钟；
   创建者凭证失败按 `类型|IP|短码` 共用同一键（覆盖选课/收集表所有创建者接口），默认同样 5 次/60 秒/5 分钟；
   `RATE_LIMIT_COOLDOWN_MAX_FAILURES`/`_WINDOW_MS`/`_BLOCK_MS` 可调；管理令牌失败默认 5 次/60 秒/5 分钟，可用
@@ -250,6 +254,9 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 - 删除路由：`DELETE /api/admin/rooms/<短码>`（已有）、`DELETE /api/admin/collect-forms/<短码>`、
   `DELETE /api/admin/enroll-systems/<短码>`；创建者删除自己的选课系统用 `POST /api/enroll/systems/<短码>/delete`
   （Bearer 创建者凭证）。管理删除不可恢复。
+- 房间删除：先移除注册表记录，再拒绝旧连接继续写入并关闭连接、抑制待处理/卸载落盘、卸载活跃 Hocuspocus 文档并删除
+  `<短码>.ydoc`；旧文档对象按对象标记丢弃，删除后的延迟/卸载保存不会复活 `.ydoc`。若卸载或删文件失败返回 503，
+  恢复 `rooms.json` 中的房间记录并保留原文件，便于重试或恢复连接。
 - 收集表删除：与填写提交按表单串行，持久化 `forms.json`/`forms.wal` 成功后逐个断开分片连接、抑制延迟落盘、卸载 Hocuspocus 文档并删除
   `collect-<短码>-shard-<n>.ydoc`，随后尽力压实元数据；写入失败会回滚记录并返回 503，不删任何分片。响应中的 `filesRemoved` 为实际删除文件数。
 - 选课系统删除：与选课/课程操作按系统串行，清理选课快照/WAL 中该系统及 `${systemId}:*` nonce 后广播（该系统的签名身份 token 因系统不存在失效，同短码重建也因 `instanceId` 变化拒绝旧 token），

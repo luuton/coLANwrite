@@ -524,6 +524,15 @@ export async function startStack(opts: StackOptions = {}) {
   let detachAudit: (() => void) | null = auditStore?.attach() ?? null
   // 已持久化的后台导出任务在审计挂载后再开始处理
   exportJobs?.start()
+  const roomSweepTimer = collab ? setInterval(() => {
+    try {
+      const removed = registry.sweep(Date.now(), name => collab.hasRoomContent(name))
+      if (removed > 0) log.info('rooms-idle-reaped', { removed })
+    } catch (error) {
+      log.warn('rooms-idle-sweep-failed', { error })
+    }
+  }, 60_000) : undefined
+  roomSweepTimer?.unref()
 
   // 启动时提示管理令牌（本地开发开箱可用；公网部署从日志取）
   if (wantCollab) printAdminTokenOnce()
@@ -535,6 +544,7 @@ export async function startStack(opts: StackOptions = {}) {
   let closing: Promise<void> | undefined
   const shutdown = async (): Promise<void> => {
     log.info('shutdown', { port })
+    if (roomSweepTimer) clearInterval(roomSweepTimer)
     if (certTimer) {
       clearInterval(certTimer)
       certTimer = undefined

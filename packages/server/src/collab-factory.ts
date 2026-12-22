@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import type { Document as CollabDocument } from '@hocuspocus/server'
 import { parseToken, verifyRoomPassword } from '@colanwrite/shared/roomAuth'
 import { looksLikeCollectDocumentName, type CollectRowData } from '@colanwrite/shared/collect'
 import { authThrottle } from './authThrottle.ts'
@@ -32,9 +33,10 @@ const require = createRequire(import.meta.url)
 // 否则会出现两个 Y.Doc 类（见下方注释）
 const { Server } = require('@hocuspocus/server') as typeof import('@hocuspocus/server')
 const Y = require('yjs') as typeof import('yjs')
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { DATA_DIR } from './data-dir.ts'
+import { atomicWriteFileSync, RoomPersistenceError } from './room-store.ts'
 
 export interface CollabOptions {
   /** Hocuspocus 监听的内部端口（只绑 127.0.0.1，对外由 TLS 服务暴露） */
@@ -85,8 +87,15 @@ export async function createCollaboration(opts: CollabOptions = {}) {
 
   const fileOf = (name: string): string =>
     join(DATA_DIR, `${encodeURIComponent(name)}.ydoc`)
-  // 管理端彻底删除应用文档后，禁止延迟落盘把旧内容重新写回磁盘
-  const suppressedStores = new Set<string>()
+  // 删除流程进行中：拒绝新连接/加载并抑制落盘，直到卸载与删文件完成。
+  const deletingDocuments = new Set<string>()
+  // 已删除/卸载的旧文档对象：其待处理或卸载触发的落盘永远跳过，防止 .ydoc 复活。
+  // 按对象而不是仅按名称标记，避免短码复用后误伤同名的新文档。
+  const discardedDocuments = new WeakSet<InstanceType<typeof Y.Doc>>()
+  // 加载损坏文件失败的文档：fail-closed，绝不把空/部分内容写回覆盖原文件。
+  const failedLoadDocuments = new WeakSet<InstanceType<typeof Y.Doc>>()
+  // 同一文档名的删除请求合并，避免并发删除互相干扰。
+  const dropTasks = new Map<string, Promise<boolean>>()
   // DirectConnection.disconnect() 即使事务失败也会触发保存。只跳过已落盘的
   // 文档，任何来自创建者 WebSocket 的后续修改都要重新进入常规保存流程。
   const cleanShards = new WeakSet<InstanceType<typeof Y.Doc>>()
@@ -104,6 +113,9 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     websocketOptions: wsCompressionOptions(opts.compression),
 
     async onLoadDocument({ documentName, document }) {
+      if (deletingDocuments.has(documentName)) {
+        throw new RoomPersistenceError('房间正在删除，暂时无法加载')
+      }
       if (!persist) return
       const file = fileOf(documentName)
       const collect = looksLikeCollectDocumentName(documentName)
@@ -112,7 +124,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException)?.code !== 'ENOENT') {
           log.error('document-load-failed', { room: documentName, error: cause })
+          failedLoadDocuments.add(document)
           if (collect) throw new CollectPersistenceError('无法加载收集表分片', { cause })
+          // 损坏/不可读的文档不能被当成空文档继续，更不能随后覆盖原文件。
+          throw new RoomPersistenceError('无法加载房间文档；请保留原文件并检查数据目录', { cause })
         }
       }
       if (collect) {
@@ -122,7 +137,8 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     },
 
     async onStoreDocument({ documentName, document }) {
-      if (suppressedStores.has(documentName)) return
+      if (deletingDocuments.has(documentName)) return
+      if (discardedDocuments.has(document) || failedLoadDocuments.has(document)) return
       if (!persist) return
       try {
         if (looksLikeCollectDocumentName(documentName)) {
@@ -130,10 +146,12 @@ export async function createCollaboration(opts: CollabOptions = {}) {
           storeCollectDocument(documentName, document)
           cleanShards.add(document)
         } else {
-          writeFileSync(fileOf(documentName), Y.encodeStateAsUpdate(document))
+          atomicWriteFileSync(fileOf(documentName), Y.encodeStateAsUpdate(document))
         }
       } catch (e) {
         log.error('document-store-failed', { room: documentName, error: e })
+        // 让 Hocuspocus 保留文档在内存中（避免保存失败后立即卸载导致编辑丢失）。
+        throw e
       }
     },
 
@@ -152,6 +170,15 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       const count = document.getConnectionsCount()
       opts.onConnectionCountChange?.(documentName, count)
       log.debug('connection-count', { room: documentName, connections: count })
+    },
+
+    // 删除流程或旧文档上的在途消息一律拒绝应用，避免旧连接继续写入。
+    async beforeHandleMessage({ documentName, document, connection }) {
+      if (deletingDocuments.has(documentName) ||
+          discardedDocuments.has(document) || failedLoadDocuments.has(document)) {
+        connection.readOnly = true
+        throw new Error('房间已删除')
+      }
     },
 
     /**
@@ -185,6 +212,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
       if (opts.isRoomClosed?.(documentName)) {
         authLog.warn('denied', { room: documentName, ip, reason: 'room-closed' })
         throw new Error('房间已关闭')
+      }
+      if (deletingDocuments.has(documentName)) {
+        authLog.warn('denied', { room: documentName, ip, reason: 'room-deleted' })
+        throw new Error('房间已删除')
       }
 
       // 1) 房间必须已存在（除非显式允许匿名建房）
@@ -251,7 +282,10 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     const draft = new Y.Doc()
     try {
       const live = connection.document
-      if (!live || suppressedStores.has(name)) throw new CollectPersistenceError('收集表分片不可用')
+      if (!live || deletingDocuments.has(name) ||
+          discardedDocuments.has(live) || failedLoadDocuments.has(live)) {
+        throw new CollectPersistenceError('收集表分片不可用')
+      }
       Y.applyUpdate(draft, Y.encodeStateAsUpdate(live))
       let delta: Uint8Array | undefined
       draft.once('update', update => { delta = update })
@@ -265,6 +299,92 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     } finally {
       draft.destroy()
       await connection.disconnect()
+    }
+  }
+
+  function closeDocumentConnections(doc: CollabDocument, reason: string): void {
+    for (const conn of doc.getConnections()) {
+      // 即使关闭帧尚未完成，也先阻止该连接继续提交写消息。
+      conn.readOnly = true
+      try { conn.close({ code: 1000, reason }) } catch { /* 已断开的连接可能抛错 */ }
+      try {
+        const ws = conn.webSocket as unknown as { close?: (code?: number, reason?: string) => void } | undefined
+        ws?.close?.(1000, reason)
+      } catch { /* 已关闭的 WebSocket 可能抛错 */ }
+    }
+  }
+
+  async function performDropDocument(documentName: string): Promise<boolean> {
+    deletingDocuments.add(documentName)
+    const hp = instance.hocuspocus
+    // 若删除开始时文档正在首次加载，等加载结束后把该对象也标记为丢弃并卸载，
+    // 防止加载完成后的对象逃过清理或稍后写回 .ydoc。
+    const pendingLoad = hp.loadingDocuments.get(documentName)
+    if (pendingLoad) {
+      try {
+        const loaded = await pendingLoad
+        discardedDocuments.add(loaded)
+      } catch {
+        // 加载失败或已被拒绝：没有需要卸载的活跃文档。
+      }
+    }
+    const activeDoc = hp.documents.get(documentName)
+    try {
+      if (activeDoc) {
+        // 删除途中失败时，恢复登记后仍能读到断开前的最新文档。
+        if (persist && !looksLikeCollectDocumentName(documentName) && !failedLoadDocuments.has(activeDoc)) {
+          atomicWriteFileSync(fileOf(documentName), Y.encodeStateAsUpdate(activeDoc))
+        }
+        discardedDocuments.add(activeDoc)
+        closeDocumentConnections(activeDoc, '房间已删除')
+      }
+      try { await hp.closeConnections(documentName) } catch (error) {
+        log.warn('document-close-failed', { room: documentName, error })
+      }
+      // 待处理写入对目标文档已被抑制/丢弃，这里只负责尽快执行完队列。
+      try { await hp.flushPendingStores() } catch (error) {
+        log.warn('document-flush-failed', { room: documentName, error })
+      }
+
+      const deadline = Date.now() + 1_000
+      let doc = hp.documents.get(documentName)
+      while (doc && Date.now() < deadline) {
+        if (doc.getConnectionsCount() > 0) {
+          closeDocumentConnections(doc, '房间已删除')
+          try { await hp.closeConnections(documentName) } catch { /* 继续等待自然卸载 */ }
+        }
+        if (hp.shouldUnloadDocument(doc)) {
+          await hp.unloadDocument(doc)
+        }
+        if (!hp.documents.has(documentName)) break
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        doc = hp.documents.get(documentName)
+      }
+      if (hp.documents.has(documentName)) {
+        throw new RoomPersistenceError('无法卸载活跃文档，已保留原文件以便重试')
+      }
+      // 卸载钩子或延迟任务可能再次排队；旧文档对象已标记丢弃，不会写回。
+      try { await hp.flushPendingStores() } catch (error) {
+        log.warn('document-flush-failed', { room: documentName, error })
+      }
+
+      const file = fileOf(documentName)
+      try {
+        unlinkSync(file)
+        return true
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') return false
+        log.warn('document-remove-failed', { room: documentName, error: cause })
+        throw new RoomPersistenceError('无法删除文档文件；原文件已保留以便重试', { cause })
+      }
+    } catch (error) {
+      // 卸载失败且旧文档仍在内存时恢复其正常落盘能力，原文件未被删除，房间可恢复。
+      if (activeDoc && hp.documents.get(documentName) === activeDoc) {
+        discardedDocuments.delete(activeDoc)
+      }
+      throw error
+    } finally {
+      deletingDocuments.delete(documentName)
     }
   }
 
@@ -290,6 +410,22 @@ export async function createCollaboration(opts: CollabOptions = {}) {
     /** 供收集表汇总读取活跃文档（未加载时返回 undefined，由调用方回退磁盘） */
     activeDocument(documentName: string): InstanceType<typeof Y.Doc> | undefined {
       return instance.hocuspocus.documents.get(documentName)
+    },
+
+    /** 空闲回收应保留正在处理或已存盘的文档。 */
+    hasRoomContent(documentName: string): boolean {
+      const hp = instance.hocuspocus
+      if (deletingDocuments.has(documentName) || hp.documents.has(documentName) || hp.loadingDocuments.has(documentName)) {
+        return true
+      }
+      if (!persist) return false
+      try {
+        statSync(fileOf(documentName))
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+        throw new RoomPersistenceError('无法确认房间文档是否存在', { cause: error })
+      }
     },
 
     /** 填写者 HTTP 提交：写入分片后广播新增行。 */
@@ -352,42 +488,19 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      * 返回被断开的连接数，便于调用方记录日志或返回给管理界面。
      */
     /**
-     * 管理端删除应用/分片文档：断开连接、抑制延迟落盘、卸载内存文档并清理 .ydoc。
-     * 返回是否删除了磁盘文件；用于收集表删除时清理所有分片。
+     * 管理端删除应用/分片文档：拒绝旧连接写入、抑制延迟/卸载落盘、卸载内存文档并清理 .ydoc。
+     * 返回是否删除了磁盘文件；卸载或删除文件失败会抛错并保留原文件以便重试。
      */
     async dropDocument(documentName: string): Promise<boolean> {
-      suppressedStores.add(documentName)
-      let fileRemoved = false
-      const hp = instance.hocuspocus
-      try {
-        hp.closeConnections(documentName)
-        // 给关闭连接事件一点时间移出文档，再立即执行待落盘任务（会被抑制跳过）
-        for (let i = 0; i < 20; i++) {
-          const doc = hp.documents.get(documentName)
-          if (!doc || doc.getConnectionsCount() === 0) break
-          await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-        hp.flushPendingStores()
-        for (let i = 0; i < 50; i++) {
-          const doc = hp.documents.get(documentName)
-          if (!doc) break
-          if (hp.shouldUnloadDocument(doc)) await hp.unloadDocument(doc)
-          else await new Promise((resolve) => setTimeout(resolve, 10))
-        }
-      } finally {
-        const file = fileOf(documentName)
-        try {
-          unlinkSync(file)
-          fileRemoved = true
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
-            log.warn('document-remove-failed', { room: documentName, error: e })
-          }
-        }
-        // 确认文档已卸载后再解除抑制，避免复用同一短码时误伤新文档
-        if (!hp.documents.has(documentName)) suppressedStores.delete(documentName)
-      }
-      return fileRemoved
+      const running = dropTasks.get(documentName)
+      if (running) return running
+      const task = performDropDocument(documentName)
+      dropTasks.set(documentName, task)
+      void task.then(
+        () => { if (dropTasks.get(documentName) === task) dropTasks.delete(documentName) },
+        () => { if (dropTasks.get(documentName) === task) dropTasks.delete(documentName) },
+      )
+      return task
     },
 
     disconnectRoom(documentName: string): number {

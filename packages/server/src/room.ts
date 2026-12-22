@@ -11,7 +11,11 @@ export interface RoomRecord {
   kind: RoomKind
   createdAt: number
   updatedAt: number
-  /** 最后一个连接断开的时间，用于回收 */
+  /**
+   * 空闲开始时间，用于回收。
+   * 在线期间为 null；最后一个连接断开后更新为断开时间。
+   * 从未连接过的房间保持 null，由 sweep 按 createdAt 计算空闲时长。
+   */
   idleSince: number | null
   users: number
   /**
@@ -32,9 +36,10 @@ export interface RoomRecord {
   closedAt: number | null
 }
 
-/** 房间超过该时长无人，可被回收 */
-const IDLE_TTL_MS = 30 * 60 * 1000
-const MAX_ROOMS = 500
+/** 没有正文的房间超过该空闲时长后可回收。 */
+export const ROOM_IDLE_TTL_MS = 30 * 60 * 1000
+/** 注册表房间数量上限；达到上限时创建前会先 sweep 回收空闲房间 */
+export const ROOM_MAX_COUNT = 500
 
 /**
  * 短码 <-> 房间 注册表。
@@ -109,8 +114,8 @@ export class RoomRegistry {
       return existing
     }
 
-    if (this.byCode.size >= MAX_ROOMS) this.sweep()
-    if (this.byCode.size >= MAX_ROOMS) return null
+    if (this.byCode.size >= ROOM_MAX_COUNT) this.sweep()
+    if (this.byCode.size >= ROOM_MAX_COUNT) return null
     // 旧文档无法推断口令/归属，不能自动重建成一个公开房间。
     if (this.store?.hasDocument(normalized)) return null
 
@@ -216,6 +221,23 @@ export class RoomRegistry {
     return true
   }
 
+  /**
+   * 删除流程中途失败时恢复原记录并落盘；写盘失败回滚内存，避免内存与磁盘不一致。
+   */
+  restore(record: RoomRecord): boolean {
+    if (this.byCode.has(record.code) || this.byName.has(record.name)) return false
+    this.byCode.set(record.code, record)
+    this.byName.set(record.name, record)
+    try {
+      this.persist()
+    } catch (error) {
+      this.byCode.delete(record.code)
+      this.byName.delete(record.name)
+      throw error
+    }
+    return true
+  }
+
   /** 设置房间口令摘要（创建后可改） */
   setPassword(name: string, hash: string | null): boolean {
     const r = this.byName.get(name)
@@ -301,17 +323,21 @@ export class RoomRegistry {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
-  /** 回收长时间空闲的房间（不删除数据文件，仅释放注册表） */
-  sweep(now = Date.now()): number {
+  /** 回收空闲的空房间。已落盘的文档及其归属信息保留，等待显式删除。 */
+  sweep(now = Date.now(), keepDocument?: (name: string) => boolean): number {
     const removed: RoomRecord[] = []
-    for (const [code, r] of this.byCode) {
-      if (r.idleSince !== null && now - r.idleSince > IDLE_TTL_MS) {
-        this.byCode.delete(code)
-        this.byName.delete(r.name)
-        removed.push(r)
-      }
+    for (const r of this.byCode.values()) {
+      // 在线房间 idleSince=null 且 users>0，不回收；创建后从未使用过的房间从 createdAt 起算。
+      const idleStart = r.idleSince ?? (r.users === 0 ? r.createdAt : null)
+      if (r.users > 0 || idleStart === null || now - idleStart <= ROOM_IDLE_TTL_MS) continue
+      if (this.store?.hasDocument(r.name) || keepDocument?.(r.name)) continue
+      removed.push(r)
     }
     if (removed.length > 0) {
+      for (const room of removed) {
+        this.byCode.delete(room.code)
+        this.byName.delete(room.name)
+      }
       try { this.persist() } catch (error) {
         for (const room of removed) {
           this.byCode.set(room.code, room)

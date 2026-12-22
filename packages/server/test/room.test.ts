@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { RoomRegistry } from '../src/room.ts'
+import { ROOM_IDLE_TTL_MS, RoomRegistry } from '../src/room.ts'
 
 test('ensure 创建房间并可重复获取', () => {
   const r = new RoomRegistry()
@@ -110,4 +110,30 @@ test('sweep 不回收仍在使用的房间', () => {
   r.setUsers(room.name, 2)
   assert.equal(r.sweep(), 0)
   assert.ok(r.byRoomName(room.name))
+})
+
+test('新建但从未连接的未使用房间从创建时间起计空闲，超时后可被 sweep 回收', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('EEE666')!
+  assert.equal(room.users, 0)
+  assert.equal(room.idleSince, null)
+  // 未超过 TTL 不回收；在线房间即使 createdAt 很旧也不回收。
+  assert.equal(r.sweep(room.createdAt + ROOM_IDLE_TTL_MS), 0)
+  assert.ok(r.byRoomName(room.name))
+  // 从未使用房间超时后释放注册表名额。
+  assert.equal(r.sweep(room.createdAt + ROOM_IDLE_TTL_MS + 1), 1)
+  assert.equal(r.has(room.name), false)
+  assert.equal(r.get(room.code), undefined)
+})
+
+test('在线房间不按创建时间回收，断开后的空闲时间才决定回收', () => {
+  const r = new RoomRegistry()
+  const room = r.ensure('FFF777')!
+  r.setUsers(room.name, 2)
+  assert.equal(r.sweep(room.createdAt + ROOM_IDLE_TTL_MS + 1), 0)
+  r.setUsers(room.name, 0)
+  const disconnectedAt = room.idleSince!
+  assert.equal(r.sweep(disconnectedAt + ROOM_IDLE_TTL_MS), 0)
+  assert.equal(r.sweep(disconnectedAt + ROOM_IDLE_TTL_MS + 1), 1)
+  assert.equal(r.has(room.name), false)
 })

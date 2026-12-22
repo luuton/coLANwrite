@@ -26,7 +26,7 @@ const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80] as const
 const waitState = new Int32Array(new SharedArrayBuffer(4))
 
 /** Windows 的目标文件可能被其他进程短暂占用，只重试原子替换这一步。 */
-function replaceFileSync(source: string, target: string): void {
+export function replaceFileSync(source: string, target: string): void {
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(source, target)
@@ -46,6 +46,38 @@ function replaceFileSync(source: string, target: string): void {
       // save 与 RoomRegistry 的内存回滚保持同步，重试最多额外等待 150ms。
       // 其他进程可在等待期间释放句柄，不依赖当前事件循环的定时器。
       Atomics.wait(waitState, 0, 0, delay)
+    }
+  }
+}
+
+/**
+ * 独占临时文件写入并 fsync 后同目录原子替换。
+ * 替换失败时保留目标旧文件并清理临时文件；沿用 replaceFileSync 的 Windows 重试语义。
+ */
+export function atomicWriteFileSync(
+  target: string,
+  data: string | Uint8Array,
+  options: { mode?: number } = {},
+): void {
+  const tempPath = `${target}.${randomUUID()}.tmp`
+  let fd: number | undefined
+  let ownsTemp = false
+  try {
+    fd = openSync(tempPath, 'wx', options.mode ?? 0o600)
+    ownsTemp = true
+    writeFileSync(fd, data)
+    fsyncSync(fd)
+    closeSync(fd)
+    fd = undefined
+    // 写完并刷盘后才覆盖旧版本，失败时保留旧文件。
+    replaceFileSync(tempPath, target)
+    ownsTemp = false
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd) } catch { /* 保留原始错误 */ }
+    }
+    if (ownsTemp) {
+      try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误，不删除旧文件 */ }
     }
   }
 }
@@ -142,22 +174,15 @@ export class FileRoomStore {
   }
 
   save(rooms: Iterable<RoomRecord>): void {
-    const tempPath = `${this.filePath}.${randomUUID()}.tmp`
-    let fd: number | undefined
-    let ownsTemp = false
     try {
       // 显式选字段，在线人数和未来新增的连接状态不得被写入文件。
       const entries: StoredRoom[] = [...rooms].map(({ users: _users, ...room }) => parseRoom(room, ROOM_STORE_VERSION))
       mkdirSync(dirname(this.filePath), { recursive: true })
-      fd = openSync(tempPath, 'wx', 0o600)
-      ownsTemp = true
-      writeFileSync(fd, JSON.stringify({ version: ROOM_STORE_VERSION, rooms: entries }) + '\n', 'utf8')
-      fsyncSync(fd)
-      closeSync(fd)
-      fd = undefined
-      // 同目录替换：写完并刷盘后才覆盖旧版本，失败时保留原注册表。
-      replaceFileSync(tempPath, this.filePath)
-      ownsTemp = false
+      atomicWriteFileSync(
+        this.filePath,
+        JSON.stringify({ version: ROOM_STORE_VERSION, rooms: entries }) + '\n',
+        { mode: 0o600 },
+      )
     } catch (cause) {
       const native = cause as NodeJS.ErrnoException | undefined
       const detail = [native?.code, native?.syscall].filter(Boolean).join(' / ')
@@ -165,19 +190,18 @@ export class FileRoomStore {
         `无法保存房间注册表${detail ? `（${detail}）` : ''}；请检查数据目录是否可写或文件是否被占用`,
         { cause },
       )
-    } finally {
-      if (fd !== undefined) {
-        try { closeSync(fd) } catch { /* 保留原来的持久化错误 */ }
-      }
-      if (ownsTemp) {
-        try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误，不删除旧注册表 */ }
-      }
     }
   }
 
   /** 避开已回收/旧版本留下的文档，防止短码复用时恢复旧内容。 */
   hasDocument(code: string): boolean {
-    return existsSync(join(dirname(this.filePath), `${encodeURIComponent(code)}.ydoc`))
+    try {
+      statSync(join(dirname(this.filePath), `${encodeURIComponent(code)}.ydoc`))
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+      throw new RoomPersistenceError('无法确认房间文档是否存在', { cause: error })
+    }
   }
 
   orphanedDocuments(knownCodes: Set<string>): number {
