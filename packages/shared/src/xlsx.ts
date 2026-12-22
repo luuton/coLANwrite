@@ -1402,6 +1402,7 @@ export async function* streamZip(
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
     if (nameBytes.length > 0xffff) throw new Error('ZIP 文件名过长')
+    const flags = ZIP_FLAG_DATA_DESCRIPTOR | (needsUtf8NameFlag(entry.name) ? ZIP_FLAG_UTF8 : 0)
     const compress = entry.compress ?? defaultCompress
     if (compress && !options.compressStream) {
       throw new Error('条目启用了压缩但没有提供 compressStream')
@@ -1416,7 +1417,7 @@ export async function* streamZip(
     const lv = new DataView(local.buffer)
     lv.setUint32(0, ZIP_SIG_LOCAL, true)
     lv.setUint16(4, entryZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
-    lv.setUint16(6, ZIP_FLAG_DATA_DESCRIPTOR, true)
+    lv.setUint16(6, flags, true)
     lv.setUint16(8, method, true)
     lv.setUint16(10, DOS_TIME, true)
     lv.setUint16(12, DOS_DATE, true)
@@ -1495,7 +1496,7 @@ export async function* streamZip(
     cv.setUint32(0, ZIP_SIG_CENTRAL, true)
     cv.setUint16(4, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
     cv.setUint16(6, centralZip64 ? ZIP_VERSION_ZIP64 : ZIP_VERSION_NEEDED, true)
-    cv.setUint16(8, ZIP_FLAG_DATA_DESCRIPTOR, true)
+    cv.setUint16(8, flags, true)
     cv.setUint16(10, method, true)
     cv.setUint16(12, DOS_TIME, true)
     cv.setUint16(14, DOS_DATE, true)

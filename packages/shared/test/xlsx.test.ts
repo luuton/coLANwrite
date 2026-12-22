@@ -1063,6 +1063,27 @@ function readZip64(raw: Uint8Array): Zip64ParseResult {
   }
 }
 
+test('流式 ZIP：普通和 ZIP64 归档均在本地头及中央目录标记 UTF-8 文件名', async () => {
+  const entries = [
+    { name: 'plain.csv', chunks: ['plain'], flags: 0x0008 },
+    { name: '课程名单/报名 😀.csv', chunks: ['测试'], flags: 0x0808 },
+  ]
+  for (const zip64 of [false, true]) {
+    const chunks: Uint8Array[] = []
+    for await (const chunk of streamZip(entries, { zip64 })) chunks.push(chunk)
+    const archive = concatChunks(chunks)
+    const parsed = zip64 ? readZip64(archive).entries : readZip(archive)
+    const bytes = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
+    assert.deepEqual([...parsed.keys()], entries.map(entry => entry.name))
+    for (const entry of entries) {
+      const actual = parsed.get(entry.name)!
+      assert.equal(actual.flags, entry.flags)
+      assert.equal(bytes.getUint16(actual.localOffset + 6, true), entry.flags)
+      assert.equal(new TextDecoder().decode(actual.data), entry.chunks[0])
+    }
+  }
+})
+
 test('ZIP64：强制 zip64 写出 EOCD64/locator、扩展字段与 64 位描述符，内容可正确读取', async () => {
   const encoder = new TextEncoder()
   const entries = [
