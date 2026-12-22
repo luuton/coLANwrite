@@ -8,6 +8,7 @@ import {
   isAdminNetworkAllowed,
   type AdminGuardRequest,
 } from '../src/adminGuard.ts'
+import { requestIp } from '../src/request.ts'
 import { handleApi } from '../src/http-api.ts'
 import { adminToken } from '../src/adminAuth.ts'
 import { registry } from '../src/room.ts'
@@ -27,44 +28,33 @@ const PUBLIC_V4 = '203.0.113.10'
 const PUBLIC_V4_B = '198.51.100.7'
 const PUBLIC_V6 = '2001:db8::1'
 
-test('clientAddressForPolicy：直连取 socket，回环代理时取 XFF 第一段', () => {
-  assert.equal(clientAddressForPolicy(fakeGuardReq('127.0.0.1')), '127.0.0.1')
-  assert.equal(clientAddressForPolicy(fakeGuardReq('::1')), '::1')
-  assert.equal(clientAddressForPolicy(fakeGuardReq('::ffff:127.0.0.1')), '127.0.0.1')
-  assert.equal(clientAddressForPolicy(fakeGuardReq('::FFFF:7F00:1')), '127.0.0.1')
+const proxyEnv = { COLANWRITE_TRUSTED_PROXIES: '127.0.0.1, ::1, 192.0.2.0/28' }
 
-  // 本机反向代理：使用 XFF 第一段
-  assert.equal(
-    clientAddressForPolicy(fakeGuardReq('127.0.0.1', `${PUBLIC_V4}, 127.0.0.1`)),
-    PUBLIC_V4
-  )
-  assert.equal(
-    clientAddressForPolicy(fakeGuardReq('::1', '192.168.1.50')),
-    '192.168.1.50'
-  )
-  assert.equal(
-    clientAddressForPolicy(fakeGuardReq('127.0.0.1', ['10.0.0.8, 127.0.0.1'])),
-    '10.0.0.8'
-  )
+test('连接来源默认取 socket，规范化 IPv6 与 IPv4-mapped 地址', () => {
+  assert.equal(clientAddressForPolicy(fakeGuardReq('127.0.0.1'), {}), '127.0.0.1')
+  assert.equal(clientAddressForPolicy(fakeGuardReq('::1'), {}), '::1')
+  assert.equal(clientAddressForPolicy(fakeGuardReq('::ffff:127.0.0.1'), {}), '127.0.0.1')
+  assert.equal(clientAddressForPolicy(fakeGuardReq('::FFFF:7F00:1'), {}), '127.0.0.1')
+  assert.equal(requestIp(fakeGuardReq('2001:0db8:00:0:0:0:0:1'), {}), PUBLIC_V6)
+  const direct = fakeGuardReq(PUBLIC_V4, '192.168.1.5')
+  assert.equal(requestIp(direct, {}), PUBLIC_V4)
+  assert.equal(requestIp(direct, proxyEnv), PUBLIC_V4)
+  assert.equal(requestIp(fakeGuardReq('127.0.0.1', PUBLIC_V4), {}), '127.0.0.1')
+  for (const addr of [undefined, null, '', 'unknown', '999.1.1.1']) {
+    assert.equal(clientAddressForPolicy(fakeGuardReq(addr), {}), null)
+  }
+})
 
-  // 非回环 socket 不信任 XFF
-  assert.equal(
-    clientAddressForPolicy(fakeGuardReq('192.168.1.5', PUBLIC_V4)),
-    '192.168.1.5'
-  )
-  assert.equal(
-    clientAddressForPolicy(fakeGuardReq(PUBLIC_V4, '192.168.1.5')),
-    PUBLIC_V4
-  )
-
-  // 缺失或非法地址返回 null
-  assert.equal(clientAddressForPolicy(fakeGuardReq()), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq(null)), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq('')), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq('unknown')), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq('999.1.1.1')), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq('127.0.0.1', '')), null)
-  assert.equal(clientAddressForPolicy(fakeGuardReq('127.0.0.1', 'not-an-ip')), null)
+test('可信代理从右至左识别客户端并拒绝缺失和无效的转发链', () => {
+  const proxy = fakeGuardReq('::ffff:127.0.0.1', ['192.168.1.5', PUBLIC_V4 + ', 192.0.2.1'])
+  assert.equal(clientAddressForPolicy(proxy, proxyEnv), PUBLIC_V4)
+  assert.equal(requestIp(proxy, proxyEnv), PUBLIC_V4)
+  const prefix = fakeGuardReq('127.0.0.1', ['unverified', PUBLIC_V4, '192.0.2.1'])
+  assert.equal(requestIp(prefix, proxyEnv), PUBLIC_V4)
+  assert.equal(requestIp(fakeGuardReq('::1', '10.0.0.7'), proxyEnv), '10.0.0.7')
+  for (const forwarded of [undefined, '', 'not-an-ip', '192.0.2.1', '10.0.0.7, ', 'fe80::1%eth0']) {
+    assert.equal(clientAddressForPolicy(fakeGuardReq('127.0.0.1', forwarded), proxyEnv), null)
+  }
 })
 
 test('isAdminNetworkAllowed：默认只允许环回/私有/链路本地/ULA 与 IPv4-mapped', () => {
@@ -111,28 +101,15 @@ test('isAdminNetworkAllowed：默认只允许环回/私有/链路本地/ULA 与 
   }
 })
 
-test('isAdminNetworkAllowed：回环代理后的公网客户端被拒绝，私网客户端允许', () => {
-  const env: Record<string, string | undefined> = {}
-  // 本机 Nginx 转发公网客户端 -> 必须拒绝
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', PUBLIC_V4), env), false)
-  assert.equal(
-    isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', `${PUBLIC_V6}, 127.0.0.1`), env),
-    false
-  )
-  // 第一段是公网、后面是私网，仍以第一段为准
-  assert.equal(
-    isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', `${PUBLIC_V4}, 192.168.1.20`), env),
-    false
-  )
-  // 私网客户端经本机代理允许
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', '192.168.1.50'), env), true)
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq('::1', '10.0.0.7'), env), true)
-  // 直连公网即使伪造 XFF 为私网也拒绝
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq(PUBLIC_V4, '127.0.0.1'), env), false)
-  // 缺失/非法地址拒绝
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq(undefined, undefined), env), false)
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq('garbage'), env), false)
-  assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', 'garbage'), env), false)
+test('管理策略使用与限流一致的可信代理地址', () => {
+  for (const client of [PUBLIC_V4, PUBLIC_V6]) {
+    const chain = ['192.168.1.20', client, '192.0.2.5'].join(', ')
+    assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', chain), proxyEnv), false)
+  }
+  assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1', '192.168.1.50'), proxyEnv), true)
+  assert.equal(isAdminNetworkAllowed(fakeGuardReq(PUBLIC_V4, '127.0.0.1'), proxyEnv), false)
+  assert.equal(isAdminNetworkAllowed(fakeGuardReq('127.0.0.1'), proxyEnv), false)
+  assert.equal(isAdminNetworkAllowed(fakeGuardReq('garbage'), proxyEnv), false)
 })
 
 test('isAdminNetworkAllowed：ADMIN_ALLOW_PUBLIC=1 放行，仅精确等于 1 生效', () => {
@@ -303,12 +280,14 @@ test('http-api：/api/admin 及子路径对公网来源返回 403，内网/环�
     assert.equal(direct.status, 403, `${path} 公网应 403`)
     assert.deepEqual(direct.body, { error: '管理接口仅允许内网或回环地址访问' })
 
-    const viaProxy = await callApi(path, {
-      remoteAddress: '127.0.0.1',
-      forwarded: `${PUBLIC_V4}, 127.0.0.1`,
+    await withEnvValue('COLANWRITE_TRUSTED_PROXIES', '127.0.0.1', async () => {
+      const viaProxy = await callApi(path, {
+        remoteAddress: '127.0.0.1',
+        forwarded: PUBLIC_V4,
+      })
+      assert.equal(viaProxy.status, 403, `${path} 经本机代理的公网来源应 403`)
+      assert.deepEqual(viaProxy.body, { error: '管理接口仅允许内网或回环地址访问' })
     })
-    assert.equal(viaProxy.status, 403, `${path} 经本机代理的公网来源应 403`)
-    assert.deepEqual(viaProxy.body, { error: '管理接口仅允许内网或回环地址访问' })
   }
 
   // 环回直连：未带令牌 401（已通过网络检查）；带令牌 200
@@ -326,12 +305,14 @@ test('http-api：/api/admin 及子路径对公网来源返回 403，内网/环�
     headers: authHeaders,
   })
   assert.equal(mapped.status, 200)
-  const privateProxy = await callApi('/api/admin/verify', {
-    remoteAddress: '127.0.0.1',
-    forwarded: '192.168.1.60',
-    headers: authHeaders,
+  await withEnvValue('COLANWRITE_TRUSTED_PROXIES', '127.0.0.1', async () => {
+    const privateProxy = await callApi('/api/admin/verify', {
+      remoteAddress: '127.0.0.1',
+      forwarded: '192.168.1.60',
+      headers: authHeaders,
+    })
+    assert.equal(privateProxy.status, 200)
   })
-  assert.equal(privateProxy.status, 200)
 
   // ADMIN_ALLOW_PUBLIC=1 显式放开：公网请求通过网络检查进入鉴权（未带令牌 -> 401）
   await withEnvValue('ADMIN_ALLOW_PUBLIC', '1', async () => {

@@ -62,6 +62,8 @@ apt-get install -y nginx
 
 ### 2. 把 Node 移到内部端口
 
+在同一个 systemd 服务的 `[Service]` 节加入 `Environment=COLANWRITE_TRUSTED_PROXIES=127.0.0.1`。此例的 Nginx 通过 `127.0.0.1:8843` 连接 Node。保留端口的回环绑定。纯局域网直连时无需设置可信代理。
+
 ```bash
 sed -i 's/^Environment=PORT=.*/Environment=PORT=8843/' \
   /etc/systemd/system/colanwrite.service
@@ -110,7 +112,7 @@ server {
         proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
@@ -125,7 +127,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 
@@ -137,7 +139,7 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
@@ -209,7 +211,7 @@ ws.on('error', e => console.log('WSS 失败:', e.message))
 但标签页会话期间仍可能被 XSS 或恶意扩展读取，因此仍需要第二道防线。
 
 **应用层默认已限制管理入口来源**：`/admin`、`/admin/*` 与 `/api/admin/*` 默认只允许回环/私有/链路本地/ULA 来源。
-Node 在 Nginx 后端看到回环连接时，会按 `X-Forwarded-For` 第一段判定真实客户端地址（直连 Node 时不信任该头）。
+Node 默认用直连地址做限流和管理来源检查。仅当连接来自 `COLANWRITE_TRUSTED_PROXIES` 指定的地址或 CIDR 时，才从 `X-Forwarded-For` 右侧跳过已知代理，选出客户端地址。转发链缺失或不合法时，管理入口会拒绝请求。Nginx 示例用 `$remote_addr` 重写此头。
 因此公网来源默认会得到 403，即使 Nginx 配了 `allow` 也需要在应用层放行：
 
 - 优先不暴露管理入口到公网，远程管理走 Tailscale / SSH 隧道；
@@ -238,7 +240,7 @@ location ~ ^/(admin|api/admin) {
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```

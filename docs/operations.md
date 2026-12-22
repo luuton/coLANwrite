@@ -210,7 +210,7 @@ Windows 上文件被短暂占用时，注册表保存会重试原子替换（最
 - **导出互斥**：同一选课系统/收集表同一时刻只允许一个 `.xlsx`/`.csv` 导出构造过程，占用中返回 409；导出仍受动作限流约束。
 - **输入上限**：请求体最大 1 MB；创建者 Bearer 凭证最长 128 字符；`identify` 的 `credential` 最长 512 字符（不记录原值/学号）。
 - **管理入口来源限制**：`/admin`、`/admin/*` 与 `/api/admin/*` 默认只允许回环/私有/链路本地/ULA 地址访问，否则 403；
-  经本机回环反向代理时按 `X-Forwarded-For` 首段判定（直连公网地址不信任 XFF）。`ADMIN_ALLOWED_IPS`、`ADMIN_ALLOWED_CIDRS`
+  仅信任 `COLANWRITE_TRUSTED_PROXIES` 中显式列出的代理地址或 CIDR。转发链从右侧识别，跳过可信代理后以客户端地址判定。`ADMIN_ALLOWED_IPS`、`ADMIN_ALLOWED_CIDRS`
   （逗号分隔）可追加白名单；`ADMIN_ALLOW_PUBLIC=1` 可显式放开给公网（不推荐，应改用 VPN/Tailscale/内网入口）。
 - **管理令牌存储**：`/admin` 页面仅把管理令牌保存在当前标签页 `sessionStorage`（旧版 localStorage 记录会自动迁移并清除），
   关闭标签页后需重新输入；`ADMIN_TOKEN` 长度 8–128 仍兼容，短于 32 仅告警推荐，短于 8 退回随机令牌。

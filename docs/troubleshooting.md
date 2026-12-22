@@ -52,7 +52,7 @@
 | 管理后台提示“需要管理权限”、权限不足或凭证无效 | 本机没有对应系统的创建者/管理员凭证，凭证已被撤销/转移码兑换轮换，或当前管理员角色低于该操作所需级别 | 在 `/enroll/admin` 粘贴创建者签发的管理员凭证打开，或回到持有当前凭证的设备生成新转移码；管理员角色不足时联系创建者撤销后重新签发对应角色；凭证不提供无持有者找回，必要时重新创建选课系统 |
 | 编辑器上传图片到 WebDAV 失败 | 未配置 WebDAV、文件超 5 MiB/类型不在 png/jpeg/webp/gif 白名单，或用户自己的 WebDAV 缺少 CORS/写权限 | 先在备份设置中配置 WebDAV；检查 WebDAV 允许当前页面来源 PUT 及公开读取；需要公共访问地址时填写「图片公共访问地址前缀」，或直接使用图片 URL 引用 |
 | 兑换转移码提示无效、过期或已被使用 | 转移码 10 分钟有效、单次使用且只存于服务内存；服务重启后未使用的码失效，兑换成功后旧凭证立即失效 | 从仍持有当前凭证的设备重新生成；旧凭证已丢失时无绕过方式 |
-| `/admin` 或 `/api/admin/*` 返回 403“管理页面仅允许内网或回环地址访问” | 应用层默认只允许回环/私有/链路本地/ULA 来源；经本机 Nginx 转发时按 `X-Forwarded-For` 首段识别 | 优先通过 VPN/Tailscale/SSH 隧道访问；固定公网 IP 可同时加入 `ADMIN_ALLOWED_IPS`/`ADMIN_ALLOWED_CIDRS` 与 Nginx `allow`；仅在明确接受风险时用 `ADMIN_ALLOW_PUBLIC=1` 放开 |
+| `/admin` 或 `/api/admin/*` 返回 403“管理页面仅允许内网或回环地址访问” | 应用层默认只允许回环/私有/链路本地/ULA 来源；经 Nginx 转发时需配置 `COLANWRITE_TRUSTED_PROXIES` 并由代理重写 `X-Forwarded-For` | 优先通过 VPN/Tailscale/SSH 隧道访问；固定公网 IP 可同时加入 `ADMIN_ALLOWED_IPS`/`ADMIN_ALLOWED_CIDRS` 与 Nginx `allow`；仅在明确接受风险时用 `ADMIN_ALLOW_PUBLIC=1` 放开 |
 | 管理/创建者/识别/提交接口返回 429 或 `Retry-After` | 触发动作令牌桶或失败冷却（默认单进程内存，重启清零）；同 NAT 多用户共享 IP 可能共用阈值 | 按 `Retry-After` 等待后重试；调大 `RATE_LIMIT_<ACTION>_PER_MIN`、`RATE_LIMIT_COOLDOWN_*` 或 `ADMIN_*` / `OWNER_*` 阈值；仅测试环境可设 `RATE_LIMIT_DISABLED=1`。Nginx 仍可能在此之前返回 429 |
 | 导出 Excel 返回 409 或 429 | 同一资源已有导出正在构造（409 互斥），或超过导出动作限流（429） | 等待当前导出结束或稍后重试；可用 `RATE_LIMIT_EXPORT_PER_MIN` 调整 |
 | 生产环境学生身份识别返回 503 `UNAVAILABLE`（身份认证服务未配置） | `NODE_ENV=production` 默认使用 fail-closed 的 `DisabledEnrollIdentityVerifier`，防止占位实现被误当真实认证 | 部署方注入真实 `EnrollIdentityVerifier`（`StackOptions.enrollIdentityVerifier`）；仅在明确接受演示风险时设置 `COLANWRITE_ENROLL_ALLOW_PLACEHOLDER=1` 启用占位实现 |

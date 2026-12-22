@@ -87,7 +87,7 @@ GET /api/rooms/924T9D → 200（返回新房间）
 ### 2. 管理令牌存在浏览器 localStorage（已改为 sessionStorage + 网络限制）
 
 `/admin` 页面已改为仅把管理令牌保存在当前标签页 `sessionStorage`（旧 localStorage 记录自动迁移并清除），关闭标签页需重新输入；
-同时应用层对 `/admin`、`/admin/*`、`/api/admin/*` 默认只允许内网/回环来源（经本机回环代理按 X-Forwarded-For 首段判定），
+同时应用层对 `/admin`、`/admin/*`、`/api/admin/*` 默认只允许内网/回环来源（经已配置的可信代理时，从转发链右侧识别客户端），
 `ADMIN_ALLOW_PUBLIC=1` 才能显式放开；`/api/admin/*` 仍需管理令牌。
 
 **剩余限制**：XSS 或恶意扩展仍可在标签页会话期间读取令牌；Nginx 侧的限制与管理入口隔离仍建议保留，公网入口优先走 VPN/Tailscale。

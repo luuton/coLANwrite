@@ -5,11 +5,12 @@ import { authThrottle } from './authThrottle.ts'
 import { storeCollectDocument } from './collect-rows.ts'
 import { CollectPersistenceError } from './forms-store.ts'
 import { logger } from './logger.ts'
-import { ipFromForwarded } from './request.ts'
+import { requestIp } from './request.ts'
 import { wsCompressionOptions } from './wsCompression.ts'
 
 const log = logger.child('collab')
 const authLog = logger.child('auth')
+const clientIpHeader = 'x-colanwrite-resolved-ip'
 
 /**
  * 必须拿与 Hocuspocus 完全相同的 Yjs 实例。
@@ -162,20 +163,15 @@ export async function createCollaboration(opts: CollabOptions = {}) {
      *
      * 拒绝策略：抛错即断开连接，客户端会收到 authenticationFailed。
      */
+    async onUpgrade({ request }) {
+      // Fetch Request 丢失了 socket。升级时先解析地址，并覆盖同名入站头。
+      request.headers[clientIpHeader] = requestIp(request)
+    },
+
     async onAuthenticate({ documentName, token, request, connectionConfig }) {
       const { password, readOnly } = parseToken(token ?? '')
 
-      // 客户端 IP。
-      // Hocuspocus 的 request 是 Web Fetch API 的 Request，headers 用 .get()。
-      // 优先取代理注入的转发头（X-Forwarded-For / CF-Connecting-IP / X-Real-IP）；
-      // 直连时底层 socket 地址不可见，退化为 unknown——此时同房间失败共享
-      // 一个计数桶，仍比完全不限流强，但会误伤同房间的其他用户。
-      const headers = request?.headers
-      const ip = ipFromForwarded(
-        headers?.get?.('x-forwarded-for') ??
-        headers?.get?.('cf-connecting-ip') ??
-        headers?.get?.('x-real-ip')
-      )
+      const ip = request.headers.get(clientIpHeader) ?? 'unknown'
 
       // -1) 失败次数过多时直接拒绝，即使口令正确
       const blocked = authThrottle.blockedFor(ip, documentName)

@@ -2,11 +2,8 @@
  * 管理接口网络来源限制。
  *
  * 策略（默认仅内网可用）：
- * - 客户端地址优先取 socket.remoteAddress；
- * - 仅当 socket 本身是回环地址（本机反向代理，如 Nginx）且存在
- *   X-Forwarded-For 时，改用 XFF 的第一段作为策略地址——
- *   这样公网客户端经本机 Nginx 转发时不会被误判成本机；
- * - 直连公网地址不使用 XFF（客户端可伪造该头部）；
+ * - 默认只使用 socket.remoteAddress。仅信任 COLANWRITE_TRUSTED_PROXIES
+ *   指定的直接上游，并从转发链右侧跳过所有已知代理；
  * - 允许 IPv4 私有/回环/链路本地（10/8、172.16/12、192.168/16、127/8、169.254/16）
  *   与 IPv6 ::1、fc00::/7、fe80::/10，以及 IPv4-mapped 形式（::ffff:...）；
  * - 缺失或非法地址一律拒绝；
@@ -104,7 +101,9 @@ function parseIPv6(input: string): ParsedAddress | null {
     bytes[i * 2 + 1] = value & 0xff
   }
 
-  return mappedIPv4(bytes) ?? { family: 6, bytes, canonical: bare.toLowerCase() }
+  // 统一同一 IPv6 的不同写法，保证限流与冷却使用相同的键。
+  const canonical = new URL(`http://[${bare}]/`).hostname.slice(1, -1)
+  return mappedIPv4(bytes) ?? { family: 6, bytes, canonical }
 }
 
 function parseAddress(raw: string): ParsedAddress | null {
@@ -193,23 +192,31 @@ function matchesAllowedList(address: ParsedAddress, env: AdminGuardEnv): boolean
 
 /**
  * 返回用于管理接口策略判断的客户端地址（规范化后的字符串），无法确定时返回 null。
- * 仅当 socket 为回环地址时才信任 X-Forwarded-For 的第一段。
+ * 直接上游必须在可信列表内。代理转发链缺失、无效或没有可确认的客户端时拒绝回退到代理地址。
  */
-export function clientAddressForPolicy(req: AdminGuardRequest): string | null {
+export function clientAddressForPolicy(
+  req: AdminGuardRequest,
+  env: AdminGuardEnv = process.env,
+): string | null {
   const remoteAddress = req.socket?.remoteAddress
-  const socketParsed = typeof remoteAddress === 'string' ? parseAddress(remoteAddress) : null
-
+  const peer = typeof remoteAddress === 'string' ? parseAddress(remoteAddress) : null
+  if (!peer) return null
+  const proxies = envList(env, 'COLANWRITE_TRUSTED_PROXIES')
+    .map(parseOverride).filter(rule => rule !== null)
+  const trusted = (addr: ParsedAddress) => proxies.some(rule => cidrContains(rule, addr))
+  if (!trusted(peer)) return peer.canonical
   const forwarded = req.headers?.['x-forwarded-for']
-  if (socketParsed && isLoopback(socketParsed) && forwarded !== undefined) {
-    // 本机反向代理：用第一段转发地址做策略判断；即使格式非法也不再回退到回环地址
-    const firstRaw = Array.isArray(forwarded) ? forwarded[0] : forwarded
-    const first = (firstRaw ?? '').split(',')[0]?.trim() ?? ''
-    if (!first) return null
-    const parsed = parseAddress(first)
-    return parsed ? parsed.canonical : null
+  const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded
+  if (!raw) return null
+  const hops = raw.split(',')
+  for (let i = hops.length - 1; i >= 0; i--) {
+    const value = hops[i]!
+    const hop = value.includes('%') ? null : parseAddress(value)
+    if (!hop) return null
+    // 这个地址左侧的链由客户端提供，不参与来源判断。
+    if (!trusted(hop)) return hop.canonical
   }
-
-  return socketParsed ? socketParsed.canonical : null
+  return null
 }
 
 /** 管理接口网络来源是否允许（见文件头策略说明） */
@@ -218,7 +225,7 @@ export function isAdminNetworkAllowed(
   env: AdminGuardEnv = process.env
 ): boolean {
   if (env['ADMIN_ALLOW_PUBLIC'] === '1') return true
-  const address = clientAddressForPolicy(req)
+  const address = clientAddressForPolicy(req, env)
   if (!address) return false
   const parsed = parseAddress(address)
   if (!parsed) return false
