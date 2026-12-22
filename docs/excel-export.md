@@ -157,20 +157,21 @@ Excel、WPS、LibreOffice 都能直接打开；数字列使用原生数值单元
 
 **队列、持久化与重启语义**：
 
-- 创建任务时通过 `FeatureGuards.exportGate` 占用 `${kind}|${resourceId}` 互斥（与 `GET .../export.xlsx|csv` 共用）；
-  同一资源同时只能有一个直接导出或后台任务。任务成功/失败、关停时释放；失败/取消不会泄漏锁。
+- 同一资源的直接导出、后台任务、下载和资源删除共用 `FeatureGuards.exportGate`。导出进行中删除返回 409，完成后可重试。
+  删除资源会清理该资源的结果文件和任务元数据。
 - 单 worker 按创建顺序（FIFO）处理队列；开始任务时调用 `EnrollService.adminSnapshot(id)` 或
   `CollectService.exportData(id)` 并复用既有 `streamEnrollWorkbook` / `streamCollectCsv` 等流式生成器。资源已被删除时任务失败并生成
   `选课系统不存在或已删除` / `收集表不存在或已删除` 的中文错误。
 - 字节分块写入 `<DATA_DIR>/export-jobs/<id>.bin.tmp`（每块写全、`fsync` 后原子替换为 `<id>.bin`）；任务元数据原子写入
-  `export-jobs/jobs.json`（先写临时文件再替换）。生成器仍会在 `adminSnapshot`/`exportData` 阶段按既有服务层实现物化数据，
+  `export-jobs/jobs.json`（独占临时文件，权限 `0600`，`fsync` 后原子替换）。发现损坏元数据时保留恢复副本并告警。
+  生成器仍会在 `adminSnapshot`/`exportData` 阶段按既有服务层实现物化数据，
   但不再把整本工作簿同时留在 HTTP 响应缓冲或内存中，响应连接断开也不影响已持久化的任务。
-- 成功/失败后 `expiresAt = finishedAt + 24h`；过期任务自动删除元数据与 `.bin`，启动/列表/查询时清理孤儿与临时负载。
+- 成功或失败后 `expiresAt = finishedAt + 24h`。服务周期清理过期任务与 `.bin`，启动时检查孤立的结果和临时文件。
   关停时 `close()` 停止 worker，正在写盘的任务在下一个分块检查点中断并回到 `queued`（不标失败、不写失败审计），
   下次启动重新生成；`queued`/`running` 任务重启后都会按创建时间重新排队，已成功文件仍可查询/下载。
   重启时若发现成功任务文件缺失会标为失败（`导出文件已丢失，请重新创建导出任务`），下载接口返回 410。
 - 审计事件：`enroll-export-job-created` / `-finished` / `-failed` / `-downloaded` 与 `collect-export-job-*` 对应事件，
-  字段包含资源短码（`system`/`form`）、`actor: owner`、`job`、`format`，完成/下载含实际 `bytes`（失败含脱敏错误摘要与耗时），
+  字段包含资源短码（`system`/`form`）、操作者角色（`owner`、`view`、`manage` 或 `delete`）、`job` 和 `format`。完成和下载记录字节数，失败记录脱敏错误摘要，
   不包含名单、令牌或原始学生数据。直接导出仍记录原有 `enroll-exported` / `collect-exported`。
 - 数据目录可用 `StackOptions.exportJobsDir` 覆盖（`null` 禁用后台任务；默认 `DATA_DIR/export-jobs`），`/api/info` 以
   `capabilities.exportJobs` 暴露是否启用。

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { StreamingExportWorkbook } from '../src/excel-export.ts'
 import {
-  ExportJobBusyError, ExportJobLimitError, ExportJobService, type ExportJobGenerator,
+  ExportJobBusyError, ExportJobLimitError, ExportJobPersistenceError, ExportJobService,
+  type ExportJobGenerator,
 } from '../src/export-jobs.ts'
 import { createFeatureGuards } from '../src/rateLimit.ts'
 
@@ -229,5 +231,119 @@ test('后台导出任务数量上限与文件丢失标记', { timeout: 10_000 },
   assert.ok(missing && missing.state === 'missing')
   assert.match(missing.job.error ?? '', /导出文件已丢失/)
   assert.equal(service.get('enroll', 'ABC234', job.id)?.status, 'failed')
+  await service.close()
+})
+
+test('后台导出任务定期 TTL 清理：不依赖列表查询并清理结果文件与元数据', { timeout: 5_000 }, async (t) => {
+  const dir = makeDir(t)
+  const guards = makeGuards()
+  let now = 10_000
+  const service = new ExportJobService({
+    dir,
+    guards,
+    now: () => now,
+    ttlMs: 30,
+    cleanupIntervalMs: 10,
+    autoStart: false,
+    generator: () => chunksPayload('ttl.xlsx', [Uint8Array.from([7, 8])]),
+  })
+  const job = service.create('enroll', 'ABC234', 'xlsx')
+  service.start()
+  await waitFor(() => service.get('enroll', 'ABC234', job.id)?.status === 'succeeded')
+  const payload = join(dir, `${job.id}.bin`)
+  assert.equal(existsSync(payload), true)
+
+  now += 1_000
+  await waitFor(() => service.stats().jobs === 0)
+  assert.equal(existsSync(payload), false, '定期清理删除过期结果文件')
+  const disk = JSON.parse(readFileSync(join(dir, 'jobs.json'), 'utf8')) as { jobs: unknown[] }
+  assert.deepEqual(disk.jobs, [])
+  await service.close()
+})
+
+test('jobs.json 原子持久化：fsync 失败回滚且保留原文件、清理独占临时文件', { timeout: 5_000 }, async (t) => {
+  const dir = makeDir(t)
+  const guards = makeGuards()
+  const service = new ExportJobService({
+    dir,
+    guards,
+    autoStart: false,
+    generator: () => chunksPayload('atomic.xlsx', [Uint8Array.from([1])]),
+  })
+  const first = service.create('enroll', 'ABC234', 'xlsx')
+  const metaPath = join(dir, 'jobs.json')
+  const before = readFileSync(metaPath)
+
+  const originalFsync = fs.fsyncSync
+  fs.fsyncSync = (() => {
+    throw Object.assign(new Error('模拟 fsync 失败'), { code: 'EIO', syscall: 'fsync' })
+  }) as typeof fs.fsyncSync
+  syncBuiltinESMExports()
+  try {
+    assert.throws(() => service.create('collect', 'DEF234', 'csv'), ExportJobPersistenceError)
+  } finally {
+    fs.fsyncSync = originalFsync
+    syncBuiltinESMExports()
+  }
+
+  assert.deepEqual(readFileSync(metaPath), before, '持久化失败不覆盖原 jobs.json')
+  assert.deepEqual(service.list('enroll', 'ABC234').map((item) => item.id), [first.id])
+  assert.deepEqual(service.list('collect', 'DEF234'), [])
+  assert.equal(guards.exportGate.isBusy('collect|DEF234'), false, '持久化失败回滚任务互斥')
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.tmp')), [], '临时文件已清理')
+  await service.close()
+})
+
+test('jobs.json 损坏时保留原件副本，不因关闭覆盖为空表，新任务仍可持久化', { timeout: 5_000 }, async (t) => {
+  const dir = makeDir(t)
+  const metaPath = join(dir, 'jobs.json')
+  const corrupt = '{not-valid-json'
+  writeFileSync(metaPath, corrupt)
+  const guards = makeGuards()
+  const generator: ExportJobGenerator = () =>
+    chunksPayload('recovered.csv', [Uint8Array.from([3, 4])])
+
+  const first = new ExportJobService({ dir, guards, generator, autoStart: false })
+  assert.deepEqual(first.list('enroll', 'ABC234'), [])
+  await first.close()
+  assert.equal(readFileSync(metaPath, 'utf8'), corrupt, '无变更关闭不得覆盖损坏原件')
+  const backup = join(dir, 'jobs.json.corrupt')
+  assert.equal(readFileSync(backup, 'utf8'), corrupt, '损坏原件已保留副本')
+
+  const second = new ExportJobService({ dir, guards, generator, autoStart: false })
+  const job = second.create('collect', 'ABC234', 'csv', 'owner')
+  const disk = JSON.parse(readFileSync(metaPath, 'utf8')) as { jobs: Array<{ id: string }> }
+  assert.deepEqual(disk.jobs.map((item) => item.id), [job.id])
+  assert.equal(readFileSync(backup, 'utf8'), corrupt, '新写入不影响损坏原件备份')
+  second.start()
+  await waitFor(() => second.get('collect', 'ABC234', job.id)?.status === 'succeeded')
+  await second.close()
+})
+
+test('删除资源对应的导出任务清理元数据与 .bin 结果文件，且不影响其他资源任务', { timeout: 5_000 }, async (t) => {
+  const dir = makeDir(t)
+  const guards = makeGuards()
+  const service = new ExportJobService({
+    dir,
+    guards,
+    generator: (input) => chunksPayload(`${input.resourceId}.xlsx`, [Uint8Array.from([5])]),
+  })
+  const removedJob = service.create('collect', 'ABC234', 'xlsx')
+  const keptJob = service.create('collect', 'DEF234', 'xlsx')
+  await waitFor(() =>
+    service.get('collect', 'ABC234', removedJob.id)?.status === 'succeeded' &&
+    service.get('collect', 'DEF234', keptJob.id)?.status === 'succeeded')
+  const removedFile = join(dir, `${removedJob.id}.bin`)
+  const keptFile = join(dir, `${keptJob.id}.bin`)
+  assert.equal(existsSync(removedFile), true)
+  assert.equal(existsSync(keptFile), true)
+
+  assert.equal(service.removeResourceJobs('collect', 'ABC234'), 1)
+  assert.equal(existsSync(removedFile), false)
+  assert.equal(existsSync(keptFile), true)
+  assert.deepEqual(service.list('collect', 'ABC234'), [])
+  assert.deepEqual(service.list('collect', 'DEF234').map((job) => job.id), [keptJob.id])
+  const disk = JSON.parse(readFileSync(join(dir, 'jobs.json'), 'utf8')) as { jobs: Array<{ id: string }> }
+  assert.deepEqual(disk.jobs.map((item) => item.id), [keptJob.id])
   await service.close()
 })

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import type { AddressInfo } from 'node:net'
+import { collectShardDocName } from '@colanwrite/shared/collect'
 
 const dataDir = mkdtempSync(join(tmpdir(), 'colanwrite-export-jobs-api-data-'))
 const previousDataDir = process.env['COLANWRITE_DATA_DIR']
@@ -14,6 +15,8 @@ after(() => {
   rmSync(dataDir, { recursive: true, force: true })
 })
 const { startStack } = await import('../src/stack.ts')
+const { createFeatureApiContext } = await import('../src/feature-api.ts')
+const { adminToken } = await import('../src/adminAuth.ts')
 
 interface Paths {
   dir: string
@@ -35,13 +38,17 @@ function makePaths(t: TestContext): Paths {
   }
 }
 
-async function boot(paths: Paths) {
+async function boot(
+  paths: Paths,
+  options: { collab?: boolean; featureContext?: ReturnType<typeof createFeatureApiContext> } = {},
+) {
   const stack = await startStack({
-    port: 0, tls: false, collab: true, signaling: false, api: true, staticDir: null,
+    port: 0, tls: false, collab: options.collab ?? true, signaling: false, api: true, staticDir: null,
     enrollFile: paths.enrollFile,
     formsFile: paths.formsFile,
     auditFile: paths.auditFile,
     exportJobsDir: paths.exportJobsDir,
+    ...(options.featureContext ? { featureContext: options.featureContext } : {}),
   })
   const addr = stack.server.address() as AddressInfo
   return { stack, base: `http://127.0.0.1:${addr.port}` }
@@ -264,6 +271,164 @@ test('后台导出任务 API（收集表）：默认格式/CSV 下载与跨资�
     assert.equal((await fetch(`${app.base}${otherPath}/${jobId}/download`, {
       headers: { Authorization: `Bearer ${other.body.ownerToken}` },
     })).status, 404)
+  } finally {
+    await app.stack.close()
+  }
+})
+
+test('后台导出任务审计记录实际委派角色，选课删除与导出互斥并清理结果', { timeout: 25_000 }, async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const paths = makePaths(t)
+  const context = createFeatureApiContext()
+  const app = await boot(paths, { featureContext: context })
+  try {
+    const created = await jsonReq(app.base, 'POST', '/api/enroll/systems', {
+      title: '委派导出审计',
+      courses: [{ id: 'c1', title: '课程一', capacity: 5 }],
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const systemId = created.body.system.id as string
+    const ownerToken = created.body.ownerToken as string
+    const basePath = `/api/enroll/systems/${systemId}`
+    const viewAdmin = await jsonReq(app.base, 'POST', `${basePath}/admins`, {
+      label: '查看管理员', role: 'view',
+    }, ownerToken)
+    assert.equal(viewAdmin.status, 201, JSON.stringify(viewAdmin.body))
+    const viewToken = viewAdmin.body.token as string
+    const jobsPath = `${basePath}/export-jobs`
+
+    const createdJob = await jsonReq(app.base, 'POST', jobsPath, { format: 'csv' }, viewToken)
+    assert.equal(createdJob.status, 202, JSON.stringify(createdJob.body))
+    const jobId = createdJob.body.job.id as string
+    const done = await waitJob(app.base, jobsPath, jobId, viewToken)
+    assert.equal(done.status, 'succeeded')
+    const download = await fetch(`${app.base}${jobsPath}/${jobId}/download`, {
+      headers: { Authorization: `Bearer ${viewToken}` },
+    })
+    assert.equal(download.status, 200)
+    await download.arrayBuffer()
+    await sleep(50)
+
+    const audit = await jsonReq(app.base, 'GET', `${basePath}/audit?limit=200`, undefined, ownerToken)
+    assert.equal(audit.status, 200)
+    for (const event of ['enroll-export-job-created', 'enroll-export-job-finished', 'enroll-export-job-downloaded']) {
+      const entry = audit.body.entries.find((item: any) => item.event === event && item.fields.job === jobId)
+      assert.ok(entry, `缺少审计事件 ${event}`)
+      assert.equal(entry.fields.actor, 'view', `${event} 应记录实际委派角色`)
+    }
+
+    const release = context.guards.exportGate.tryAcquire(`enroll|${systemId}`)
+    assert.ok(release)
+    const busyDelete = await jsonReq(app.base, 'POST', `${basePath}/delete`, undefined, ownerToken)
+    assert.equal(busyDelete.status, 409)
+    assert.equal((await fetch(`${app.base}${basePath}/public`)).status, 200, '删除被拒绝后资源仍存在')
+    release!()
+
+    const deleteAdmin = await jsonReq(app.base, 'POST', `${basePath}/admins`, {
+      label: '删除管理员', role: 'delete',
+    }, ownerToken)
+    assert.equal(deleteAdmin.status, 201)
+    const deleted = await jsonReq(app.base, 'POST', `${basePath}/delete`, undefined, deleteAdmin.body.token)
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.body))
+    assert.equal(existsSync(join(paths.exportJobsDir, `${jobId}.bin`)), false)
+    const disk = JSON.parse(readFileSync(join(paths.exportJobsDir, 'jobs.json'), 'utf8')) as {
+      jobs: Array<{ id: string }>
+    }
+    assert.equal(disk.jobs.some((item) => item.id === jobId), false)
+    assert.deepEqual(app.stack.exportJobs?.list('enroll', systemId), [])
+  } finally {
+    await app.stack.close()
+  }
+})
+
+test('收集表删除与导出互斥并清理任务结果文件与元数据', { timeout: 15_000 }, async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const paths = makePaths(t)
+  const context = createFeatureApiContext()
+  const app = await boot(paths, { featureContext: context })
+  try {
+    const created = await jsonReq(app.base, 'POST', '/api/forms', {
+      title: '删除清理导出任务',
+      columns: [{ label: '姓名', type: 'text', required: true }],
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const formId = created.body.form.id as string
+    const ownerToken = created.body.ownerToken as string
+    const jobsPath = `/api/forms/${formId}/export-jobs`
+    const createdJob = await jsonReq(app.base, 'POST', jobsPath, { format: 'xlsx' }, ownerToken)
+    assert.equal(createdJob.status, 202, JSON.stringify(createdJob.body))
+    const jobId = createdJob.body.job.id as string
+    const done = await waitJob(app.base, jobsPath, jobId, ownerToken)
+    assert.equal(done.status, 'succeeded')
+    const payloadPath = join(paths.exportJobsDir, `${jobId}.bin`)
+    assert.equal(existsSync(payloadPath), true)
+
+    const release = context.guards.exportGate.tryAcquire(`collect|${formId}`)
+    assert.ok(release)
+    const busyDelete = await jsonReq(app.base, 'DELETE', `/api/forms/${formId}`, undefined, ownerToken)
+    assert.equal(busyDelete.status, 409)
+    const adminPath = `/api/admin/collect-forms/${formId}`
+    const busyAdmin = await jsonReq(app.base, 'DELETE', adminPath, undefined, adminToken())
+    assert.equal(busyAdmin.status, 409)
+    assert.equal((await fetch(`${app.base}/api/forms/${formId}`)).status, 401, '无凭证读取仍拒绝')
+    assert.equal((await jsonReq(app.base, 'GET', `/api/forms/${formId}`, undefined, ownerToken)).status, 200)
+    release!()
+
+    const removed = await jsonReq(app.base, 'DELETE', adminPath, undefined, adminToken())
+    assert.equal(removed.status, 200, JSON.stringify(removed.body))
+    assert.equal(existsSync(payloadPath), false)
+    const disk = JSON.parse(readFileSync(join(paths.exportJobsDir, 'jobs.json'), 'utf8')) as {
+      jobs: Array<{ id: string }>
+    }
+    assert.equal(disk.jobs.some((item) => item.id === jobId), false)
+    assert.deepEqual(app.stack.exportJobs?.list('collect', formId), [])
+  } finally {
+    await app.stack.close()
+  }
+})
+
+test('收集表分片不可读时直接导出、归档与后台导出均明确失败而非少行', { timeout: 20_000 }, async (t) => {
+  t.mock.method(console, 'log', () => {})
+  const paths = makePaths(t)
+  const app = await boot(paths, { collab: false })
+  try {
+    const created = await jsonReq(app.base, 'POST', '/api/forms', {
+      title: '分片读取失败',
+      columns: [{ label: '姓名', type: 'text', required: true }],
+    })
+    assert.equal(created.status, 201, JSON.stringify(created.body))
+    const formId = created.body.form.id as string
+    const ownerToken = created.body.ownerToken as string
+    const docName = collectShardDocName(formId, 0)
+    const shardFile = join(dataDir, `${encodeURIComponent(docName)}.ydoc`)
+    writeFileSync(shardFile, Buffer.from([0xff, 0x00, 0xff]))
+
+    const direct = await fetch(`${app.base}/api/forms/${formId}/export.xlsx`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    })
+    assert.equal(direct.status, 503)
+    const directBody = await direct.json() as { error?: string }
+    assert.match(directBody.error ?? '', /无法读取收集表分片/)
+
+    const archive = await fetch(`${app.base}/api/export-archive`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        format: 'csv',
+        resources: [{ kind: 'collect', id: formId, ownerToken }],
+      }),
+    })
+    assert.equal(archive.status, 503)
+    const archiveBody = await archive.json() as { error?: string }
+    assert.match(archiveBody.error ?? '', /无法读取收集表分片/)
+
+    const jobsPath = `/api/forms/${formId}/export-jobs`
+    const createdJob = await jsonReq(app.base, 'POST', jobsPath, { format: 'csv' }, ownerToken)
+    assert.equal(createdJob.status, 202, JSON.stringify(createdJob.body))
+    const jobId = createdJob.body.job.id as string
+    const failed = await waitJob(app.base, jobsPath, jobId, ownerToken, 'failed')
+    assert.match(failed.error ?? '', /无法读取收集表分片/)
+    assert.equal(existsSync(join(paths.exportJobsDir, `${jobId}.bin`)), false)
   } finally {
     await app.stack.close()
   }

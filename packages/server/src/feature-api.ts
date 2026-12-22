@@ -18,7 +18,7 @@ import {
 } from '@colanwrite/shared/exportJobs'
 import {
   ExportJobBusyError, ExportJobLimitError, ExportJobPersistenceError,
-  type ExportJobDownloadInfo, type ExportJobService,
+  type ExportJobActor, type ExportJobDownloadInfo, type ExportJobService,
 } from './export-jobs.ts'
 import {
   EnrollConflictError, EnrollNotFoundError, EnrollPersistenceError, EnrollValidationError,
@@ -238,7 +238,7 @@ async function handleExportJobsRoute(params: {
   kind: ExportJobKind
   resourceId: string
   context: FeatureApiContext
-  authorize: () => Promise<boolean>
+  authorize: () => Promise<ExportJobActor | null>
 }): Promise<boolean> {
   const { req, res, pathname, tail, kind, resourceId, context, authorize } = params
   const createOrList = tail === 'export-jobs'
@@ -255,8 +255,6 @@ async function handleExportJobsRoute(params: {
   const auditScope = kind === 'enroll' ? { system: resourceId } : { form: resourceId }
 
   if (createOrList && req.method === 'POST') {
-    if (!(await authorize())) return true
-    if (!allowFeatureRequest(req, res, guards, 'export', resourceId)) return true
     const body = await readJsonObject(req, pathname)
     if (!body) { json(res, 400, { error: '提交内容有误，请重试' }); return true }
     const rawFormat = body['format'] ?? 'xlsx'
@@ -265,10 +263,14 @@ async function handleExportJobsRoute(params: {
       return true
     }
     const format: ExportJobFormat = rawFormat
+    // 读完请求后再校验当前资源与角色，避免沿用读取请求体前的权限。
+    const actor = await authorize()
+    if (!actor) return true
+    if (!allowFeatureRequest(req, res, guards, 'export', resourceId)) return true
     try {
-      const job = exportJobs.create(kind, resourceId, format)
+      const job = exportJobs.create(kind, resourceId, format, actor)
       audit.info(`${kind}-export-job-created`, {
-        ...auditScope, actor: 'owner', job: job.id, format, ip: requestIp(req),
+        ...auditScope, actor, job: job.id, format, ip: requestIp(req),
       })
       json(res, 202, { job })
     } catch (error) {
@@ -284,7 +286,8 @@ async function handleExportJobsRoute(params: {
   }
 
   if (!jobMatch) return false
-  if (!(await authorize())) return true
+  const actor = await authorize()
+  if (!actor) return true
   const jobId = decodeSegment(jobMatch[1] ?? '')
   if (!jobId || !isExportJobId(jobId)) {
     json(res, 404, { error: '导出任务不存在' })
@@ -312,6 +315,8 @@ async function handleExportJobsRoute(params: {
     json(res, 410, { error: info.job.error ?? '导出文件已丢失，请重新创建导出任务', job: info.job })
     return true
   }
+  const release = acquireExport(res, guards, kind, resourceId)
+  if (!release) return true
   try {
     const bytes = await sendStoredExport(
       res,
@@ -319,14 +324,16 @@ async function handleExportJobsRoute(params: {
       info.job.format === 'csv' ? CSV_MIME : XLSX_MIME,
     )
     audit.info(`${kind}-export-job-downloaded`, {
-      ...auditScope, actor: 'owner', job: info.job.id, format: info.job.format, bytes, ip: requestIp(req),
+      ...auditScope, actor, job: info.job.id, format: info.job.format, bytes, ip: requestIp(req),
     })
   } catch (error) {
     if (!res.headersSent) throw error
     log.warn(`${kind}-export-job-download-failed`, {
-      ...auditScope, actor: 'owner', job: info.job.id, format: info.job.format, ip: requestIp(req), error,
+      ...auditScope, actor, job: info.job.id, format: info.job.format, ip: requestIp(req), error,
     })
     res.destroy()
+  } finally {
+    release()
   }
   return true
 }
@@ -517,8 +524,8 @@ async function authorizeFormOwner(
   )
 }
 
-/** 导出互斥：同一资源同时只允许一个导出构造过程；占用中返回 409 */
-function acquireExport(
+/** 同资源的导出和删除共享互斥；占用中返回 409。 */
+export function acquireExport(
   res: ServerResponse,
   guards: FeatureGuards,
   kind: 'enroll' | 'collect',
@@ -675,9 +682,16 @@ export async function handleEnrollApi(
     if (tail === 'delete' && req.method === 'POST') {
       const role = await authorizeEnrollAccess(req, res, service, guards, systemId, 'delete')
       if (!role) return true
-      const deleted = await service.deleteSystem(systemId)
-      audit.info('enroll-system-deleted', { system: deleted.id, actor: role, ip: requestIp(req) })
-      json(res, 200, { ok: true, id: deleted.id })
+      const release = acquireExport(res, guards, 'enroll', systemId)
+      if (!release) return true
+      try {
+        const deleted = await service.deleteSystem(systemId)
+        context.exportJobs?.removeResourceJobs('enroll', deleted.id)
+        audit.info('enroll-system-deleted', { system: deleted.id, actor: role, ip: requestIp(req) })
+        json(res, 200, { ok: true, id: deleted.id })
+      } finally {
+        release()
+      }
       return true
     }
 
@@ -765,7 +779,7 @@ export async function handleEnrollApi(
 
     if (await handleExportJobsRoute({
       req, res, pathname, tail, kind: 'enroll', resourceId: systemId, context,
-      authorize: async () => (await authorizeEnrollAccess(req, res, service, guards, systemId, 'view')) !== null,
+      authorize: () => authorizeEnrollAccess(req, res, service, guards, systemId, 'view'),
     })) return true
 
     if ((tail === 'export.xlsx' || tail === 'export.csv') && req.method === 'GET') {
@@ -991,27 +1005,34 @@ export async function handleFormsApi(
     if (tail === '' && req.method === 'DELETE') {
       // 创建者删除收集表：先校验归属（未带凭证 401，非创建者 403），成功删除记录后再清理分片文档
       if (!(await authorizeFormOwner(req, res, service, guards, formId))) return true
-      let removed: { id: string; shardCount: number } | null
+      const release = acquireExport(res, guards, 'collect', formId)
+      if (!release) return true
       try {
-        removed = await service.deleteForm(formId)
-      } catch (error) {
-        if (error instanceof CollectPersistenceError) {
-          log.error('collect-delete-persist-failed', { form: formId, error })
-          json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
-          return true
+        let removed: { id: string; shardCount: number } | null
+        try {
+          removed = await service.deleteForm(formId)
+        } catch (error) {
+          if (error instanceof CollectPersistenceError) {
+            log.error('collect-delete-persist-failed', { form: formId, error })
+            json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
+            return true
+          }
+          throw error
         }
-        throw error
+        if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
+        context.exportJobs?.removeResourceJobs('collect', removed.id)
+        let filesRemoved = 0
+        for (let index = 0; index < removed.shardCount; index += 1) {
+          const docName = collectShardDocName(removed.id, index)
+          if (context.dropDocument && await context.dropDocument(docName)) filesRemoved += 1
+        }
+        audit.info('collect-form-deleted', {
+          form: removed.id, actor: 'owner', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
+        })
+        json(res, 200, { ok: true, id: removed.id, shardCount: removed.shardCount, filesRemoved })
+      } finally {
+        release()
       }
-      if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
-      let filesRemoved = 0
-      for (let index = 0; index < removed.shardCount; index += 1) {
-        const docName = collectShardDocName(removed.id, index)
-        if (context.dropDocument && await context.dropDocument(docName)) filesRemoved += 1
-      }
-      audit.info('collect-form-deleted', {
-        form: removed.id, actor: 'owner', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
-      })
-      json(res, 200, { ok: true, id: removed.id, shardCount: removed.shardCount, filesRemoved })
       return true
     }
 
@@ -1142,7 +1163,7 @@ export async function handleFormsApi(
 
     if (await handleExportJobsRoute({
       req, res, pathname, tail, kind: 'collect', resourceId: formId, context,
-      authorize: () => authorizeFormOwner(req, res, service, guards, formId),
+      authorize: async () => (await authorizeFormOwner(req, res, service, guards, formId)) ? 'owner' : null,
     })) return true
 
     if ((tail === 'export.xlsx' || tail === 'export.csv') && req.method === 'GET') {
@@ -1152,7 +1173,17 @@ export async function handleFormsApi(
       const release = acquireExport(res, guards, 'collect', formId)
       if (!release) return true
       try {
-        const data = service.exportData(formId)
+        let data: ReturnType<CollectService['exportData']> = null
+        try {
+          data = service.exportData(formId)
+        } catch (error) {
+          if (error instanceof CollectPersistenceError) {
+            log.error('collect-export-read-failed', { form: formId, error })
+            if (!res.headersSent) json(res, 503, { error: '无法读取收集表分片，导出已取消，请稍后重试' })
+            return true
+          }
+          throw error
+        }
         if (!data) { json(res, 404, { error: '收集表不存在' }); return true }
         try {
           const payload = format === 'csv'
@@ -1374,7 +1405,17 @@ export async function handleExportArchiveApi(
         entryNames.add(name)
         entries.push({ name, chunks: payload.chunks })
       } else {
-        const data = forms!.exportData(resource.id)
+        let data: ReturnType<CollectService['exportData']> = null
+        try {
+          data = forms!.exportData(resource.id)
+        } catch (error) {
+          if (error instanceof CollectPersistenceError) {
+            log.error('export-archive-read-failed', { format, ip, error })
+            if (!res.headersSent) json(res, 503, { error: '无法读取收集表分片，归档已取消，请稍后重试' })
+            return true
+          }
+          throw error
+        }
         if (!data) { json(res, 404, { error: '收集表不存在' }); return true }
         const payload = format === 'csv'
           ? streamCollectCsv(data.form, data.rows)

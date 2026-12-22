@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import {
-  closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, unlinkSync,
-  writeFileSync, writeSync,
+  closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync,
+  unlinkSync, writeFileSync, writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import type { EnrollAdminPermission } from '@colanwrite/shared/enroll'
 import {
   EXPORT_JOB_LIST_LIMIT, isExportJobActive, isExportJobView,
   type ExportJobFormat, type ExportJobKind, type ExportJobStatus, type ExportJobView,
@@ -18,10 +19,20 @@ const audit = logger.child('audit')
 
 const DEFAULT_MAX_JOBS = 100
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000
+const DEFAULT_CLEANUP_INTERVAL_MS = 60_000
 const GATE_RETRY_MS = 500
 const MAX_ERROR_LENGTH = 240
 const JOB_ID_RE = /^[0-9a-f]{32}$/
 const PAYLOAD_FILE_RE = /^([0-9a-f]{32})\.bin(\.tmp)?$/
+
+/** 任务创建/操作者角色：收集表仅 owner，选课系统可为 owner 或实际委派管理员角色 */
+export type ExportJobActor = EnrollAdminPermission
+
+function normalizeActor(value: unknown): ExportJobActor {
+  return value === 'owner' || value === 'view' || value === 'manage' || value === 'delete'
+    ? value
+    : 'owner'
+}
 
 export class ExportJobBusyError extends Error {
   constructor(message = '该资源已有导出任务正在进行，请等待完成后再试') {
@@ -64,6 +75,8 @@ export interface ExportJobServiceOptions {
   maxJobs?: number
   /** 成功/失败后保留时长（默认 24 小时） */
   ttlMs?: number
+  /** 定期清理过期任务的间隔（毫秒，默认一分钟；测试可调） */
+  cleanupIntervalMs?: number
   now?: () => number
   /** 是否在构造后立即处理已恢复的队列；默认 true。stack 在监听成功/审计挂载后调用 start() */
   autoStart?: boolean
@@ -72,6 +85,8 @@ export interface ExportJobServiceOptions {
 interface StoredExportJob extends ExportJobView {
   /** 仅用于 Content-Disposition ASCII 文件名；不返回给浏览器任务列表 */
   asciiFilename: string | null
+  /** 创建任务时的实际权限角色，仅用于持久化与审计，不返回给浏览器视图 */
+  actor: ExportJobActor
 }
 
 export type ExportJobDownloadInfo =
@@ -128,8 +143,8 @@ function writeAll(fd: number, buffer: Buffer): void {
 
 function auditFields(job: StoredExportJob): Record<string, unknown> {
   return job.kind === 'enroll'
-    ? { system: job.resourceId, actor: 'owner' }
-    : { form: job.resourceId, actor: 'owner' }
+    ? { system: job.resourceId, actor: job.actor }
+    : { form: job.resourceId, actor: job.actor }
 }
 
 function parseStoredJob(value: unknown): StoredExportJob | null {
@@ -146,6 +161,7 @@ function parseStoredJob(value: unknown): StoredExportJob | null {
     status: value.status,
     filename: value.filename,
     asciiFilename,
+    actor: normalizeActor(raw['actor']),
     createdAt: value.createdAt,
     startedAt: value.startedAt,
     finishedAt: value.finishedAt,
@@ -169,6 +185,7 @@ export class ExportJobService {
   private readonly generator: ExportJobGenerator
   private readonly maxJobs: number
   private readonly ttlMs: number
+  private readonly cleanupIntervalMs: number
   private readonly now: () => number
   private readonly jobs = new Map<string, StoredExportJob>()
   private readonly queue: string[] = []
@@ -178,6 +195,12 @@ export class ExportJobService {
   private pumping = false
   private activePromise: Promise<void> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | undefined
+  private cleanupTimer: ReturnType<typeof setInterval> | undefined
+  private readonly pendingPayloadRemovals = new Set<string>()
+  /** 损坏的 jobs.json 已备份保留且尚未有写入：关闭时不要用空任务表覆盖原件 */
+  private corruptMetaUntouched = false
+  /** 原文件存在但无法读取/备份时拒绝覆盖，避免静默丢失数据 */
+  private metaPersistenceBlocked = false
   private closePromise: Promise<void> | undefined
 
   constructor(options: ExportJobServiceOptions) {
@@ -191,9 +214,13 @@ export class ExportJobService {
     this.ttlMs = Number.isFinite(options.ttlMs) && (options.ttlMs ?? 0) > 0
       ? Math.floor(options.ttlMs!)
       : DEFAULT_TTL_MS
+    this.cleanupIntervalMs = Number.isFinite(options.cleanupIntervalMs) && (options.cleanupIntervalMs ?? 0) > 0
+      ? Math.floor(options.cleanupIntervalMs!)
+      : Math.max(1, Math.min(DEFAULT_CLEANUP_INTERVAL_MS, this.ttlMs))
     this.now = options.now ?? Date.now
     this.started = options.autoStart !== false
     this.load()
+    this.startCleanupTimer()
     if (this.started) this.start()
   }
 
@@ -205,6 +232,46 @@ export class ExportJobService {
     mkdirSync(this.dir, { recursive: true })
   }
 
+  private startCleanupTimer(): void {
+    if (this.cleanupTimer !== undefined) return
+    this.cleanupTimer = setInterval(() => {
+      if (!this.closed) this.cleanupExpired()
+    }, this.cleanupIntervalMs)
+    this.cleanupTimer.unref?.()
+  }
+
+  private stopCleanupTimer(): void {
+    if (this.cleanupTimer === undefined) return
+    clearInterval(this.cleanupTimer)
+    this.cleanupTimer = undefined
+  }
+
+  /**
+   * 将损坏的 jobs.json 原件复制为同目录 .corrupt 备份（重复启动且内容相同时复用已有备份）。
+   * 备份失败时禁止后续持久化覆盖原文件。
+   */
+  private preserveCorruptMeta(reason: string): boolean {
+    try {
+      const original = readFileSync(this.metaPath)
+      let backup = `${this.metaPath}.corrupt`
+      for (let index = 1; existsSync(backup); index += 1) {
+        try {
+          if (readFileSync(backup).equals(original)) {
+            log.warn('export-jobs-corrupt-preserved', { dir: this.dir, reason, backup })
+            return true
+          }
+        } catch { /* 备份不可读时尝试下一个后缀 */ }
+        backup = `${this.metaPath}.corrupt-${index}`
+      }
+      copyFileSync(this.metaPath, backup)
+      log.warn('export-jobs-corrupt-preserved', { dir: this.dir, reason, backup })
+      return true
+    } catch (error) {
+      log.warn('export-jobs-corrupt-preserve-failed', { dir: this.dir, reason, error })
+      return false
+    }
+  }
+
   private load(): void {
     let raw: string
     try {
@@ -212,6 +279,8 @@ export class ExportJobService {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         log.warn('export-jobs-load-failed', { dir: this.dir, error })
+        // 原文件存在但读取失败：无法确认内容/备份，禁止后续写入覆盖
+        this.metaPersistenceBlocked = true
       }
       return
     }
@@ -219,19 +288,24 @@ export class ExportJobService {
     try {
       parsed = JSON.parse(raw)
     } catch (error) {
+      if (this.preserveCorruptMeta('invalid-json')) this.corruptMetaUntouched = true
+      else this.metaPersistenceBlocked = true
       log.warn('export-jobs-load-failed', { dir: this.dir, error })
       return
     }
     if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as { jobs?: unknown }).jobs)) {
+      if (this.preserveCorruptMeta('invalid-shape')) this.corruptMetaUntouched = true
+      else this.metaPersistenceBlocked = true
       log.warn('export-jobs-load-failed', { dir: this.dir, reason: 'invalid-shape' })
       return
     }
     let changed = false
+    let corruptEntry = false
     const now = this.now()
     const loaded: StoredExportJob[] = []
     for (const candidate of (parsed as { jobs: unknown[] }).jobs) {
       const job = parseStoredJob(candidate)
-      if (!job) { changed = true; continue }
+      if (!job) { changed = true; corruptEntry = true; continue }
       if (job.expiresAt !== null && job.expiresAt <= now) { changed = true; continue }
       if (isExportJobActive(job.status)) {
         // 上次进程在任务进行中退出：回到队列，由 worker 重新生成
@@ -253,7 +327,7 @@ export class ExportJobService {
         job.bytes = null
         changed = true
       }
-      if (this.jobs.has(job.id)) { changed = true; continue }
+      if (this.jobs.has(job.id)) { changed = true; corruptEntry = true; continue }
       this.jobs.set(job.id, job)
       loaded.push(job)
     }
@@ -266,9 +340,7 @@ export class ExportJobService {
         const job = this.jobs.get(fileId)
         const keep = !match[2] && job?.status === 'succeeded' && existsSync(this.payloadPath(fileId))
         if (!keep) {
-          try { unlinkSync(join(this.dir, entry)) } catch (error) {
-            log.warn('export-job-orphan-cleanup-failed', { dir: this.dir, file: entry, error })
-          }
+          this.removePayload(join(this.dir, entry))
         }
       }
     } catch (error) {
@@ -283,18 +355,45 @@ export class ExportJobService {
       const release = this.guards.exportGate.tryAcquire(`${job.kind}|${job.resourceId}`)
       if (release) this.gates.set(job.id, release)
     }
-    if (changed) this.persistSafely('export-jobs-load-persist-failed')
+    if (changed) {
+      if (corruptEntry && !this.preserveCorruptMeta('invalid-entry')) {
+        // 无法备份时保留原文件，不覆盖
+        this.metaPersistenceBlocked = true
+      } else {
+        this.persistSafely('export-jobs-load-persist-failed')
+      }
+    }
   }
 
   private persist(): void {
+    if (this.metaPersistenceBlocked) {
+      throw new Error('导出任务元数据损坏或无法读取，拒绝覆盖原文件')
+    }
     this.ensureDir()
     const payload = JSON.stringify({
       version: 1,
       jobs: [...this.jobs.values()].map((job) => ({ ...job })),
     })
-    const tempPath = `${this.metaPath}.tmp`
-    writeFileSync(tempPath, payload, { encoding: 'utf8', mode: 0o600 })
-    replaceFileSync(tempPath, this.metaPath)
+    const tempPath = `${this.metaPath}.${process.pid}.${randomUUID()}.tmp`
+    let fd: number | undefined
+    let ownsTemp = false
+    try {
+      fd = openSync(tempPath, 'wx', 0o600)
+      ownsTemp = true
+      writeFileSync(fd, payload, 'utf8')
+      fsyncSync(fd)
+      closeSync(fd)
+      fd = undefined
+      replaceFileSync(tempPath, this.metaPath)
+      ownsTemp = false
+    } finally {
+      if (fd !== undefined) {
+        try { closeSync(fd) } catch { /* 保留原始持久化错误 */ }
+      }
+      if (ownsTemp) {
+        try { unlinkSync(tempPath) } catch { /* 清理失败不覆盖原错误 */ }
+      }
+    }
   }
 
   private persistSafely(event: string): void {
@@ -312,15 +411,27 @@ export class ExportJobService {
     release()
   }
 
+  private removePayload(file: string): void {
+    try {
+      unlinkSync(file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        this.pendingPayloadRemovals.add(file)
+        log.warn('export-job-payload-cleanup-failed', { file, error })
+        return
+      }
+    }
+    this.pendingPayloadRemovals.delete(file)
+  }
+
   private removeJob(job: StoredExportJob): void {
     this.releaseGate(job.id)
-    for (const suffix of ['bin', 'bin.tmp'] as const) {
-      try { unlinkSync(this.payloadPath(job.id, suffix)) } catch { /* 文件不存在可忽略 */ }
-    }
+    for (const suffix of ['bin', 'bin.tmp'] as const) this.removePayload(this.payloadPath(job.id, suffix))
     this.jobs.delete(job.id)
   }
 
   private cleanupExpired(): void {
+    for (const file of this.pendingPayloadRemovals) this.removePayload(file)
     const now = this.now()
     let changed = false
     for (const job of [...this.jobs.values()]) {
@@ -330,6 +441,23 @@ export class ExportJobService {
       }
     }
     if (changed) this.persistSafely('export-job-cleanup-persist-failed')
+  }
+
+  /** 删除指定资源的全部后台任务元数据与结果文件；返回移除任务数。调用方需持有同资源导出互斥。 */
+  removeResourceJobs(kind: ExportJobKind, resourceId: string): number {
+    const removed: StoredExportJob[] = []
+    for (const job of [...this.jobs.values()]) {
+      if (job.kind === kind && job.resourceId === resourceId) removed.push(job)
+    }
+    if (removed.length === 0) return 0
+    const removedIds = new Set(removed.map((job) => job.id))
+    for (let index = this.queue.length - 1; index >= 0; index -= 1) {
+      if (removedIds.has(this.queue[index]!)) this.queue.splice(index, 1)
+    }
+    for (const job of removed) this.removeJob(job)
+    this.corruptMetaUntouched = false
+    this.persistSafely('export-job-resource-cleanup-persist-failed')
+    return removed.length
   }
 
   private scheduleRetry(): void {
@@ -348,7 +476,12 @@ export class ExportJobService {
   }
 
   /** 创建后台导出任务；调用方已完成创建者鉴权与输入校验 */
-  create(kind: ExportJobKind, resourceId: string, format: ExportJobFormat): ExportJobView {
+  create(
+    kind: ExportJobKind,
+    resourceId: string,
+    format: ExportJobFormat,
+    actor: ExportJobActor = 'owner',
+  ): ExportJobView {
     if (this.closed) throw new ExportJobPersistenceError('服务正在关闭，暂时无法创建导出任务')
     this.cleanupExpired()
     if (this.jobs.size >= this.maxJobs) throw new ExportJobLimitError()
@@ -367,6 +500,7 @@ export class ExportJobService {
       status: 'queued',
       filename: null,
       asciiFilename: null,
+      actor: normalizeActor(actor),
       createdAt: now,
       startedAt: null,
       finishedAt: null,
@@ -384,6 +518,7 @@ export class ExportJobService {
       log.error('export-job-create-persist-failed', { kind, id: resourceId, format, error })
       throw new ExportJobPersistenceError()
     }
+    this.corruptMetaUntouched = false
     this.queue.push(job.id)
     if (this.started) void this.pump()
     return toView(job)
@@ -501,7 +636,7 @@ export class ExportJobService {
         throw new Error(job.kind === 'enroll' ? '选课系统不存在或已删除' : '收集表不存在或已删除')
       }
       this.ensureDir()
-      fd = openSync(tempPath, 'w', 0o600)
+      fd = openSync(tempPath, 'wx', 0o600)
       let bytes = 0
       for await (const chunk of payload.chunks) {
         if (this.closed) throw new ExportJobCancelledError()
@@ -585,6 +720,7 @@ export class ExportJobService {
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise
     this.closed = true
+    this.stopCleanupTimer()
     if (this.retryTimer !== undefined) {
       clearTimeout(this.retryTimer)
       this.retryTimer = undefined
@@ -593,7 +729,7 @@ export class ExportJobService {
     this.closePromise = (async () => {
       if (active) await active.catch(() => {})
       for (const id of [...this.gates.keys()]) this.releaseGate(id)
-      this.persistSafely('export-job-close-persist-failed')
+      if (!this.corruptMetaUntouched) this.persistSafely('export-job-close-persist-failed')
     })()
     return this.closePromise
   }

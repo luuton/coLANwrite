@@ -94,6 +94,7 @@ interface ShardCacheEntry {
   version: string
   rows: CollectRowData[]
   stats: ShardStats
+  failed: boolean
 }
 
 interface FormCacheEntry {
@@ -469,6 +470,7 @@ export class CollectService {
       version: snapshot.version,
       rows: snapshot.rows,
       stats: deriveShardStats(form.columns, snapshot.rows),
+      failed: snapshot.failed,
     }
     if (!snapshot.failed) {
       cache.shards.delete(docName)
@@ -1142,6 +1144,11 @@ export class CollectService {
     if (!record) return null
     if (this.rowSourceSnapshot) {
       const entries = this.gatherSnapshotEntries(record.form)
+      const failed = entries.find(({ entry }) => entry.failed)
+      if (failed) {
+        log.warn('export-shard-read-failed', { form: record.form.id, shard: failed.index })
+        throw new CollectPersistenceError('无法读取收集表分片，导出已取消')
+      }
       const rows: CollectRowData[] = []
       for (const item of entries) rows.push(...item.entry.rows)
       return {
@@ -1150,7 +1157,20 @@ export class CollectService {
         summary: this.snapshotSummary(record.form, entries),
       }
     }
-    const { allRows, shards } = this.gatherRows(record.form)
+    const allRows: CollectRowData[] = []
+    const shards: Array<{ index: number; rows: number }> = []
+    for (let index = 0; index < record.form.shardCount; index++) {
+      const docName = collectShardDocName(record.form.id, index)
+      let rows: CollectRowData[]
+      try {
+        rows = this.rowSource ? this.rowSource(docName) : []
+      } catch (error) {
+        log.warn('export-shard-read-failed', { form: record.form.id, shard: index, error })
+        throw new CollectPersistenceError('无法读取收集表分片，导出已取消', { cause: error })
+      }
+      shards.push({ index, rows: rows.length })
+      allRows.push(...rows)
+    }
     return {
       form: cloneForm(record.form),
       rows: allRows,

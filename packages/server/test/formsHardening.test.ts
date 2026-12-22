@@ -311,7 +311,7 @@ test('行快照源容错：抛错/非法形状/error: 版本安全降级且不�
   assert.equal(thrown.totalRows, 0)
   assert.equal(thrown.authors, 0)
   assert.equal(thrown.columns.every((column) => column.filled === 0), true)
-  assert.deepEqual(service.exportData(form.id)!.rows, [])
+  assert.throws(() => service.exportData(form.id), CollectPersistenceError)
 
   // 恢复正常后立即可用，说明抛错结果未被缓存
   mode = 'ok'
@@ -327,6 +327,7 @@ test('行快照源容错：抛错/非法形状/error: 版本安全降级且不�
   const errFirst = service.summary(form.id)!
   assert.equal(errFirst.totalRows, 1)
   assert.equal(errFirst.columns[1]!.sum, 1)
+  assert.throws(() => service.exportData(form.id), CollectPersistenceError)
   rows = [row('bad', 1, '坏', { c1: '坏', c2: 5 })]
   const errSecond = service.summary(form.id)!
   assert.equal(errSecond.totalRows, 1)
@@ -337,7 +338,7 @@ test('行快照源容错：抛错/非法形状/error: 版本安全降级且不�
   const invalid = service.summary(form.id)!
   assert.equal(invalid.totalRows, 0)
   assert.equal(invalid.columns.every((column) => column.filled === 0), true)
-  assert.deepEqual(service.exportData(form.id)!.rows, [])
+  assert.throws(() => service.exportData(form.id), CollectPersistenceError)
 
   // missing 版本可安全缓存空行；恢复 v1 后重新取到有效行
   mode = 'missing'
@@ -372,6 +373,8 @@ test('兼容旧 setRowSource：无快照版本时汇总/导出/分片统计与�
   assert.deepEqual(exported.rows, [...rows0, ...rows1])
   assert.deepEqual(stripGenerated(exported.summary), expectedSummary(form.id, form.columns, [rows0, rows1]))
   assert.deepEqual(service.shards(form.id)!.shards.map((shard) => shard.rows), [2, 1])
+  service.setRowSource(() => { throw new Error('disk down') })
+  assert.throws(() => service.exportData(form.id), CollectPersistenceError, '旧行源读取失败也必须取消导出')
 })
 
 test('共享收集表常量与校验：状态守卫、截止时间规范化、幂等令牌格式、默认总行数上限', () => {

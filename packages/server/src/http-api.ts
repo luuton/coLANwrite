@@ -13,7 +13,7 @@ import { DATA_DIR } from './data-dir.ts'
 import { handleLanAddresses } from './lan-addresses.ts'
 import {
   handleEnrollApi, handleExportArchiveApi, handleFormsApi, handleOwnerTransferApi,
-  getDefaultFeatureApiContext, type FeatureApiContext,
+  acquireExport, getDefaultFeatureApiContext, type FeatureApiContext,
 } from './feature-api.ts'
 import { EnrollNotFoundError, EnrollPersistenceError, type EnrollService } from './enroll.ts'
 import { CollectPersistenceError, type CollectService } from './forms.ts'
@@ -470,33 +470,40 @@ async function handleRoomApi(
     if (!formId) { json(res, 400, { error: '短码格式不合法' }); return true }
     const forms = features?.forms
     if (!forms) { json(res, 404, { error: '收集表服务未启用' }); return true }
-    let removed: { id: string; shardCount: number } | null
+    const release = acquireExport(res, featureContext.guards, 'collect', formId)
+    if (!release) return true
     try {
-      removed = await forms.deleteForm(formId)
-    } catch (error) {
-      if (error instanceof CollectPersistenceError) {
-        log.error('collect-remove-persist-failed', { form: formId, error })
-        json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
-        return true
+      let removed: { id: string; shardCount: number } | null
+      try {
+        removed = await forms.deleteForm(formId)
+      } catch (error) {
+        if (error instanceof CollectPersistenceError) {
+          log.error('collect-remove-persist-failed', { form: formId, error })
+          json(res, 503, { error: '收集表暂时无法删除，请稍后重试' })
+          return true
+        }
+        throw error
       }
-      throw error
-    }
-    if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
-    let filesRemoved = 0
-    for (let index = 0; index < removed.shardCount; index++) {
-      const docName = collectShardDocName(removed.id, index)
-      if (features?.dropDocument) {
-        if (await features.dropDocument(docName)) filesRemoved += 1
-      } else {
-        disconnectRoom?.(docName)
-        if (removeRoomFile(docName)) filesRemoved += 1
+      if (!removed) { json(res, 404, { error: '收集表不存在' }); return true }
+      featureContext.exportJobs?.removeResourceJobs('collect', removed.id)
+      let filesRemoved = 0
+      for (let index = 0; index < removed.shardCount; index++) {
+        const docName = collectShardDocName(removed.id, index)
+        if (features?.dropDocument) {
+          if (await features.dropDocument(docName)) filesRemoved += 1
+        } else {
+          disconnectRoom?.(docName)
+          if (removeRoomFile(docName)) filesRemoved += 1
+        }
       }
+      audit.info('collect-form-removed', {
+        form: removed.id, actor: 'admin', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
+      })
+      json(res, 200, { ok: true, id: removed.id, shards: removed.shardCount, filesRemoved })
+      return true
+    } finally {
+      release()
     }
-    audit.info('collect-form-removed', {
-      form: removed.id, actor: 'admin', shards: removed.shardCount, filesRemoved, ip: requestIp(req),
-    })
-    json(res, 200, { ok: true, id: removed.id, shards: removed.shardCount, filesRemoved })
-    return true
   }
 
   // 管理端删除选课系统：清理课程、名单、幂等状态并断开实时订阅
@@ -509,8 +516,11 @@ async function handleRoomApi(
     if (!systemId) { json(res, 400, { error: '短码格式不合法' }); return true }
     const enroll = features?.enroll
     if (!enroll) { json(res, 404, { error: '选课服务未启用' }); return true }
+    const release = acquireExport(res, featureContext.guards, 'enroll', systemId)
+    if (!release) return true
     try {
       const deleted = await enroll.deleteSystem(systemId)
+      featureContext.exportJobs?.removeResourceJobs('enroll', deleted.id)
       audit.info('enroll-system-deleted', { system: deleted.id, actor: 'admin', ip: requestIp(req) })
       json(res, 200, { ok: true, id: deleted.id })
     } catch (error) {
@@ -521,6 +531,8 @@ async function handleRoomApi(
         return true
       }
       throw error
+    } finally {
+      release()
     }
     return true
   }
